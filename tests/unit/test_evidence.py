@@ -161,6 +161,35 @@ def test_decide_ranks_by_severity_then_verified_quotes_and_caps(tmp_path):
     assert decisions[-1].reason == "over review.max_comments"
 
 
+def test_a_pre_existing_finding_on_unchanged_lines_stays_pre_existing(tmp_path):
+    finding = _finding([("pk.py", 10, "def _is_pk_set(self, meta=None):")])
+    finding.pre_existing = True
+
+    [decision] = decide([finding], _view(tmp_path), max_comments=8)
+
+    assert decision.posted
+    assert finding.pre_existing
+
+
+def test_a_finding_quoting_an_added_line_is_never_pre_existing(tmp_path):
+    finding = _finding([("pk.py", 10, "def _is_pk_set(self, meta=None):"), ("pk.py", 12, QUOTE)])
+    finding.pre_existing = True
+
+    decide([finding], _view(tmp_path), max_comments=8)
+
+    assert not finding.pre_existing
+
+
+def test_pre_existing_findings_rank_after_the_prs_own_and_are_cut_first(tmp_path):
+    old = _finding([("pk.py", 10, "def _is_pk_set(self, meta=None):")], severity=Severity.CRITICAL)
+    old.pre_existing = True
+    new = _finding([("pk.py", 12, QUOTE)], severity=Severity.LOW)
+
+    decisions = decide([old, new], _view(tmp_path), max_comments=1)
+
+    assert [(d.finding, d.posted) for d in decisions] == [(new, True), (old, False)]
+
+
 def test_a_finding_numbered_a_line_off_moves_to_its_quote(tmp_path):
     finding = _finding([("pk.py", 11, QUOTE)])
     finding.line = 11

@@ -90,6 +90,9 @@ class Finding(BaseModel):
     evidence: list[Evidence] = Field(default_factory=list)
     # What must be true that the model couldn't see.
     assumptions: list[str] = Field(default_factory=list)
+    # The issue was on the base branch already and this PR doesn't cause it.
+    # `decide` clears it when a verified quote is on a line the PR added.
+    pre_existing: bool = False
 
     # Set by `marginal.review.evidence.decide`; never part of the model's output.
     _checks: Checks | None = PrivateAttr(default=None)

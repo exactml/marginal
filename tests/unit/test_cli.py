@@ -2400,6 +2400,7 @@ def test_review_format_json_includes_surviving_findings(
                 {"file": "marginal/retry.py", "line": 2, "quote": "time.sleep(1)", "verified": True}
             ],
             "assumptions": [],
+            "pre_existing": False,
             "checks": {
                 "quotes_verified": 1,
                 "quotes_not_found": 0,
@@ -2923,6 +2924,7 @@ def test_review_of_two_commits_reviews_the_compare_diff_with_base_config(
                     }
                 ],
                 "assumptions": [],
+                "pre_existing": False,
                 "checks": {
                     "quotes_verified": 1,
                     "quotes_not_found": 0,

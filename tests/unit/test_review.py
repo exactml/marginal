@@ -25,6 +25,7 @@ def test_every_finding_field_is_required_on_the_wire_and_has_no_default():
         "trigger",
         "evidence",
         "assumptions",
+        "pre_existing",
     ]
     assert not any("default" in prop for prop in schema["properties"].values())
     assert schema["$defs"]["Evidence"]["required"] == ["file", "line", "quote"]
