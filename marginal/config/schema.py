@@ -87,6 +87,9 @@ class ReviewConfig(BaseModel):
             "*/__snapshots__/*",
         ]
     )
+    # After the first review, a push that changes only files matching these
+    # (same rules as `ignore_paths`) gets no model call; `[]` turns it off.
+    skip_rereview_paths: list[str] = Field(default_factory=lambda: ["*.md", "*.rst", "docs/*"])
     tone: ReviewTone = ReviewTone.CONCISE
     # With `--comment`, these PRs get no review posted and no model call:
     # unfinished (drafts), machine-written (bot authors), or opted out by
