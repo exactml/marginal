@@ -57,6 +57,7 @@ from marginal.review.render import (
     redaction_warning_lines,
     review_limit_marker,
     review_limit_notice,
+    severity_labels,
     verdict_line,
     why_lines,
 )
@@ -4024,6 +4025,23 @@ def test_verdict_mentions_findings_already_flagged_earlier():
     assert verdict_line([], already_posted=2) == (
         "✅ **No new issues** · 2 already flagged earlier on this PR"
     )
+
+
+def test_verdict_counts_pre_existing_findings_on_their_own():
+    old = _finding_of(Severity.CRITICAL)
+    old.pre_existing = True
+
+    assert verdict_line([_finding_of(Severity.HIGH), old]) == (
+        "**2 findings** · 🟠 1 high · 🟣 1 pre-existing"
+    )
+
+
+def test_a_pre_existing_finding_is_tagged_and_earns_no_label():
+    old = _finding_of(Severity.CRITICAL)
+    old.pre_existing = True
+
+    assert finding_badge(old, with_location=False) == "🔴 **Critical** · 🟣 pre-existing"
+    assert severity_labels([old, _finding_of(Severity.LOW)]) == ["marginal:low"]
 
 
 def test_review_with_no_findings_leads_with_no_issues_found(
