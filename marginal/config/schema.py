@@ -9,6 +9,7 @@ consumes it.
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -62,6 +63,9 @@ class ReviewConfig(BaseModel):
     # Every push to a PR is a paid review, so an agent pushing dozens of times
     # would otherwise have no ceiling. Past this many, `--comment` stops.
     max_reviews_per_pr: int = Field(default=20, gt=0, strict=True)
+    # The verdict fails when a finding the PR introduced, at or above this
+    # severity, is still open; off, the verdict only informs.
+    fail_on: Literal["critical", "high", "medium", "low"] | None = None
     # Changed files never sent to the model: machine-written, so a finding on
     # them is noise, and often huge, so they'd eat `max_prompt_tokens`. A
     # pattern with no `/` matches the file name in any directory; one with a
@@ -161,6 +165,8 @@ class PermissionsWrite(BaseModel):
     # The one write default that's on — it's the core feature.
     comments: bool = True
     labels: bool = False
+    # Post the verdict as a `marginal` check run on the head commit.
+    checks: bool = False
     approve: bool = False
     push: bool = False
     merge: bool = False
