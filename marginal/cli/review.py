@@ -310,6 +310,8 @@ def run_review(
     skip_reason = _skip_reason(config.review, pull_request) if comment else None
     if skip_reason is not None:
         print(f"marginal review: skipped, nothing posted -- {skip_reason}", file=sys.stderr)
+        # A required check still needs this commit's verdict, from what's already open.
+        _publish_verdict(client, config, pr_number, pull_request, None, output_format)
         return 0
     reviews: list[dict[str, object]] = []
     summaries: list[dict[str, object]] = []
@@ -338,7 +340,6 @@ def run_review(
                     pull_request,
                     last_body_findings([r.get("body") for r in summaries]),
                     output_format,
-                    reviewed=True,
                 )
                 return 0
         except GitHubError as exc:
@@ -370,9 +371,7 @@ def run_review(
         print("marginal review: same prompt as the last review, no model call", file=sys.stderr)
         # The last review stands: its summary-body findings are still open.
         in_body = last_body_findings([r.get("body") for r in summaries])
-        _publish_verdict(
-            client, config, pr_number, pull_request, in_body, output_format, reviewed=True
-        )
+        _publish_verdict(client, config, pr_number, pull_request, in_body, output_format)
         return 0
     except MissingCredentialsError as exc:
         print(f"marginal review: {exc}", file=sys.stderr)
@@ -442,7 +441,13 @@ def run_review(
                 review_comments,
             )
         verdict = _publish_verdict(
-            client, config, pr_number, pull_request, in_body, output_format, reviewed=reviewed
+            client,
+            config,
+            pr_number,
+            pull_request,
+            in_body,
+            output_format,
+            unreviewed=over_budget is not None,
         )
 
     if output_format == "json":
@@ -820,13 +825,14 @@ def _publish_verdict(
     config: MarginalConfig,
     pr_number: int,
     pull_request: dict[str, object],
-    in_body: list[OpenFinding],
+    in_body: list[OpenFinding] | None,
     output_format: OutputFormat,
     *,
-    reviewed: bool,
+    unreviewed: bool = False,
 ) -> Verdict | None:
     """Work out what's still open on the PR -- marginal's unresolved threads
-    plus `in_body` -- and publish it: a `marginal` check run with
+    plus `in_body`, or what the last review recorded when it's `None` -- and
+    publish it: a `marginal` check run with
     `permissions.write.checks`, and `$GITHUB_OUTPUT` lines in GitHub Actions.
     Best-effort: a failure only logs a line to stderr. Reads the PR's
     threads again, so only when something uses the verdict."""
@@ -837,11 +843,20 @@ def _publish_verdict(
         found = open_thread_findings(
             client.list_review_comments(pr_number), client.list_review_threads(pr_number)
         )
+        if in_body is None:
+            trusted = trusted_author(client)
+            in_body = last_body_findings(
+                [
+                    r.get("body")
+                    for r in client.list_reviews(pr_number)
+                    if is_review_summary(r.get("body")) and trusted(r)
+                ]
+            )
     except GitHubError as exc:
         print(f"marginal review: couldn't work out the verdict: {exc}", file=sys.stderr)
         return None
     fail_on = Severity(config.review.fail_on) if config.review.fail_on else None
-    verdict = build_verdict(found + in_body, fail_on, reviewed=reviewed)
+    verdict = build_verdict(found + in_body, fail_on, unreviewed=unreviewed)
     if config.permissions.write.checks:
         try:
             client.create_check_run(

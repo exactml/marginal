@@ -3637,6 +3637,28 @@ def test_rerun_with_the_same_prompt_makes_no_model_call(
     assert "same prompt as the last review, no model call" in capsys.readouterr().err
 
 
+def test_a_skipped_draft_still_gets_the_verdict_of_whats_open(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    _write_reviewer_config_with_checks(tmp_path)
+    client = mock_github_client.return_value
+    findings = [_finding_at(2, "This sleep blocks the async retry loop.")]
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [])
+    first_post = client.create_review.call_args
+    client.create_check_run.reset_mock()
+    mock_provider.return_value.generate_structured.reset_mock()
+
+    client.get_pull_request.return_value = {**_pull_request(), "draft": True}
+    client.list_review_comments.return_value = [
+        {"id": 1, "body": first_post.kwargs["comments"][0]["body"]}
+    ]
+    client.list_review_threads.return_value = []
+    main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
+
+    mock_provider.return_value.generate_structured.assert_not_called()
+    assert client.create_check_run.call_args.args[1] == "failure"
+
+
 def test_same_prompt_rerun_keeps_failing_on_an_open_summary_body_finding(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
