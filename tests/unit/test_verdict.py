@@ -38,34 +38,33 @@ def test_open_thread_findings_skips_resolved_threads_replies_and_other_comments(
 
 
 def test_verdict_fails_at_or_above_fail_on_and_passes_below_it():
-    assert build_verdict([(Severity.HIGH, False)], Severity.HIGH, reviewed=True).conclusion == (
-        "failure"
-    )
-    assert build_verdict([(Severity.MEDIUM, False)], Severity.HIGH, reviewed=True).conclusion == (
-        "success"
-    )
+    assert build_verdict([(Severity.HIGH, False)], Severity.HIGH).conclusion == ("failure")
+    assert build_verdict([(Severity.MEDIUM, False)], Severity.HIGH).conclusion == ("success")
 
 
 def test_a_pre_existing_finding_never_fails_the_verdict():
-    verdict = build_verdict([(Severity.CRITICAL, True)], Severity.LOW, reviewed=True)
+    verdict = build_verdict([(Severity.CRITICAL, True)], Severity.LOW)
 
     assert verdict.conclusion == "success"
     assert verdict.as_dict()["open"] == 1
     assert verdict.as_dict()["pre_existing"] == 1
 
 
-def test_verdict_is_neutral_without_fail_on_or_without_a_review():
-    open_high = [(Severity.HIGH, False)]
+def test_verdict_is_neutral_without_fail_on():
+    assert build_verdict([(Severity.HIGH, False)], None).conclusion == "neutral"
 
-    assert build_verdict(open_high, None, reviewed=True).conclusion == "neutral"
-    assert build_verdict(open_high, Severity.LOW, reviewed=False).conclusion == "neutral"
+
+def test_a_push_too_big_to_review_fails_under_fail_on():
+    verdict = build_verdict([], Severity.HIGH, unreviewed=True)
+
+    assert verdict.conclusion == "failure"
+    assert check_output(verdict)["title"].startswith("Not reviewed: over review.max_prompt_tokens")
+    assert build_verdict([], None, unreviewed=True).conclusion == "neutral"
 
 
 def test_check_output_lists_open_counts_most_serious_first_with_a_hidden_verdict():
     verdict = build_verdict(
-        [(Severity.LOW, False), (Severity.HIGH, False), (Severity.HIGH, True)],
-        Severity.HIGH,
-        reviewed=True,
+        [(Severity.LOW, False), (Severity.HIGH, False), (Severity.HIGH, True)], Severity.HIGH
     )
 
     output = check_output(verdict)
@@ -81,17 +80,18 @@ def test_check_output_lists_open_counts_most_serious_first_with_a_hidden_verdict
         "low": 1,
         "pre_existing": 1,
         "fail_on": "high",
+        "reviewed": True,
     }
 
 
 def test_check_output_with_nothing_open():
-    output = check_output(build_verdict([], None, reviewed=True))
+    output = check_output(build_verdict([], None))
 
     assert output["title"] == "No open findings"
 
 
 def test_step_outputs_are_name_value_lines():
-    verdict = build_verdict([(Severity.HIGH, False)], Severity.HIGH, reviewed=True)
+    verdict = build_verdict([(Severity.HIGH, False)], Severity.HIGH)
 
     assert step_outputs(verdict) == (
         "conclusion=failure\nopen=1\nlow=0\nmedium=0\nhigh=1\ncritical=0\npre_existing=0\n"
@@ -100,14 +100,22 @@ def test_step_outputs_are_name_value_lines():
 
 def test_summary_body_findings_round_trip_through_the_marker():
     in_body = [(Severity.HIGH, False), (Severity.LOW, True)]
-    older = with_body_marker("### 👾 marginal review", [(Severity.CRITICAL, False)])
-    newer = with_body_marker(
-        with_body_marker("### 👾 marginal review", [(Severity.MEDIUM, False)]), in_body
-    )
+    summary = "### 👾 marginal review\n<!-- marginal:calls:2 -->"
+    marked = with_body_marker(with_body_marker(summary, [(Severity.MEDIUM, False)]), in_body)
 
-    assert newer.count("marginal:open-in-body") == 1
-    assert last_body_findings([older, newer]) == in_body
-    # Only the newest summary counts: a cleared record doesn't fall back to an older one.
-    assert last_body_findings([older, with_body_marker(older, [])]) == []
+    assert marked.count("marginal:open-in-body") == 1
+    assert last_body_findings([marked]) == in_body
+    assert last_body_findings([with_body_marker(marked, [])]) == []
     assert with_body_marker("no findings in the body", []) == "no findings in the body"
     assert last_body_findings([]) == []
+
+
+def test_body_findings_come_from_the_last_reviewed_summary_not_the_newest():
+    """The record is written to the summary that got the latest review count,
+    which isn't the newest one when a newer summary couldn't be edited."""
+    recorded = with_body_marker(
+        "### 👾 marginal review\n<!-- marginal:calls:3 -->", [(Severity.HIGH, False)]
+    )
+    newer = "### 👾 marginal review\n<!-- marginal:calls:2 -->"
+
+    assert last_body_findings([recorded, newer]) == [(Severity.HIGH, False)]

@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
+from marginal.review.render import calls_in
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 from marginal.review.schema import Severity
 
@@ -37,11 +38,13 @@ _BODY_MARKER = re.compile(r"<!-- marginal:open-in-body:([a-z:,]*) -->")
 class Verdict:
     """The open findings on a PR and what they add up to."""
 
-    # `success`, `failure`, or `neutral` when `fail_on` is off or nothing was reviewed.
+    # `success`, `failure`, or `neutral` when `fail_on` is off.
     conclusion: str
     counts: dict[Severity, int]
     pre_existing: int
     fail_on: Severity | None
+    # The push's diff never reached the model: over `review.max_prompt_tokens`.
+    unreviewed: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -50,6 +53,7 @@ class Verdict:
             **{s.value: self.counts.get(s, 0) for s in Severity},
             "pre_existing": self.pre_existing,
             "fail_on": self.fail_on.value if self.fail_on else None,
+            "reviewed": not self.unreviewed,
         }
 
 
@@ -86,9 +90,11 @@ def with_body_marker(body: str, in_body: list[OpenFinding]) -> str:
 
 
 def last_body_findings(bodies: list[str | None]) -> list[OpenFinding]:
-    """The summary-body findings the newest of `bodies` (oldest first)
-    records; an older one's record is out of date."""
-    match = _BODY_MARKER.search((bodies or [None])[-1] or "")
+    """The summary-body findings recorded by the last reviewed run: the one
+    of `bodies` (oldest first) with the highest review count, newest on a tie,
+    where that run wrote its record."""
+    latest = max(reversed(bodies), key=calls_in, default=None)
+    match = _BODY_MARKER.search(latest or "")
     if match is None:
         return []
     return [
@@ -99,18 +105,20 @@ def last_body_findings(bodies: list[str | None]) -> list[OpenFinding]:
 
 
 def build_verdict(
-    open_findings: list[OpenFinding], fail_on: Severity | None, *, reviewed: bool
+    open_findings: list[OpenFinding], fail_on: Severity | None, *, unreviewed: bool = False
 ) -> Verdict:
     """Sum `open_findings` up. With `fail_on`, fail on an open finding the PR
-    introduced at or above it; a pre-existing one never fails."""
+    introduced at or above it (a pre-existing one never fails), and on a push
+    too big to review, so padding a PR can't get it past the check."""
     counts = Counter(s for s, pre in open_findings if not pre)
-    if fail_on is None or not reviewed:
+    if fail_on is None:
         conclusion = "neutral"
-    elif any(_RANK[s] >= _RANK[fail_on] for s in counts):
+    elif unreviewed or any(_RANK[s] >= _RANK[fail_on] for s in counts):
         conclusion = "failure"
     else:
         conclusion = "success"
-    return Verdict(conclusion, dict(counts), sum(pre for _, pre in open_findings), fail_on)
+    pre_existing = sum(pre for _, pre in open_findings)
+    return Verdict(conclusion, dict(counts), pre_existing, fail_on, unreviewed)
 
 
 def check_output(verdict: Verdict) -> dict[str, str]:
@@ -126,8 +134,11 @@ def check_output(verdict: Verdict) -> dict[str, str]:
     else:
         summary = "Informational: set `review.fail_on` to fail this check on open findings."
     data = json.dumps(verdict.as_dict(), sort_keys=True)
+    title = "Open findings: " + ", ".join(parts) if parts else "No open findings"
+    if verdict.unreviewed:
+        title = f"Not reviewed: over review.max_prompt_tokens · {title}"
     return {
-        "title": "Open findings: " + ", ".join(parts) if parts else "No open findings",
+        "title": title,
         "summary": f"{summary}\n\n{VERDICT_MARKER} {data} -->",
     }
 
