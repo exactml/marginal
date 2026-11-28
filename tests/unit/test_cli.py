@@ -2,7 +2,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 import yaml
@@ -3089,6 +3089,55 @@ def _write_reviewer_config_with_labels(tmp_path):
         config.write("permissions:\n  write:\n    labels: true\n")
 
 
+def _write_reviewer_config_with_checks(tmp_path, fail_on="high"):
+    _write_reviewer_config(tmp_path)
+    with (tmp_path / ".marginal" / "config.yaml").open("a") as config:
+        config.write(f"review:\n  fail_on: {fail_on}\npermissions:\n  write:\n    checks: true\n")
+
+
+def test_verdict_check_fails_while_a_finding_is_open_and_passes_once_resolved(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    _write_reviewer_config_with_checks(tmp_path)
+    client = mock_github_client.return_value
+    findings = [_finding_at(2, "This sleep blocks the async retry loop.")]
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [])
+    first_post = client.create_review.call_args
+
+    client.list_review_threads.return_value = []
+    _run_review_posting(
+        tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [first_post]
+    )
+    head_sha, conclusion, output = client.create_check_run.call_args.args
+    assert (head_sha, conclusion) == (_pull_request()["head"]["sha"], "failure")
+    assert output["title"] == "Open findings: 1 high"
+
+    client.list_review_threads.return_value = [{"id": "T1", "is_resolved": True, "comment_id": 1}]
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [], [first_post])
+    assert client.create_check_run.call_args.args[1] == "success"
+
+
+def test_verdict_goes_to_step_outputs_without_a_check_run(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    _write_reviewer_config(tmp_path)
+    outputs = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    findings = [_finding_at(2, "This sleep blocks the async retry loop.")]
+    client = mock_github_client.return_value
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [])
+    first_post = client.create_review.call_args
+    client.list_review_threads.return_value = []
+
+    _run_review_posting(
+        tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [first_post]
+    )
+
+    client.create_check_run.assert_not_called()
+    assert "conclusion=neutral\nopen=1\n" in outputs.read_text()
+    assert "high=1\n" in outputs.read_text()
+
+
 def test_review_labels_the_pr_with_a_surviving_findings_severity(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
@@ -3180,7 +3229,8 @@ def test_review_warns_when_labelling_fails_and_still_finishes_the_run(
     assert exit_code == 0
     client.add_labels.assert_called_once()
     # The later steps still run: the re-check of earlier findings and the JSON.
-    client.list_review_threads.assert_called_once_with(42)
+    # Read twice: by the re-check, then by the verdict the JSON carries.
+    assert client.list_review_threads.call_args_list == [call(42), call(42)]
     captured = capsys.readouterr()
     assert json.loads(captured.out)["comment_posted"] is False
     assert (
@@ -3378,7 +3428,8 @@ def test_review_warns_when_removing_a_label_fails_and_still_finishes_the_run(
 
     assert exit_code == 0
     assert client.remove_label.call_count == 2
-    client.list_review_threads.assert_called_once_with(42)
+    # Read twice: by the re-check, then by the verdict the JSON carries.
+    assert client.list_review_threads.call_args_list == [call(42), call(42)]
     captured = capsys.readouterr()
     assert json.loads(captured.out)["comment_posted"] is False
     assert (

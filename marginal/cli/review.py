@@ -79,7 +79,15 @@ from marginal.review.render import (
     with_calls_marker,
 )
 from marginal.review.replies import ReplyThread, maintainer_replies
-from marginal.review.schema import FindingsResponse, Knowledge
+from marginal.review.schema import FindingsResponse, Knowledge, Severity
+from marginal.review.verdict import (
+    OpenFinding,
+    Verdict,
+    build_verdict,
+    check_output,
+    open_thread_findings,
+    step_outputs,
+)
 
 OutputFormat = Literal["text", "json"]
 
@@ -320,6 +328,10 @@ def run_review(
             if _at_review_limit(
                 client, pr_number, reviews, calls, config.review.max_reviews_per_pr, trusted
             ):
+                # The last review stands, and a required check needs this commit's verdict.
+                _publish_verdict(
+                    client, config, pr_number, pull_request, [], output_format, reviewed=True
+                )
                 return 0
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
@@ -348,6 +360,7 @@ def run_review(
         )
     except _SamePrompt:
         print("marginal review: same prompt as the last review, no model call", file=sys.stderr)
+        _publish_verdict(client, config, pr_number, pull_request, [], output_format, reviewed=True)
         return 0
     except MissingCredentialsError as exc:
         print(f"marginal review: {exc}", file=sys.stderr)
@@ -378,6 +391,7 @@ def run_review(
 
     patches = {str(file["filename"]): file.get("patch") for file in files}
     comment_posted = False
+    verdict = None
     if comment:
         try:
             comment_posted, already_reviewed = _post_review(
@@ -412,6 +426,11 @@ def run_review(
                 files,
                 review_comments,
             )
+        # Findings in the summary body have no thread to resolve: this run's count.
+        in_body = [(f.severity, f.pre_existing) for f in findings if not anchorable(f, patches)]
+        verdict = _publish_verdict(
+            client, config, pr_number, pull_request, in_body, output_format, reviewed=reviewed
+        )
 
     if output_format == "json":
         result = build_json_result(
@@ -430,6 +449,8 @@ def run_review(
         # Summed over every model call above: findings, its retry, the re-check.
         model = f"{reviewer_model.provider}:{reviewer_model.model}" if reviewer_model else None
         result["usage"] = {"model": model, **usage()}
+        if verdict is not None:
+            result["verdict"] = verdict.as_dict()
         print(json.dumps(result, indent=2))
 
     return 0
@@ -770,6 +791,49 @@ def _update_labels(
                 client.remove_label(pr_number, name)
             except GitHubError as exc:
                 print(f"marginal review: couldn't remove label {name}: {exc}", file=sys.stderr)
+
+
+def _publish_verdict(
+    client: GitHubClient,
+    config: MarginalConfig,
+    pr_number: int,
+    pull_request: dict[str, object],
+    in_body: list[OpenFinding],
+    output_format: OutputFormat,
+    *,
+    reviewed: bool,
+) -> Verdict | None:
+    """Work out what's still open on the PR -- marginal's unresolved threads
+    plus `in_body` -- and publish it: a `marginal` check run with
+    `permissions.write.checks`, and `$GITHUB_OUTPUT` lines in GitHub Actions.
+    Best-effort: a failure only logs a line to stderr. Reads the PR's
+    threads again, so only when something uses the verdict."""
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if not (config.permissions.write.checks or output_path or output_format == "json"):
+        return None
+    try:
+        found = open_thread_findings(
+            client.list_review_comments(pr_number), client.list_review_threads(pr_number)
+        )
+    except GitHubError as exc:
+        print(f"marginal review: couldn't work out the verdict: {exc}", file=sys.stderr)
+        return None
+    fail_on = Severity(config.review.fail_on) if config.review.fail_on else None
+    verdict = build_verdict(found + in_body, fail_on, reviewed=reviewed)
+    if config.permissions.write.checks:
+        try:
+            client.create_check_run(
+                str(pull_request["head"]["sha"]), verdict.conclusion, check_output(verdict)
+            )
+        except GitHubError as exc:
+            print(f"marginal review: couldn't post the check run: {exc}", file=sys.stderr)
+    if output_path:
+        try:
+            with open(output_path, "a") as output:
+                output.write(step_outputs(verdict))
+        except OSError as exc:
+            print(f"marginal review: couldn't write step outputs: {exc}", file=sys.stderr)
+    return verdict
 
 
 def _skip_reason(review: ReviewConfig, pull_request: dict[str, object]) -> str | None:
