@@ -85,8 +85,10 @@ from marginal.review.verdict import (
     Verdict,
     build_verdict,
     check_output,
+    last_body_findings,
     open_thread_findings,
     step_outputs,
+    with_body_marker,
 )
 
 OutputFormat = Literal["text", "json"]
@@ -330,7 +332,13 @@ def run_review(
             ):
                 # The last review stands, and a required check needs this commit's verdict.
                 _publish_verdict(
-                    client, config, pr_number, pull_request, [], output_format, reviewed=True
+                    client,
+                    config,
+                    pr_number,
+                    pull_request,
+                    last_body_findings([r.get("body") for r in summaries]),
+                    output_format,
+                    reviewed=True,
                 )
                 return 0
         except GitHubError as exc:
@@ -360,7 +368,11 @@ def run_review(
         )
     except _SamePrompt:
         print("marginal review: same prompt as the last review, no model call", file=sys.stderr)
-        _publish_verdict(client, config, pr_number, pull_request, [], output_format, reviewed=True)
+        # The last review stands: its summary-body findings are still open.
+        in_body = last_body_findings([r.get("body") for r in summaries])
+        _publish_verdict(
+            client, config, pr_number, pull_request, in_body, output_format, reviewed=True
+        )
         return 0
     except MissingCredentialsError as exc:
         print(f"marginal review: {exc}", file=sys.stderr)
@@ -392,6 +404,8 @@ def run_review(
     patches = {str(file["filename"]): file.get("patch") for file in files}
     comment_posted = False
     verdict = None
+    # Findings in the summary body have no thread to resolve, so the summary records them.
+    in_body = [(f.severity, f.pre_existing) for f in findings if not anchorable(f, patches)]
     if comment:
         try:
             comment_posted, already_reviewed = _post_review(
@@ -405,6 +419,7 @@ def run_review(
                 patches,
                 summaries=summaries,
                 calls=calls + 1 if reviewed else None,
+                in_body=in_body,
                 reviewed=reviewed,
                 over_budget=over_budget is not None,
                 knowledge=knowledge,
@@ -426,8 +441,6 @@ def run_review(
                 files,
                 review_comments,
             )
-        # Findings in the summary body have no thread to resolve: this run's count.
-        in_body = [(f.severity, f.pre_existing) for f in findings if not anchorable(f, patches)]
         verdict = _publish_verdict(
             client, config, pr_number, pull_request, in_body, output_format, reviewed=reviewed
         )
@@ -648,6 +661,7 @@ def _post_review(
     over_budget: bool,
     knowledge: list[Knowledge] | None = None,
     prompt_hash: str | None = None,
+    in_body: list[OpenFinding] | None = None,
 ) -> tuple[bool, bool]:
     """Post the review, leaving out findings already posted on this PR.
 
@@ -679,7 +693,7 @@ def _post_review(
             file=sys.stderr,
         )
         if calls:
-            _record_calls(client, pr_number, summaries, calls, prompt_hash)
+            _record_calls(client, pr_number, summaries, calls, prompt_hash, in_body or [])
         return False, already_reviewed
     verdict = verdict_line(new_findings, already_posted=len(findings) - len(new_findings))
     body = "\n".join(
@@ -697,6 +711,8 @@ def _post_review(
         + ([prompt_marker(prompt_hash)] if prompt_hash else [])
         + ([calls_marker(calls)] if calls else [])
     )
+    if calls:
+        body = with_body_marker(body, in_body or [])
     client.create_review(
         pr_number,
         body,
@@ -714,6 +730,7 @@ def _record_calls(
     summaries: list[dict[str, object]],
     calls: int,
     digest: str | None,
+    in_body: list[OpenFinding],
 ) -> None:
     """Write the model-review count, and the reviewed prompt's hash, into
     marginal's newest summary this token can edit, for a run that posted
@@ -727,7 +744,12 @@ def _record_calls(
             client.update_review(
                 pr_number,
                 int(review["id"]),
-                with_prompt_marker(with_calls_marker(str(review.get("body") or ""), calls), digest),
+                with_body_marker(
+                    with_prompt_marker(
+                        with_calls_marker(str(review.get("body") or ""), calls), digest
+                    ),
+                    in_body,
+                ),
             )
             return
         except GitHubError as exc:

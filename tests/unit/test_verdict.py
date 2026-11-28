@@ -6,8 +6,10 @@ from marginal.review.verdict import (
     VERDICT_MARKER,
     build_verdict,
     check_output,
+    last_body_findings,
     open_thread_findings,
     step_outputs,
+    with_body_marker,
 )
 
 _FP = "<!-- marginal:finding:0123456789abcdef -->"
@@ -94,3 +96,18 @@ def test_step_outputs_are_name_value_lines():
     assert step_outputs(verdict) == (
         "conclusion=failure\nopen=1\nlow=0\nmedium=0\nhigh=1\ncritical=0\npre_existing=0\n"
     )
+
+
+def test_summary_body_findings_round_trip_through_the_marker():
+    in_body = [(Severity.HIGH, False), (Severity.LOW, True)]
+    older = with_body_marker("### 👾 marginal review", [(Severity.CRITICAL, False)])
+    newer = with_body_marker(
+        with_body_marker("### 👾 marginal review", [(Severity.MEDIUM, False)]), in_body
+    )
+
+    assert newer.count("marginal:open-in-body") == 1
+    assert last_body_findings([older, newer]) == in_body
+    # Only the newest summary counts: a cleared record doesn't fall back to an older one.
+    assert last_body_findings([older, with_body_marker(older, [])]) == []
+    assert with_body_marker("no findings in the body", []) == "no findings in the body"
+    assert last_body_findings([]) == []

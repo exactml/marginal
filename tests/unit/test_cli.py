@@ -960,7 +960,9 @@ def test_review_with_unanchored_finding_posts_it_in_the_summary_body_not_inline(
     )
     client.create_review.assert_called_once_with(
         42,
-        "\n".join([out.rstrip("\n"), marker, _posted_prompt_marker(client), calls_marker(1)]),
+        "\n".join([out.rstrip("\n"), marker, _posted_prompt_marker(client), calls_marker(1)])
+        # The finding has no thread, so the summary records it for the verdict.
+        + "\n<!-- marginal:open-in-body:medium -->",
         event="COMMENT",
         comments=[],
     )
@@ -3633,6 +3635,35 @@ def test_rerun_with_the_same_prompt_makes_no_model_call(
     mock_provider.return_value.generate_structured.assert_not_called()
     mock_github_client.return_value.create_review.assert_not_called()
     assert "same prompt as the last review, no model call" in capsys.readouterr().err
+
+
+def test_same_prompt_rerun_keeps_failing_on_an_open_summary_body_finding(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    """A body finding has no thread: the skipped re-run reads it back from
+    the summary, so re-running the job can't turn a failing check green."""
+    _write_reviewer_config_with_checks(tmp_path, fail_on="medium")
+    client = mock_github_client.return_value
+    in_body = _evidenced(
+        file="marginal/retry.py",
+        line=None,
+        severity=Severity.MEDIUM,
+        message="Consider adding a backoff cap.",
+        quote="time.sleep(1)",
+        quote_line=2,
+    )
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [in_body], [])
+    first_post = client.create_review.call_args
+    assert client.create_check_run.call_args.args[1] == "failure"
+
+    client.create_check_run.reset_mock()
+    client.list_reviews.return_value = [{"body": first_post.args[1], "user": _WORKFLOW_BOT}]
+    client.list_review_comments.return_value = []
+    client.list_review_threads.return_value = []
+    main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
+
+    mock_provider.return_value.generate_structured.assert_called_once()
+    assert client.create_check_run.call_args.args[1] == "failure"
 
 
 def test_rerun_with_a_new_ci_conclusion_calls_the_model(

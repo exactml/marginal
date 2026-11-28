@@ -20,12 +20,17 @@ _BADGE = re.compile(
     r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*(?P<pre> · 🟣 pre-existing)?"
 )
 _RANK = {severity: rank for rank, severity in enumerate(Severity)}
+_SEVERITIES = {severity.value for severity in Severity}
 
 # Opens the hidden line in the check run's summary that a machine reads back.
 VERDICT_MARKER = "<!-- marginal:verdict"
 
 # One open finding: its severity, and whether it's pre-existing.
 OpenFinding = tuple[Severity, bool]
+
+# Records the findings a reviewed run put in the summary body, which have no
+# thread: a later run that skips the model reads them back from here.
+_BODY_MARKER = re.compile(r"<!-- marginal:open-in-body:([a-z:,]*) -->")
 
 
 @dataclass(frozen=True)
@@ -66,6 +71,31 @@ def open_thread_findings(
         if match and is_marginal_comment(body):
             found.append((Severity(match.group(1).lower()), bool(match.group("pre"))))
     return found
+
+
+def with_body_marker(body: str, in_body: list[OpenFinding]) -> str:
+    """`body` recording `in_body` as its open summary-body findings, and
+    recording none when `in_body` is empty."""
+    if not in_body and not _BODY_MARKER.search(body):
+        return body
+    body = _BODY_MARKER.sub("", body).rstrip()
+    if not in_body:
+        return body
+    record = ",".join(s.value + (":pre" if pre else "") for s, pre in in_body)
+    return f"{body}\n<!-- marginal:open-in-body:{record} -->"
+
+
+def last_body_findings(bodies: list[str | None]) -> list[OpenFinding]:
+    """The summary-body findings the newest of `bodies` (oldest first)
+    records; an older one's record is out of date."""
+    match = _BODY_MARKER.search((bodies or [None])[-1] or "")
+    if match is None:
+        return []
+    return [
+        (Severity(item.removesuffix(":pre")), item.endswith(":pre"))
+        for item in match.group(1).split(",")
+        if item.removesuffix(":pre") in _SEVERITIES
+    ]
 
 
 def build_verdict(
