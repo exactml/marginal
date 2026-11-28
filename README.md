@@ -351,7 +351,7 @@ After `marginal review --comment`, marginal sums up what is still open on the PR
 - **Step outputs**: in GitHub Actions, marginal writes `conclusion`, `open`, `critical`, `high`, `medium`, `low` and `pre_existing` to `$GITHUB_OUTPUT`.
 - **JSON**: `--comment --format json` carries the same `verdict` object.
 
-A push that skips the model call (same prompt, review limit) still gets a verdict, so a required check doesn't wait on a new commit. Working it out reads the PR's threads once more, so marginal only does it when one of these uses it.
+Every `--comment` run publishes a verdict, so a required check never waits on a new commit: a push that skips the model call (same prompt, review limit) or a PR marginal skips (a draft, a bot author, a `skip_labels` label) is judged on the findings already open. With `fail_on` set, a push too big to review (over `max_prompt_tokens`) fails, so making a PR bigger can't get it past the check. If agents open your PRs from a bot account, set `review.skip_bots: false`, or they're never reviewed. Working it out reads the PR's threads once more, so marginal only does it when one of these uses it.
 
 ### Policies
 
