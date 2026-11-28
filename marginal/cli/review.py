@@ -347,6 +347,18 @@ def run_review(
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
             return 1
+        if _only_skippable_since_last_review(
+            client, summaries, pull_request, config.review.skip_rereview_paths
+        ):
+            print(
+                "marginal review: skipped, no model call -- every file changed since the "
+                "last review matches review.skip_rereview_paths",
+                file=sys.stderr,
+            )
+            # The last review stands: its findings are still what's open.
+            in_body = last_body_findings([r.get("body") for r in summaries])
+            _publish_verdict(client, config, pr_number, pull_request, in_body)
+            return 0
 
     filenames = [str(file["filename"]) for file in files]
     ignore_paths = config.review.ignore_paths
@@ -832,6 +844,32 @@ def _update_labels(
                 client.remove_label(pr_number, name)
             except GitHubError as exc:
                 print(f"marginal review: couldn't remove label {name}: {exc}", file=sys.stderr)
+
+
+# GitHub's compare API lists at most this many files, without paging.
+_COMPARE_FILE_LIMIT = 300
+
+
+def _only_skippable_since_last_review(
+    client: GitHubClient,
+    summaries: list[dict[str, object]],
+    pull_request: dict[str, object],
+    patterns: list[str],
+) -> bool:
+    """Whether every file changed since the commit marginal's newest summary
+    reviewed matches `patterns`. False on a first review, a re-run of the same
+    commit, or a comparison that can't be read or is cut off -- those are reviewed."""
+    last = summaries[-1].get("commit_id") if summaries else None
+    head = str(pull_request["head"]["sha"])
+    if not patterns or not last or last == head:
+        return False
+    try:
+        changed = client.get_compare_files(str(last), head)
+    except GitHubError:
+        return False
+    return 0 < len(changed) < _COMPARE_FILE_LIMIT and all(
+        is_ignored(str(f["filename"]), patterns) for f in changed
+    )
 
 
 def _publish_verdict(

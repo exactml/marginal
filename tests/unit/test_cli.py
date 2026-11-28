@@ -3753,6 +3753,59 @@ def test_same_prompt_rerun_keeps_failing_on_an_open_summary_body_finding(
     assert client.create_check_run.call_args.args[1] == "failure"
 
 
+def _push_after_review(tmp_path, monkeypatch, mock_github_client, mock_provider, changed):
+    """Post a first review at commit `old`, then run again on the PR's head
+    with `changed` (or an error) as what changed since. Returns whether the
+    second run called the model."""
+    _write_reviewer_config(tmp_path)
+    client = mock_github_client.return_value
+    finding = _finding_at(2, "This sleep blocks the async retry loop.")
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [finding], [])
+    first_post = client.create_review.call_args
+    mock_provider.return_value.generate_structured.reset_mock()
+    client.list_reviews.return_value = [
+        {"body": first_post.args[1], "user": _WORKFLOW_BOT, "commit_id": "old"}
+    ]
+    if isinstance(changed, Exception):
+        client.get_compare_files.side_effect = changed
+    else:
+        client.get_compare_files.return_value = [{"filename": name} for name in changed]
+    # A new push: the prompt differs, so only the docs-only rule can skip it.
+    monkeypatch.setattr("marginal.cli.review.read_ci_conclusion", lambda *_: "failure")
+    main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
+    return mock_provider.return_value.generate_structured.called
+
+
+def test_a_push_that_only_touches_docs_after_a_review_makes_no_model_call(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    called = _push_after_review(
+        tmp_path, monkeypatch, mock_github_client, mock_provider, ["README.md", "docs/a/b.rst"]
+    )
+
+    assert not called
+    mock_github_client.return_value.get_compare_files.assert_called_once_with(
+        "old", _pull_request()["head"]["sha"]
+    )
+    assert "matches review.skip_rereview_paths" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        ["README.md", "marginal/retry.py"],
+        [],
+        ["README.md"] * 300,
+        GitHubAPIError(404, "No common ancestor"),
+    ],
+    ids=["code-too", "nothing-listed", "cut-off", "unreadable"],
+)
+def test_a_push_is_reviewed_unless_every_change_is_docs(
+    tmp_path, monkeypatch, mock_github_client, mock_provider, changed
+):
+    assert _push_after_review(tmp_path, monkeypatch, mock_github_client, mock_provider, changed)
+
+
 def test_rerun_with_a_new_ci_conclusion_calls_the_model(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
