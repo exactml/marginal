@@ -311,7 +311,9 @@ def run_review(
     if skip_reason is not None:
         print(f"marginal review: skipped, nothing posted -- {skip_reason}", file=sys.stderr)
         # A required check still needs this commit's verdict, from what's already open.
-        _publish_verdict(client, config, pr_number, pull_request, None, output_format)
+        _publish_verdict(
+            client, config, pr_number, pull_request, None, output_format, unreviewed=skip_reason
+        )
         return 0
     reviews: list[dict[str, object]] = []
     summaries: list[dict[str, object]] = []
@@ -340,6 +342,7 @@ def run_review(
                     pull_request,
                     last_body_findings([r.get("body") for r in summaries]),
                     output_format,
+                    unreviewed="review.max_reviews_per_pr reached",
                 )
                 return 0
         except GitHubError as exc:
@@ -447,7 +450,7 @@ def run_review(
             pull_request,
             in_body,
             output_format,
-            unreviewed=over_budget is not None,
+            unreviewed="over review.max_prompt_tokens" if over_budget is not None else None,
         )
 
     if output_format == "json":
@@ -828,7 +831,7 @@ def _publish_verdict(
     in_body: list[OpenFinding] | None,
     output_format: OutputFormat,
     *,
-    unreviewed: bool = False,
+    unreviewed: str | None = None,
 ) -> Verdict | None:
     """Work out what's still open on the PR -- marginal's unresolved threads
     plus `in_body`, or what the last review recorded when it's `None` -- and

@@ -54,12 +54,14 @@ def test_verdict_is_neutral_without_fail_on():
     assert build_verdict([(Severity.HIGH, False)], None).conclusion == "neutral"
 
 
-def test_a_push_too_big_to_review_fails_under_fail_on():
-    verdict = build_verdict([], Severity.HIGH, unreviewed=True)
+def test_a_push_the_model_didnt_review_fails_under_fail_on():
+    verdict = build_verdict([], Severity.HIGH, unreviewed="over review.max_prompt_tokens")
 
     assert verdict.conclusion == "failure"
-    assert check_output(verdict)["title"].startswith("Not reviewed: over review.max_prompt_tokens")
-    assert build_verdict([], None, unreviewed=True).conclusion == "neutral"
+    assert check_output(verdict)["title"] == (
+        "Not reviewed: over review.max_prompt_tokens · No open findings"
+    )
+    assert build_verdict([], None, unreviewed="a draft").conclusion == "neutral"
 
 
 def test_check_output_lists_open_counts_most_serious_first_with_a_hidden_verdict():

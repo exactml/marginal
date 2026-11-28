@@ -3637,7 +3637,7 @@ def test_rerun_with_the_same_prompt_makes_no_model_call(
     assert "same prompt as the last review, no model call" in capsys.readouterr().err
 
 
-def test_a_skipped_draft_still_gets_the_verdict_of_whats_open(
+def test_a_skipped_draft_fails_the_verdict_under_fail_on(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
     _write_reviewer_config_with_checks(tmp_path)
@@ -3656,7 +3656,9 @@ def test_a_skipped_draft_still_gets_the_verdict_of_whats_open(
     main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
 
     mock_provider.return_value.generate_structured.assert_not_called()
-    assert client.create_check_run.call_args.args[1] == "failure"
+    _, conclusion, output = client.create_check_run.call_args.args
+    assert conclusion == "failure"
+    assert output["title"].startswith("Not reviewed: the PR is a draft")
 
 
 def test_same_prompt_rerun_keeps_failing_on_an_open_summary_body_finding(
