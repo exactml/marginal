@@ -311,9 +311,9 @@ def run_review(
     if skip_reason is not None:
         print(f"marginal review: skipped, nothing posted -- {skip_reason}", file=sys.stderr)
         # A required check still needs this commit's verdict, from what's already open.
-        _publish_verdict(
-            client, config, pr_number, pull_request, None, output_format, unreviewed=skip_reason
-        )
+        # A required check still needs this commit's verdict, unless marginal is off.
+        if config.review.enabled:
+            _publish_verdict(client, config, pr_number, pull_request, None, unreviewed=skip_reason)
         return 0
     reviews: list[dict[str, object]] = []
     summaries: list[dict[str, object]] = []
@@ -341,7 +341,6 @@ def run_review(
                     pr_number,
                     pull_request,
                     last_body_findings([r.get("body") for r in summaries]),
-                    output_format,
                     unreviewed="review.max_reviews_per_pr reached",
                 )
                 return 0
@@ -374,7 +373,7 @@ def run_review(
         print("marginal review: same prompt as the last review, no model call", file=sys.stderr)
         # The last review stands: its summary-body findings are still open.
         in_body = last_body_findings([r.get("body") for r in summaries])
-        _publish_verdict(client, config, pr_number, pull_request, in_body, output_format)
+        _publish_verdict(client, config, pr_number, pull_request, in_body)
         return 0
     except MissingCredentialsError as exc:
         print(f"marginal review: {exc}", file=sys.stderr)
@@ -406,8 +405,13 @@ def run_review(
     patches = {str(file["filename"]): file.get("patch") for file in files}
     comment_posted = False
     verdict = None
-    # Findings in the summary body have no thread to resolve, so the summary records them.
-    in_body = [(f.severity, f.pre_existing) for f in findings if not anchorable(f, patches)]
+    # Findings in the summary body have no thread to resolve, so the summary
+    # records them; a push the model didn't review leaves the last record standing.
+    in_body = (
+        [(f.severity, f.pre_existing) for f in findings if not anchorable(f, patches)]
+        if over_budget is None
+        else last_body_findings([r.get("body") for r in summaries])
+    )
     if comment:
         try:
             comment_posted, already_reviewed = _post_review(
@@ -829,7 +833,7 @@ def _publish_verdict(
     pr_number: int,
     pull_request: dict[str, object],
     in_body: list[OpenFinding] | None,
-    output_format: OutputFormat,
+    output_format: OutputFormat = "text",
     *,
     unreviewed: str | None = None,
 ) -> Verdict | None:

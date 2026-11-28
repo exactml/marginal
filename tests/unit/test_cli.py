@@ -3661,6 +3661,23 @@ def test_a_skipped_draft_fails_the_verdict_under_fail_on(
     assert output["title"].startswith("Not reviewed: the PR is a draft")
 
 
+def test_review_turned_off_publishes_no_verdict(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    _write_reviewer_config(tmp_path)
+    with (tmp_path / ".marginal" / "config.yaml").open("a") as config:
+        config.write(
+            "review:\n  enabled: false\n  fail_on: high\npermissions:\n  write:\n    checks: true\n"
+        )
+
+    exit_code = _run_review_posting(
+        tmp_path, monkeypatch, mock_github_client, mock_provider, [], []
+    )
+
+    assert exit_code == 0
+    mock_github_client.return_value.create_check_run.assert_not_called()
+
+
 def test_same_prompt_rerun_keeps_failing_on_an_open_summary_body_finding(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
