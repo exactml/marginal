@@ -38,16 +38,16 @@ _DECISION_WORDS = re.compile(
 )
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
 # How a reply in a thread starts, before the part that could stand alone:
-# "Correct, ...", "Not changed: ...", "Fixed in abc123: ...". Punctuation must
+# "Correct, ...", "Not changed: ...", "Fixed: ...". Punctuation must
 # follow, so a sentence that begins "No caching on purpose" keeps its "No".
 _OPENER = re.compile(
-    r"^(?:(?:correct|agreed|right|yes|no|not changed|left as is|fixed(?: in \w+)?"
-    r"|known and accepted[^:,.]*)\s*[,:;]\s*)+",
+    r"^(?:(?:correct|agreed|right|yes|no|not changed|left as is|fixed(?: in \w+)?)"
+    r"\s*[,:;]\s*)+",
     re.IGNORECASE,
 )
 # Only makes sense inside its PR: "this PR", "#294", a commit hash (lowercase
 # hex with both a digit and a letter, so 3600000 or "defaced" isn't one).
-_PR_LOCAL = re.compile(r"\bthis (?:pr|pull request|push|change|commit)\b|#\d+", re.IGNORECASE)
+_PR_LOCAL = re.compile(r"\bthis (?:pr|pull request|push)\b|#\d+", re.IGNORECASE)
 _COMMIT = re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")
 _WORD = re.compile(r"[A-Za-z][\w'-]{3,}")
 _FILLER = {
@@ -199,9 +199,12 @@ def decisions_from_replies(
         sentence = next((s for s in _SENTENCE_END.split(text) if _DECISION_WORDS.search(s)), None)
         if sentence is None:
             continue
+        # Checked before the opener goes: "Fixed in 9f3c2ab" or "for this PR"
+        # there still ties the reply to its PR.
+        if _PR_LOCAL.search(sentence) or _COMMIT.search(sentence):
+            continue
         sentence = _OPENER.sub("", sentence)
-        local = _PR_LOCAL.search(sentence) or _COMMIT.search(sentence)
-        if not sentence or local or not _says_something(sentence):
+        if not sentence or not _says_something(sentence):
             continue
         sentence = (sentence[0].upper() + sentence[1:])[:200]
         source = f"{path}:{line}" if line else path

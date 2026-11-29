@@ -253,14 +253,17 @@ def test_cleaning_a_reply_keeps_what_the_decision_says():
         ("a.py", 2, "Known and accepted since the cache is rebuilt nightly by design.", "x"),
         ("a.py", 3, "Timeouts stay at 3600000 ms on purpose, for slow exports.", "x"),
         ("a.py", 4, "Fixed in 9f3c2ab: we chose retries over failing fast.", "x"),
+        ("a.py", 5, "Known and accepted risk of stale reads, by design: nightly rebuilds.", "x"),
+        ("a.py", 6, "Retries are deliberate because this change in latency is fine.", "x"),
     ]
 
     assert [c.subject for c in decisions_from_replies(replies)] == [
         "decision: No caching on purpose: results change per request.",
         "decision: Known and accepted since the cache is rebuilt nightly by design.",
         "decision: Timeouts stay at 3600000 ms on purpose, for slow exports.",
-        # The opener, hash and all, goes; what's left stands alone.
-        "decision: We chose retries over failing fast.",
+        # A hash anywhere ties the reply to its PR, opener or not: not proposed.
+        "decision: Known and accepted risk of stale reads, by design: nightly rebuilds.",
+        "decision: Retries are deliberate because this change in latency is fine.",
     ]
 
 
