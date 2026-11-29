@@ -3800,8 +3800,16 @@ def test_a_push_that_only_touches_docs_after_a_review_makes_no_model_call(
         ["README.md"] * 300,
         GitHubAPIError(404, "No common ancestor"),
         [{"filename": "docs/auth.py", "previous_filename": "marginal/auth.py"}],
+        ["docs/conf.py"],
     ],
-    ids=["code-too", "nothing-listed", "cut-off", "unreadable", "code-renamed-into-docs"],
+    ids=[
+        "code-too",
+        "nothing-listed",
+        "cut-off",
+        "unreadable",
+        "code-renamed-into-docs",
+        "code-under-docs",
+    ],
 )
 def test_a_push_is_reviewed_unless_every_change_is_docs(
     tmp_path, monkeypatch, mock_github_client, mock_provider, changed
