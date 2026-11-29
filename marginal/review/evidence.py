@@ -160,6 +160,32 @@ def decide(findings: list[Finding], view: CodeView, *, max_comments: int) -> lis
     return posted[:max_comments] + decisions
 
 
+def on_reviewed_code(
+    findings: list[Finding], changed: list[dict[str, object]], min_severity: Severity
+) -> list[Finding]:
+    """A later push's `findings` below `min_severity` with no verified quote
+    on a line `changed` (the files changed since the last review) adds: minor,
+    and in code the last review already saw. A changed file GitHub gives no
+    patch for (large or binary) counts as changed throughout."""
+    added: dict[str, set[int] | None] = {
+        str(f["filename"]): _new_lines(str(f["patch"]))[1] if f.get("patch") else None
+        for f in changed
+    }
+
+    def on_change(file: str, line: int) -> bool:
+        return file in added and (added[file] is None or line in added[file])
+
+    found = []
+    for finding in findings:
+        if _SEVERITY_RANK[finding.severity] >= _SEVERITY_RANK[min_severity]:
+            continue
+        checks = finding.checks
+        quotes = zip(finding.evidence[:MAX_QUOTES], checks.quotes if checks else (), strict=False)
+        if not any(ok and on_change(e.file, e.line) for e, ok in quotes):
+            found.append(finding)
+    return found
+
+
 def _anchor(finding: Finding, view: CodeView) -> None:
     """Move each quote a model numbered a line or two off to where it really
     is, and the finding with it when it pointed at that quote, so a posted

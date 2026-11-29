@@ -90,6 +90,11 @@ class ReviewConfig(BaseModel):
     # After the first review, a push that changes only files matching these
     # (same rules as `ignore_paths`) gets no model call; `[]` turns it off.
     skip_rereview_paths: list[str] = Field(default_factory=lambda: ["*.md", "*.rst"])
+    # After the first review, a new finding below this severity whose evidence
+    # is all on code the push didn't change is posted tagged "on code reviewed
+    # before" and never fails the verdict, so fix loops converge without
+    # hiding anything; `null` lets every finding block.
+    later_push_min_severity: Literal["critical", "high", "medium", "low"] | None = "high"
     tone: ReviewTone = ReviewTone.CONCISE
     # With `--comment`, these PRs get no review posted and no model call:
     # unfinished (drafts), machine-written (bot authors), or opted out by

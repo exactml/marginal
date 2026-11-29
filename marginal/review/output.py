@@ -61,7 +61,7 @@ def build_json_result(
 
 
 def _finding_json(finding: Finding, patches: dict[str, str | None]) -> dict[str, object]:
-    data = finding.model_dump(mode="json")
+    data = finding.model_dump(mode="json") | {"reviewed_before": finding.reviewed_before}
     span = comment_span(finding, patches)
     if span is not None and span[0] < span[1]:
         data["start_line"], data["end_line"] = span
