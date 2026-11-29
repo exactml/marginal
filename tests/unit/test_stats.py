@@ -1,0 +1,189 @@
+import json
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+import pytest
+
+from marginal.cli import main
+from marginal.cli.compact import DISMISSED_SUFFIX, _resolution
+from marginal.cli.stats import finding_outcomes
+from marginal.review.dedup import fingerprint_marker
+from marginal.review.render import calls_marker
+from marginal.review.replies import RESOLVED_MARKER
+from marginal.review.schema import Recheck
+
+_BOT = {"login": "github-actions[bot]", "type": "Bot"}
+_SUMMARY = "### 👾 marginal review\n\n**1 finding**"
+
+
+_EMOJI = {"Critical": "🔴", "High": "🟠", "Medium": "🟡", "Low": "⚪"}
+
+
+def _finding(id, severity="High", pre_existing=False):
+    marker = fingerprint_marker("0123456789abcdef")
+    tag = " · 🟣 pre-existing" if pre_existing else ""
+    body = f"{_EMOJI[severity]} **{severity}**{tag}\n\nx\n{marker}"
+    return {"id": id, "body": body, "user": _BOT}
+
+
+def _resolved(id, parent, reason="the sleep is gone"):
+    body = f"✅ **Resolved**: {reason}\n\n{RESOLVED_MARKER}"
+    return {"id": id, "in_reply_to_id": parent, "body": body, "user": _BOT}
+
+
+def test_finding_outcomes_tell_fixed_dismissed_and_open_apart():
+    comments = [
+        _finding(1, "High"),
+        _resolved(2, 1),
+        _finding(3, "Medium"),
+        _resolved(4, 3, f'@ana says this isn\'t an issue ("on purpose"), {DISMISSED_SUFFIX}'),
+        _finding(5, "Low"),
+        _finding(6, "Critical"),
+        {"id": 7, "in_reply_to_id": 6, "body": "will fix"},
+        {"id": 8, "body": "🟠 **High** typed by a person, no marker"},
+        _finding(9, "Critical", pre_existing=True),
+    ]
+    threads = [{"id": "T5", "is_resolved": True, "comment_id": 5}]
+
+    assert finding_outcomes(comments, threads) == [
+        ("high", "fixed"),
+        ("medium", "dismissed"),
+        ("low", "dismissed"),
+        ("critical", "open"),
+        ("pre_existing", "open"),
+    ]
+
+
+@pytest.fixture
+def client():
+    with patch("marginal.cli.stats.GitHubClient") as client_cls:
+        yield client_cls.return_value
+
+
+def _pr(number, days_ago, merged=True):
+    updated = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    return {
+        "number": number,
+        "title": f"PR {number}",
+        "updated_at": updated.isoformat().replace("+00:00", "Z"),
+        "merged_at": "2026-11-01T00:00:00Z" if merged else None,
+    }
+
+
+def _github(client):
+    """PR 1: reviewed 3 times, a fixed high and an open low. PR 2: never
+    reviewed by marginal. PR 3: updated 40 days ago, outside the window."""
+    pages = {1: [_pr(1, 2)], 2: [_pr(2, 5), _pr(3, 40)]}
+    client.list_recent_pull_requests.side_effect = lambda page: pages.get(page, [])
+    reviews = {
+        1: [{"body": f"{_SUMMARY}\n{calls_marker(3)}", "user": _BOT}],
+        2: [{"body": "LGTM", "user": {"login": "ana", "type": "User"}}],
+    }
+    client.list_reviews.side_effect = lambda n: reviews[n]
+    client.list_review_comments.return_value = [
+        _finding(1, "High"),
+        _resolved(2, 1),
+        _finding(3, "Low"),
+        _finding(4, "Critical", pre_existing=True),
+    ]
+    client.list_review_threads.return_value = []
+
+
+def test_stats_sums_up_the_prs_marginal_reviewed_in_the_window(client, capsys):
+    _github(client)
+
+    exit_code = main(["stats", "--repo", "acme/widgets", "--format", "json"])
+
+    assert exit_code == 0
+    result = json.loads(capsys.readouterr().out)
+    assert {k: result[k] for k in ("prs_reviewed", "model_reviews", "reviews_per_pr")} == {
+        "prs_reviewed": 1,
+        "model_reviews": 3,
+        "reviews_per_pr": 3.0,
+    }
+    assert result["findings"] == {
+        "posted": 3,
+        "by_severity": {"critical": 0, "high": 1, "medium": 0, "low": 1},
+        "pre_existing": 1,
+        "fixed": 1,
+        "dismissed": 0,
+        "open": 2,
+        "fixed_rate": 0.33,
+        "dismissed_rate": 0.0,
+        "open_rate": 0.67,
+    }
+    assert result["prs"] == [
+        {
+            "number": 1,
+            "title": "PR 1",
+            "merged": True,
+            "reviews": 3,
+            "findings": 3,
+            "fixed": 1,
+            "dismissed": 0,
+            "open": 2,
+        }
+    ]
+    # Pages on, and stops at the first PR older than the window: PR 3 is never read.
+    assert [c.args[0] for c in client.list_reviews.call_args_list] == [1, 2]
+    assert [c.args[0] for c in client.list_recent_pull_requests.call_args_list] == [1, 2]
+
+
+def test_stats_text_summary(client, capsys):
+    _github(client)
+
+    main(["stats", "--repo", "acme/widgets"])
+
+    assert capsys.readouterr().out.splitlines() == [
+        "marginal stats · acme/widgets · last 30 days",
+        "PRs reviewed: 1 · model reviews: 3 (3.0 per PR)",
+        "Findings: 3 posted · 🔴 0 🟠 1 🟡 0 ⚪ 1 · 🟣 1 pre-existing",
+        "Outcome: 1 fixed (33%) · 0 dismissed (0%) · 2 open (67%)",
+    ]
+
+
+def test_stats_with_nothing_reviewed(client, capsys):
+    client.list_recent_pull_requests.return_value = []
+
+    main(["stats", "--repo", "acme/widgets", "--days", "7"])
+
+    assert capsys.readouterr().out.splitlines() == [
+        "marginal stats · acme/widgets · last 7 days",
+        "PRs reviewed: 0 · model reviews: 0",
+        "Findings: none posted",
+    ]
+
+
+def test_a_pasted_marker_or_look_alike_doesnt_change_the_numbers():
+    agent = {"login": "agent", "type": "User"}
+    forged_reply = _resolved(2, 1) | {"user": agent}
+    forged_finding = _finding(3, "Critical") | {"user": agent}
+    comments = [_finding(1), forged_reply, forged_finding]
+
+    outcomes = finding_outcomes(comments, [], lambda c: c.get("user") == _BOT)
+
+    assert outcomes == [("high", "open")]
+
+
+def test_dismissal_is_read_from_marginals_own_reply_not_from_a_quoted_sentence():
+    person = {"id": 9, "user": {"login": "ana"}, "body": "on purpose"}
+    dismissed = _resolution(
+        Recheck(id=1, still_applies=False, reason="", dismissed_by=9), {9: person}
+    )
+    fixed_reason = f"the cap is back; the old note said {DISMISSED_SUFFIX}"
+    comments = [
+        _finding(1),
+        _resolved(2, 1, dismissed),
+        _finding(3),
+        _resolved(4, 3, fixed_reason),
+    ]
+
+    assert finding_outcomes(comments, []) == [("high", "dismissed"), ("high", "fixed")]
+
+
+@pytest.mark.parametrize("days", ["0", "-3"])
+def test_stats_rejects_a_window_under_one_day(days, capsys):
+    with pytest.raises(SystemExit):
+        main(["stats", "--repo", "acme/widgets", "--days", days])
+
+    assert "must be at least 1" in capsys.readouterr().err

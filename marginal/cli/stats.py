@@ -1,0 +1,169 @@
+"""Sum up what happens to marginal's findings: `marginal stats`.
+
+Read from the PR threads marginal already writes, with no model call.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections import Counter
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta, timezone
+
+from marginal.cli.compact import DISMISSAL_REPLY
+from marginal.cli.propose import trusted_author
+from marginal.config.schema import PermissionsConfig
+from marginal.github.client import GitHubClient
+from marginal.github.errors import GitHubError
+from marginal.review.render import SEVERITY_EMOJI, calls_in, is_review_summary
+from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
+
+# The badge a finding comment opens with; a bug that was on the base branch
+# adds `· 🟣 pre-existing`, and older comments `· 92% confidence`.
+_BADGE = re.compile(
+    r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*(?P<pre> · 🟣 pre-existing)?"
+)
+# Counted apart from the severities, like the verdict and labels do.
+PRE_EXISTING = "pre_existing"
+OUTCOMES = ("fixed", "dismissed", "open")
+
+
+def run_stats(repo: str, *, days: int = 30, output_format: str = "text") -> int:
+    """Print what happened to marginal's findings on the PRs it reviewed that
+    were updated in the last `days`. Errors print one stderr line and exit 1."""
+    client = GitHubClient(repo, PermissionsConfig())
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    try:
+        trusted = trusted_author(client)
+        prs = []
+        for pr in _updated_since(client, since):
+            pr_stats = _pr_stats(client, pr, trusted)
+            if pr_stats is not None:
+                prs.append(pr_stats)
+    except GitHubError as exc:
+        print(f"marginal stats: {exc}", file=sys.stderr)
+        return 1
+    result = summarize(repo, days, prs)
+    if output_format == "json":
+        print(json.dumps(result, indent=2))
+    else:
+        print("\n".join(_text(result)))
+    return 0
+
+
+def finding_outcomes(
+    comments: list[dict[str, object]],
+    threads: list[dict[str, object]],
+    trusted: Callable[[dict[str, object]], bool] = lambda _: True,
+) -> list[tuple[str, str]]:
+    """`(severity, outcome)` of each marginal finding in `comments`, with
+    `PRE_EXISTING` for the severity of one tagged pre-existing: fixed
+    when marginal's re-check resolved it, dismissed when marginal closed it on
+    a person's reply or someone resolved the thread by hand, open otherwise.
+    Only a `trusted` author's findings and resolution replies count, so a
+    pasted marker or look-alike can't change the numbers."""
+    closed_by_marginal = {
+        c.get("in_reply_to_id"): bool(DISMISSAL_REPLY.match(str(c.get("body") or "")))
+        for c in comments
+        if RESOLVED_MARKER in str(c.get("body") or "") and trusted(c)
+    }
+    resolved = {t["comment_id"] for t in threads if t["is_resolved"]}
+    outcomes = []
+    for comment in comments:
+        body = str(comment.get("body") or "")
+        match = _BADGE.match(body)
+        if comment.get("in_reply_to_id") or not match or not is_marginal_comment(body):
+            continue
+        if not trusted(comment):  # a pasted look-alike isn't one of marginal's findings
+            continue
+        if comment["id"] in closed_by_marginal:
+            outcome = "dismissed" if closed_by_marginal[comment["id"]] else "fixed"
+        else:
+            outcome = "dismissed" if comment["id"] in resolved else "open"
+        severity = PRE_EXISTING if match.group("pre") else match.group(1).lower()
+        outcomes.append((severity, outcome))
+    return outcomes
+
+
+def summarize(repo: str, days: int, prs: list[dict[str, object]]) -> dict[str, object]:
+    """Totals and rates over `prs` (each from `_pr_stats`)."""
+    severities = Counter(s for pr in prs for s in pr["severities"])
+    outcomes = Counter({o: sum(pr[o] for pr in prs) for o in OUTCOMES})
+    posted = sum(severities.values())
+    reviews = sum(pr["reviews"] for pr in prs)
+    return {
+        "repo": repo,
+        "days": days,
+        "prs_reviewed": len(prs),
+        "model_reviews": reviews,
+        "reviews_per_pr": round(reviews / len(prs), 2) if prs else None,
+        "findings": {
+            "posted": posted,
+            "by_severity": {s.value: severities[s.value] for s in SEVERITY_EMOJI},
+            "pre_existing": severities[PRE_EXISTING],
+            **{o: outcomes[o] for o in OUTCOMES},
+            **{f"{o}_rate": round(outcomes[o] / posted, 2) if posted else None for o in OUTCOMES},
+        },
+        "prs": [{k: v for k, v in pr.items() if k != "severities"} for pr in prs],
+    }
+
+
+def _pr_stats(
+    client: GitHubClient, pr: dict[str, object], trusted: Callable[[dict[str, object]], bool]
+) -> dict[str, object] | None:
+    """One PR's reviews and finding outcomes, or `None` if marginal never reviewed it."""
+    number = int(pr["number"])
+    summaries = [
+        r.get("body")
+        for r in client.list_reviews(number)
+        if is_review_summary(r.get("body")) and trusted(r)
+    ]
+    if not summaries:
+        return None
+    outcomes = finding_outcomes(
+        client.list_review_comments(number), client.list_review_threads(number), trusted
+    )
+    counts = Counter(outcome for _, outcome in outcomes)
+    return {
+        "number": number,
+        "title": pr.get("title"),
+        "merged": bool(pr.get("merged_at")),
+        # Reviews before the count existed have no marker: each counts as one.
+        "reviews": max(map(calls_in, summaries)) or len(summaries),
+        "findings": len(outcomes),
+        **{o: counts[o] for o in OUTCOMES},
+        "severities": [s for s, _ in outcomes],
+    }
+
+
+def _updated_since(client: GitHubClient, since: datetime) -> Iterator[dict[str, object]]:
+    """The PRs updated since `since`, newest first, a page at a time."""
+    page = 1
+    while batch := client.list_recent_pull_requests(page):
+        for pr in batch:
+            if _parse_time(pr["updated_at"]) < since:
+                return
+            yield pr
+        page += 1
+
+
+def _text(result: dict[str, object]) -> list[str]:
+    findings = result["findings"]
+    lines = [
+        f"marginal stats · {result['repo']} · last {result['days']} days",
+        f"PRs reviewed: {result['prs_reviewed']} · model reviews: {result['model_reviews']}"
+        + (f" ({result['reviews_per_pr']} per PR)" if result["reviews_per_pr"] else ""),
+    ]
+    if not findings["posted"]:
+        return [*lines, "Findings: none posted"]
+    by_severity = " ".join(
+        f"{emoji} {findings['by_severity'][s.value]}" for s, emoji in SEVERITY_EMOJI.items()
+    ) + (f" · 🟣 {findings['pre_existing']} pre-existing" if findings["pre_existing"] else "")
+    outcome = " · ".join(f"{findings[o]} {o} ({findings[f'{o}_rate']:.0%})" for o in OUTCOMES)
+    return [*lines, f"Findings: {findings['posted']} posted · {by_severity}", f"Outcome: {outcome}"]
+
+
+def _parse_time(value: object) -> datetime:
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
