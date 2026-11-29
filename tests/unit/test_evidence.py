@@ -275,3 +275,10 @@ def test_a_finding_next_to_a_deleted_line_counts_as_changed(tmp_path):
     deleted_guard = [{"filename": "pk.py", "patch": "@@ -11,3 +11,2 @@\n a\n-guard()\n b\n"}]
 
     assert on_reviewed_code([finding], deleted_guard, Severity.HIGH) == []
+
+
+def test_a_finding_on_a_changed_line_isnt_tagged_whatever_it_quotes(tmp_path):
+    finding = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.LOW), tmp_path)
+    finding.line = 11  # inside the push's hunk; its quote is on line 12, outside it
+
+    assert on_reviewed_code([finding], CHANGED, Severity.HIGH) == []

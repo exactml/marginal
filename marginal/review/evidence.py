@@ -184,7 +184,9 @@ def on_reviewed_code(
             continue
         checks = finding.checks
         quotes = zip(finding.evidence[:MAX_QUOTES], checks.quotes if checks else (), strict=False)
-        if not any(ok and on_change(e.file, e.line) for e, ok in quotes):
+        # Its own line counts too: only a finding wholly on old code is tagged.
+        on_its_line = finding.line is not None and on_change(finding.file, finding.line)
+        if not on_its_line and not any(ok and on_change(e.file, e.line) for e, ok in quotes):
             found.append(finding)
     return found
 
