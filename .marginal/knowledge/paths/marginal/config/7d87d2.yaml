@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: After marginal has reviewed a PR, a push whose changed files all match
+  review.skip_rereview_paths (default *.md and *.rst) gets no model call, and the
+  earlier review and its open findings stand.
+about: marginal/config/schema.py
+source: marginal/config/schema.py:92
+pr: 314
+author: exactml
