@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: A finding counts as dismissed when marginal closed it because a person
+  said it isn't an issue, or when someone resolved its thread by hand. It counts as
+  fixed when marginal's re-check resolved it, and as open otherwise.
+about: marginal/cli/stats.py
+source: marginal/cli/stats.py:81
+pr: 319
+author: exactml
