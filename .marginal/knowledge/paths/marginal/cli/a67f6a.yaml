@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A finding resolved as fixed (on this push or an earlier one) no longer
+  counts as already posted, so a similar new finding beside it gets posted.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:706
+pr: 321
+author: exactml

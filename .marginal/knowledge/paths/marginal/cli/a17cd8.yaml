@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A summary from a review that saw only part of the diff, or that never reached
+  the model, is not used as the baseline for what was reviewed before.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:888
+pr: 315
+author: exactml

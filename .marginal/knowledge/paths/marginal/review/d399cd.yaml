@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: When review.max_comments limits what gets posted, the PR's own findings
+  are ranked ahead of pre-existing ones, so pre-existing findings are dropped first,
+  whatever their severity.
+about: marginal/review/evidence.py
+source: marginal/review/evidence.py:153
+pr: 310
+author: exactml
