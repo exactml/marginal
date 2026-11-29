@@ -9,6 +9,7 @@ from typing import get_args
 
 from marginal.cli.compact import run_compact
 from marginal.cli.doctor import run_doctor
+from marginal.cli.findings import run_findings
 from marginal.cli.help import run_help
 from marginal.cli.init import run_init
 from marginal.cli.propose import run_propose
@@ -87,6 +88,21 @@ def main(argv: list[str] | None = None) -> int:
         "--comment", action="store_true", help="Reply in each resolved finding's thread"
     )
 
+    findings_parser = subparsers.add_parser(
+        "findings", help="List marginal's open findings on a PR, for a person or an agent"
+    )
+    findings_parser.add_argument("--repo", required=True, help="GitHub repository as owner/name")
+    findings_parser.add_argument(
+        "--pr", type=int, required=True, dest="pr_number", help="Pull request number"
+    )
+    findings_parser.add_argument(
+        "--format",
+        choices=["text", "json"],
+        default="text",
+        dest="output_format",
+        help="Output format for stdout (default: text)",
+    )
+
     propose_parser = subparsers.add_parser(
         "propose", help="Show the knowledge a pull request proposes, as one PR comment"
     )
@@ -116,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_help(parser, subparsers, args.topic)
     if args.command == "compact":
         return run_compact(args.repo, args.pr_number, comment=args.comment)
+    if args.command == "findings":
+        return run_findings(args.repo, args.pr_number, output_format=args.output_format)
     if args.command == "propose":
         return run_propose(args.repo, args.pr_number, comment=args.comment)
     if args.command == "doctor":
