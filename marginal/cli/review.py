@@ -418,6 +418,19 @@ def run_review(
     comment_posted = False
     verdict = None
     if comment:
+        open_ids = None
+        # Each later push re-checks what marginal flagged before, ahead of
+        # posting: a new finding is then only a repeat of one still open, not
+        # of one this push fixed. Only a resolved finding gets anything posted.
+        if summaries and reviewed:
+            open_ids = _close_resolved_findings(
+                client,
+                reviewer_model,
+                config.review.max_prompt_tokens,
+                pr_number,
+                files,
+                review_comments,
+            )
         try:
             comment_posted, already_reviewed, in_body = _post_review(
                 client,
@@ -434,6 +447,7 @@ def run_review(
                 over_budget=over_budget is not None,
                 knowledge=knowledge,
                 prompt_hash=reviewed_hash,
+                open_ids=open_ids,
             )
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
@@ -443,17 +457,6 @@ def run_review(
             in_body = last_body_findings([r.get("body") for r in summaries])
         if config.permissions.write.labels:
             _update_labels(client, pr_number, pull_request, findings, dropped, reviewed=reviewed)
-        # Each later push also re-checks what marginal flagged before; only a
-        # resolved finding gets anything posted.
-        if already_reviewed and reviewed:
-            _close_resolved_findings(
-                client,
-                reviewer_model,
-                config.review.max_prompt_tokens,
-                pr_number,
-                files,
-                review_comments,
-            )
         verdict = _publish_verdict(
             client,
             config,
@@ -680,6 +683,7 @@ def _post_review(
     over_budget: bool,
     knowledge: list[Knowledge] | None = None,
     prompt_hash: str | None = None,
+    open_ids: set[object] | None = None,
 ) -> tuple[bool, bool, list[OpenFinding]]:
     """Post the review, leaving out findings already posted on this PR.
 
@@ -687,11 +691,16 @@ def _post_review(
     PR, unless the prompt was over budget. Returns whether it posted, whether
     marginal had reviewed this PR before, and the findings that have no
     thread (posted in the summary body, now or earlier), which the summary
-    records for the verdict. Raises `GitHubError`.
+    records for the verdict. With `open_ids` (from the re-check), only those
+    findings count as already posted. Raises `GitHubError`.
     """
     # Read just before posting: the model call can take a while, and a run
     # that overlapped this one may have posted since.
     reviews = client.list_reviews(pr_number)
+    # Only a finding still open hides a new one as its repeat: one resolved
+    # by hand or by this push's re-check is about code that changed.
+    if open_ids is not None:
+        review_comments = [c for c in review_comments if c.get("id") in open_ids]
     posted = posted_fingerprints(
         [review.get("body") for review in reviews] + [c.get("body") for c in review_comments]
     )
@@ -949,9 +958,10 @@ def _close_resolved_findings(
     pr_number: int,
     files: list[dict[str, object]],
     review_comments: list[dict[str, object]],
-) -> None:
+) -> set[object] | None:
     """Best-effort `marginal compact --comment` for a re-review: logs one line
-    to stderr and never fails the review or touches stdout."""
+    to stderr and never fails the review or touches stdout. Returns the ids of
+    marginal's findings still open afterwards, or `None` if it couldn't tell."""
     try:
         findings, verdicts = close_resolved_findings(
             client,
@@ -967,7 +977,7 @@ def _close_resolved_findings(
         )
     except (CompactSkipped, ProviderError, GitHubError) as exc:
         print(f"marginal review: couldn't re-check earlier findings: {exc}", file=sys.stderr)
-        return
+        return None
     if findings:
         resolved = sum(1 for v in verdicts.values() if is_closed(v))
         print(
@@ -975,6 +985,8 @@ def _close_resolved_findings(
             f"{resolved} resolved, {len(findings) - resolved} still open",
             file=sys.stderr,
         )
+    # A finding the model left out of its answer stays open.
+    return {c["id"] for c in findings if not (c["id"] in verdicts and is_closed(verdicts[c["id"]]))}
 
 
 async def _generate_findings(

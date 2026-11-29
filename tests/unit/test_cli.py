@@ -4350,10 +4350,11 @@ def _rereview(
     earlier_review=True,
     recheck_error=None,
     extra_args=(),
+    new_findings=(),
 ):
     """Run `marginal review --comment` on a PR where marginal flagged line 2
-    before, with the model generating no new findings and answering the
-    re-check of that earlier finding with `still_applies`."""
+    before, with the model generating `new_findings` (none by default) and
+    answering the re-check of that earlier finding with `still_applies`."""
     from marginal.review.schema import Recheck, RecheckResponse
 
     _write_reviewer_config(tmp_path)
@@ -4373,7 +4374,7 @@ def _rereview(
 
     async def generate(prompt, schema, effort=None):
         if schema is FindingsResponse:
-            return FindingsResponse(findings=[])
+            return FindingsResponse(findings=list(new_findings))
         if recheck_error:
             raise recheck_error
         return RecheckResponse(
@@ -4412,6 +4413,51 @@ def test_rereview_writes_nothing_for_an_earlier_finding_still_there(
     client.reply_to_review_comment.assert_not_called()
     client.resolve_review_thread.assert_not_called()
     assert "0 resolved, 1 still open" in capsys.readouterr().err
+
+
+def _posted_inline(client):
+    return [
+        c["body"] for call in client.create_review.call_args_list for c in call.kwargs["comments"]
+    ]
+
+
+def test_a_new_finding_next_to_one_this_push_fixed_is_posted(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    """The earlier high on line 2 is fixed; a different high on line 3 is new.
+    It used to be skipped as a repeat of the fixed one, then nothing showed."""
+    new = _finding_at(2, "The retry count is read before the lock is taken.")
+    new.line = 3
+
+    _rereview(
+        tmp_path,
+        monkeypatch,
+        mock_github_client,
+        mock_provider,
+        still_applies=False,
+        new_findings=[new],
+    )
+
+    [body] = _posted_inline(mock_github_client.return_value)
+    assert "The retry count is read before the lock is taken." in body
+
+
+def test_a_new_finding_next_to_one_still_open_is_still_a_repeat(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    new = _finding_at(2, "The retry count is read before the lock is taken.")
+    new.line = 3
+
+    _rereview(
+        tmp_path,
+        monkeypatch,
+        mock_github_client,
+        mock_provider,
+        still_applies=True,
+        new_findings=[new],
+    )
+
+    assert _posted_inline(mock_github_client.return_value) == []
 
 
 def test_first_review_does_not_recheck_anything(
