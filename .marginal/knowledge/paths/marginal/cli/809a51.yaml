@@ -1,9 +1,0 @@
-repo: marginal
-kind: decision
-statement: 'Not changed: it''s about 3 calls per PR marginal reviewed plus one per
-  PR in the window, so a 30-day run on this repo (50 reviewed PRs) is ~200 calls against
-  GitHub''s 5,000/hour, done in seconds.'
-about: marginal/cli/stats.py
-source: marginal/cli/stats.py:120
-pr: 319
-author: exactml

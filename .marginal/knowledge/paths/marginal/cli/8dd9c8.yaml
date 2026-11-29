@@ -1,8 +1,0 @@
-repo: marginal
-kind: rule
-statement: Only a resolution reply from a trusted author counts toward a finding's
-  outcome, so a pasted marker can't change it.
-about: marginal/cli/stats.py
-source: marginal/cli/stats.py:70
-pr: 319
-author: exactml

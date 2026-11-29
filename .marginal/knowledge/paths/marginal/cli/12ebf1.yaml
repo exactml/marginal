@@ -1,7 +1,0 @@
-repo: marginal
-kind: rule
-statement: The `stats` window passed with `--days` must be at least one day.
-about: marginal/cli/__init__.py
-source: marginal/cli/__init__.py:178
-pr: 319
-author: exactml

@@ -1,9 +1,0 @@
-repo: marginal
-kind: decision
-statement: 'Not changed, on purpose: a repost after a ''fixed'' verdict means the
-  re-check and the reviewer disagree about the current code, and showing that is the
-  safe side.'
-about: marginal/cli/review.py
-source: marginal/cli/review.py:715
-pr: 321
-author: exactml

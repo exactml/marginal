@@ -1,9 +1,0 @@
-repo: marginal
-kind: decision
-statement: '`marginal findings` keeps only comments from marginal''s account or a
-  writer, so a look-alike finding can''t reach a coding agent as a task and a pasted
-  resolution marker can''t hide a real finding.'
-about: marginal/cli/findings.py
-source: marginal/cli/findings.py:42
-pr: 317
-author: exactml
