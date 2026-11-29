@@ -315,6 +315,7 @@ review:
     - "*.snap"
     - "__snapshots__/*"
     - "*/__snapshots__/*"
+  later_push_min_severity: high  # after the first review, a new finding below this is posted only if it's on lines the push changed; null posts all
   skip_rereview_paths:  # after the first review, a push changing only these gets no model call; [] turns it off
     - "*.md"
     - "*.rst"
