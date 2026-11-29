@@ -407,6 +407,25 @@ class GitHubClient:
         except GitHubNotFoundError:
             pass
 
+    def create_check_run(
+        self, head_sha: str, conclusion: str, output: dict[str, str]
+    ) -> dict[str, object]:
+        """Post a completed `marginal` check run on `head_sha`. Requires
+        `permissions.write.checks`; GitHub only lets an app token (the Actions
+        `GITHUB_TOKEN`) create one."""
+        self._require_write("checks")
+        return self._request(
+            "POST",
+            f"/repos/{self._repo}/check-runs",
+            json={
+                "name": "marginal",
+                "head_sha": head_sha,
+                "status": "completed",
+                "conclusion": conclusion,
+                "output": output,
+            },
+        )
+
     def resolve_review_thread(self, thread_id: str) -> None:
         """Mark review thread `thread_id` resolved, as the "Resolve conversation"
         button does. Requires `permissions.write.comments`."""
