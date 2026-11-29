@@ -267,3 +267,11 @@ def test_hold_back_ignores_an_unverified_quote_on_a_changed_line(tmp_path):
     _, held = hold_back([finding], CHANGED, Severity.HIGH)
 
     assert [d.finding for d in held] == [finding]
+
+
+def test_a_changed_file_without_a_patch_counts_as_changed_throughout(tmp_path):
+    finding = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.LOW), tmp_path)
+
+    kept, held = hold_back([finding], [{"filename": "pk.py"}], Severity.HIGH)
+
+    assert (kept, held) == ([finding], [])

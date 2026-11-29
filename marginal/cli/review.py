@@ -404,6 +404,11 @@ def run_review(
 
     held: list[Decision] = []
     min_severity = config.review.later_push_min_severity
+    if min_severity and config.review.fail_on:
+        # Never hold back a finding the verdict would fail on.
+        min_severity = min(
+            min_severity, config.review.fail_on, key=lambda s: list(Severity).index(Severity(s))
+        )
     patches = {str(file["filename"]): file.get("patch") for file in files}
     if changed_since and min_severity:
         # A later push: post a new finding only if it's serious or on code the

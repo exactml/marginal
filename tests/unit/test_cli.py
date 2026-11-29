@@ -3818,11 +3818,13 @@ def _later_push(
     later,
     changed_patch,
     first_severity=Severity.HIGH,
+    write_config=True,
 ):
     """Post a first review of one finding at commit `old`, then review a push
     whose change since is `changed_patch` and where the model finds `later`.
     Leaves only the second run's output to read."""
-    _write_reviewer_config(tmp_path)
+    if write_config:
+        _write_reviewer_config(tmp_path)
     client = mock_github_client.return_value
     first = _finding_at(2, "This sleep blocks the async retry loop.", first_severity)
     _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [first], [])
@@ -3866,6 +3868,28 @@ def test_a_later_push_holds_back_a_new_minor_finding_on_code_reviewed_before(
     ]
     assert "held back 1 new finding(s) below high" in captured.err
     mock_github_client.return_value.create_review.assert_not_called()
+
+
+def test_a_later_push_never_holds_back_what_the_verdict_fails_on(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    medium = _finding_at(2, "The sleep length is hardcoded.", Severity.MEDIUM)
+    _write_reviewer_config(tmp_path)
+    with (tmp_path / ".marginal" / "config.yaml").open("a") as config:
+        config.write("review:\n  fail_on: medium\n")
+
+    _later_push(
+        tmp_path,
+        capsys,
+        monkeypatch,
+        mock_github_client,
+        mock_provider,
+        [medium],
+        _LATER_PATCH,
+        write_config=False,
+    )
+
+    assert len(json.loads(capsys.readouterr().out)["findings"]) == 1
 
 
 def test_a_later_push_posts_a_minor_finding_on_the_lines_it_changed(
