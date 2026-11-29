@@ -105,3 +105,12 @@ def test_findings_counts_summary_body_findings_it_cant_list(capsys, mock_github_
     _run(mock_github_client, [], summaries=[summary])
 
     assert capsys.readouterr().out == "+ 1 open in the summary body, without a thread\n"
+
+
+def test_an_outdated_finding_keeps_its_original_line(tmp_path, capsys, mock_github_client):
+    body = _posted(Severity.HIGH, "This sleep blocks the loop.", tmp_path=tmp_path)
+    comments = [{"id": 1, "body": body, "path": "retry.py", "line": None, "original_line": 2}]
+
+    _run(mock_github_client, comments, args=["--format", "json"])
+
+    assert json.loads(capsys.readouterr().out)["findings"][0]["line"] == 2

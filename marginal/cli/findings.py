@@ -71,7 +71,8 @@ def _finding(
         "severity": severity.value,
         "pre_existing": pre_existing,
         "file": comment.get("path"),
-        "line": comment.get("line"),
+        # An outdated comment (its line left the diff) has only its original line.
+        "line": comment.get("line") or comment.get("original_line"),
         "message": message,
         "trigger": fields.get("Trigger", ""),
         "assumptions": [a for a in fields.get("Assumed", "").split("; ") if a],
