@@ -16,7 +16,12 @@ from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
 from marginal.review.render import SEVERITY_EMOJI, is_review_summary
 from marginal.review.schema import Severity
-from marginal.review.verdict import last_body_findings, open_finding_comments
+from marginal.review.verdict import (
+    PRE_EXISTING,
+    REVIEWED_BEFORE,
+    last_body_findings,
+    open_finding_comments,
+)
 
 _RANK = {severity: rank for rank, severity in enumerate(SEVERITY_EMOJI)}
 _FIELD = re.compile(r"^- \*\*(Trigger|Assumed):\*\* (.*)$", re.M)
@@ -53,6 +58,7 @@ def run_findings(repo: str, pr_number: int, *, output_format: str = "text") -> i
         return 0
     for f in findings:
         tag = " (pre-existing)" if f["pre_existing"] else ""
+        tag = tag or (" (on code reviewed before)" if f["reviewed_before"] else "")
         print(f"{f['severity']}{tag}  {f['file']}:{f['line']}  {f['message']}  [{f['id']}]")
     if in_summary:
         print(f"+ {in_summary} open in the summary body, without a thread")
@@ -61,9 +67,7 @@ def run_findings(repo: str, pr_number: int, *, output_format: str = "text") -> i
     return 0
 
 
-def _finding(
-    comment: dict[str, object], severity: Severity, pre_existing: bool
-) -> dict[str, object]:
+def _finding(comment: dict[str, object], severity: Severity, tag: str) -> dict[str, object]:
     """One open finding comment as plain fields."""
     body = str(comment.get("body") or "")
     # The message is the paragraph(s) between the badge and the folded "Why" block.
@@ -73,7 +77,9 @@ def _finding(
         "id": comment["id"],
         "url": comment.get("html_url"),
         "severity": severity.value,
-        "pre_existing": pre_existing,
+        "pre_existing": tag == PRE_EXISTING,
+        # Minor, in code a later push didn't change: it doesn't block.
+        "reviewed_before": tag == REVIEWED_BEFORE,
         "file": comment.get("path"),
         # An outdated comment (its line left the diff) has only its original line.
         "line": comment.get("line") or comment.get("original_line"),

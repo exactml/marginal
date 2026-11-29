@@ -13,12 +13,13 @@ from dataclasses import dataclass
 
 from marginal.review.render import calls_in
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
-from marginal.review.schema import Severity
+from marginal.review.schema import Finding, Severity
 
 # The badge an inline finding opens with: `🟠 **High**`, optionally
-# followed by `· 🟣 pre-existing`.
+# followed by `· 🟣 pre-existing` or `· 🔁 on code reviewed before`.
 _BADGE = re.compile(
-    r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*(?P<pre> · 🟣 pre-existing)?"
+    r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*"
+    r"(?P<pre> · 🟣 pre-existing)?(?P<earlier> · 🔁 on code reviewed before)?"
 )
 _RANK = {severity: rank for rank, severity in enumerate(Severity)}
 _SEVERITIES = {severity.value for severity in Severity}
@@ -26,12 +27,19 @@ _SEVERITIES = {severity.value for severity in Severity}
 # Opens the hidden line in the check run's summary that a machine reads back.
 VERDICT_MARKER = "<!-- marginal:verdict"
 
-# One open finding: its severity, and whether it's pre-existing.
-OpenFinding = tuple[Severity, bool]
+# A finding with either tag is counted and shown but never fails the verdict:
+# the bug was on the base branch, or it's minor and in code a later push
+# didn't change (`review.later_push_min_severity`).
+PRE_EXISTING = "pre_existing"
+REVIEWED_BEFORE = "reviewed_before"
+_TAGS = (PRE_EXISTING, REVIEWED_BEFORE)
+
+# One open finding: its severity, and its tag ("" when it can block).
+OpenFinding = tuple[Severity, str]
 
 # Records the findings a reviewed run put in the summary body, which have no
 # thread: a later run that skips the model reads them back from here.
-_BODY_MARKER = re.compile(r"<!-- marginal:open-in-body:([a-z:,]*) -->")
+_BODY_MARKER = re.compile(r"<!-- marginal:open-in-body:([a-z_:,]*) -->")
 
 
 @dataclass(frozen=True)
@@ -40,8 +48,9 @@ class Verdict:
 
     # `success`, `failure`, or `neutral` when `fail_on` is off.
     conclusion: str
+    # The findings that can block, by severity; tagged ones by tag.
     counts: dict[Severity, int]
-    pre_existing: int
+    tagged: dict[str, int]
     fail_on: Severity | None
     # Why this push's diff never reached the model, if it didn't.
     unreviewed: str | None = None
@@ -49,19 +58,26 @@ class Verdict:
     def as_dict(self) -> dict[str, object]:
         return {
             "conclusion": self.conclusion,
-            "open": sum(self.counts.values()) + self.pre_existing,
+            "open": sum(self.counts.values()) + sum(self.tagged.values()),
             **{s.value: self.counts.get(s, 0) for s in Severity},
-            "pre_existing": self.pre_existing,
+            **{tag: self.tagged.get(tag, 0) for tag in _TAGS},
             "fail_on": self.fail_on.value if self.fail_on else None,
             "reviewed": self.unreviewed is None,
         }
+
+
+def finding_tag(finding: Finding) -> str:
+    """`finding`'s tag as an `OpenFinding` records it."""
+    if finding.pre_existing:
+        return PRE_EXISTING
+    return REVIEWED_BEFORE if finding.reviewed_before else ""
 
 
 def open_finding_comments(
     comments: list[dict[str, object]], threads: list[dict[str, object]]
 ) -> list[tuple[dict[str, object], OpenFinding]]:
     """Each marginal inline finding whose thread isn't resolved, by hand or
-    by marginal's resolution reply, with its severity and pre-existing tag."""
+    by marginal's resolution reply, with its severity and tag."""
     resolved = {t["comment_id"] for t in threads if t["is_resolved"]}
     resolved |= {
         c.get("in_reply_to_id") for c in comments if RESOLVED_MARKER in str(c.get("body") or "")
@@ -73,7 +89,9 @@ def open_finding_comments(
             continue
         match = _BADGE.match(body)
         if match and is_marginal_comment(body):
-            found.append((comment, (Severity(match.group(1).lower()), bool(match.group("pre")))))
+            tag = PRE_EXISTING if match.group("pre") else ""
+            tag = tag or (REVIEWED_BEFORE if match.group("earlier") else "")
+            found.append((comment, (Severity(match.group(1).lower()), tag)))
     return found
 
 
@@ -91,7 +109,7 @@ def with_body_marker(body: str, in_body: list[OpenFinding]) -> str:
     body = _BODY_MARKER.sub("", body).rstrip()
     if not in_body:
         return body
-    record = ",".join(s.value + (":pre" if pre else "") for s, pre in in_body)
+    record = ",".join(s.value + (f":{tag}" if tag else "") for s, tag in in_body)
     return f"{body}\n<!-- marginal:open-in-body:{record} -->"
 
 
@@ -103,37 +121,42 @@ def last_body_findings(bodies: list[str | None]) -> list[OpenFinding]:
     match = _BODY_MARKER.search(latest or "")
     if match is None:
         return []
-    return [
-        (Severity(item.removesuffix(":pre")), item.endswith(":pre"))
-        for item in match.group(1).split(",")
-        if item.removesuffix(":pre") in _SEVERITIES
-    ]
+    found = []
+    for item in match.group(1).split(","):
+        severity, _, tag = item.partition(":")
+        # `pre` is how records written before the tags had names said it.
+        tag = PRE_EXISTING if tag == "pre" else tag
+        if severity in _SEVERITIES and tag in ("", *_TAGS):
+            found.append((Severity(severity), tag))
+    return found
 
 
 def build_verdict(
     open_findings: list[OpenFinding], fail_on: Severity | None, *, unreviewed: str | None = None
 ) -> Verdict:
     """Sum `open_findings` up. With `fail_on`, fail on an open finding the PR
-    introduced at or above it (a pre-existing one never fails), and on a push
+    introduced at or above it (a tagged one never fails), and on a push
     the model didn't review (`unreviewed` says why), so padding a PR, pushing
     past the review limit or adding a skip label can't get it past the check."""
-    counts = Counter(s for s, pre in open_findings if not pre)
+    counts = Counter(s for s, tag in open_findings if not tag)
     if fail_on is None:
         conclusion = "neutral"
     elif unreviewed is not None or any(_RANK[s] >= _RANK[fail_on] for s in counts):
         conclusion = "failure"
     else:
         conclusion = "success"
-    pre_existing = sum(pre for _, pre in open_findings)
-    return Verdict(conclusion, dict(counts), pre_existing, fail_on, unreviewed)
+    tagged = Counter(tag for _, tag in open_findings if tag)
+    return Verdict(conclusion, dict(counts), dict(tagged), fail_on, unreviewed)
 
 
 def check_output(verdict: Verdict) -> dict[str, str]:
     """The check run's `output`: a title with the open counts, most serious
     first, and a summary ending with the hidden verdict line."""
     parts = [f"{verdict.counts[s]} {s.value}" for s in reversed(Severity) if verdict.counts.get(s)]
-    if verdict.pre_existing:
-        parts.append(f"{verdict.pre_existing} pre-existing")
+    if verdict.tagged.get(PRE_EXISTING):
+        parts.append(f"{verdict.tagged[PRE_EXISTING]} pre-existing")
+    if verdict.tagged.get(REVIEWED_BEFORE):
+        parts.append(f"{verdict.tagged[REVIEWED_BEFORE]} on code reviewed before")
     if verdict.fail_on:
         summary = (
             f"Fails on an open finding at or above `{verdict.fail_on.value}` (`review.fail_on`)."
@@ -153,5 +176,5 @@ def check_output(verdict: Verdict) -> dict[str, str]:
 def step_outputs(verdict: Verdict) -> str:
     """`name=value` lines for `$GITHUB_OUTPUT`."""
     data = verdict.as_dict()
-    names = ["conclusion", "open", *(s.value for s in Severity), "pre_existing"]
+    names = ["conclusion", "open", *(s.value for s in Severity), *_TAGS]
     return "".join(f"{name}={data[name]}\n" for name in names)
