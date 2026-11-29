@@ -21,6 +21,9 @@ SEVERITY_EMOJI = {
     Severity.LOW: "⚪",
 }
 PRE_EXISTING_EMOJI = "🟣"
+# Open the summary lines saying the review didn't see all of the diff.
+INCOMPLETE_COVERAGE = "⚠️ **Incomplete review coverage**"
+NO_DIFF = "⚠️ **No diff available**"
 REVIEWED_BEFORE_EMOJI = "🔁"
 
 
@@ -390,7 +393,7 @@ def coverage_warning_lines(
     if isinstance(changed_files, int) and changed_files > len(files):
         lines += [
             "",
-            f"⚠️ **Incomplete review coverage** -- reviewed {len(files)} of "
+            f"{INCOMPLETE_COVERAGE} -- reviewed {len(files)} of "
             f"{changed_files} changed files; GitHub did not return the rest.",
         ]
     # An ignored file was never going to be reviewed, so its missing patch isn't a gap.
@@ -401,7 +404,7 @@ def coverage_warning_lines(
         files_list = ", ".join(f"`{filename}`" for filename in missing_patch)
         lines += [
             "",
-            f"⚠️ **No diff available** for {files_list} -- GitHub omitted the patch "
+            f"{NO_DIFF} for {files_list} -- GitHub omitted the patch "
             "(large diff or binary file), so this file wasn't reviewed.",
         ]
     return lines

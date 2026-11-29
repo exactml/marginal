@@ -3879,14 +3879,20 @@ def test_a_later_push_doesnt_tag_a_minor_finding_on_the_lines_it_changed(
         ([("old", 1), ("unreviewed", 0)], "old"),
         # Only the head was ever reviewed: nothing to compare.
         ([("def456", 1)], None),
+        # A review that saw only part of the diff isn't a baseline.
+        ([("old", 1), ("partial", 2)], "old"),
     ],
-    ids=["re-run-on-head", "unreviewed-summary", "first-review"],
+    ids=["re-run-on-head", "unreviewed-summary", "first-review", "partial-review"],
 )
 def test_the_baseline_is_the_last_reviewed_commit_before_the_head(summaries, baseline):
     client = MagicMock()
     client.get_compare_files.return_value = [{"filename": "a.py"}]
+    partial = "⚠️ **No diff available** for `big.py`\n"
     bodies = [
-        {"body": calls_marker(calls) if calls else "no count", "commit_id": sha}
+        {
+            "body": (partial if sha == "partial" else "") + (calls_marker(calls) if calls else "x"),
+            "commit_id": sha,
+        }
         for sha, calls in summaries
     ]
 

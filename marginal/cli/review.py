@@ -63,6 +63,8 @@ from marginal.review.prompt import (
 )
 from marginal.review.redact import redact_patches, redacted_filenames
 from marginal.review.render import (
+    INCOMPLETE_COVERAGE,
+    NO_DIFF,
     NO_REVIEWER_NOTICE,
     anchorable,
     budget_warning_lines,
@@ -870,9 +872,10 @@ def _changed_since_last_review(
     client: GitHubClient, summaries: list[dict[str, object]], pull_request: dict[str, object]
 ) -> list[dict[str, object]] | None:
     """The files changed since the last commit before the head that marginal
-    reviewed with a model call (its summary has a review count). A re-run on
-    the head compares from there too, and a summary from a run that never
-    reached the model (over budget) isn't a baseline. `None` with no such
+    reviewed with a model call (its summary has a review count) and in full.
+    A re-run on the head compares from there too. A summary from a run that
+    never reached the model (over budget), or that saw only part of the diff,
+    isn't a baseline: code it didn't see wasn't reviewed before. `None` with no such
     commit, or a comparison that can't be read, is empty or is cut off: then
     nothing is skipped or tagged."""
     head = str(pull_request["head"]["sha"])
@@ -880,7 +883,9 @@ def _changed_since_last_review(
         (
             r.get("commit_id")
             for r in reversed(summaries)
-            if calls_in(r.get("body")) and r.get("commit_id") not in (None, head)
+            if calls_in(r.get("body"))
+            and r.get("commit_id") not in (None, head)
+            and not _partial(r.get("body"))
         ),
         None,
     )
@@ -891,6 +896,12 @@ def _changed_since_last_review(
     except GitHubError:
         return None
     return changed if 0 < len(changed) < _COMPARE_FILE_LIMIT else None
+
+
+def _partial(body: object) -> bool:
+    """Whether a summary says its review left part of the diff out."""
+    text = str(body or "")
+    return INCOMPLETE_COVERAGE in text or NO_DIFF in text
 
 
 def _only_matching(changed: list[dict[str, object]], patterns: list[str]) -> bool:
