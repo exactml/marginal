@@ -1,0 +1,149 @@
+"""Sum up what happens to marginal's findings: `marginal stats`.
+
+Read from the PR threads marginal already writes, with no model call.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections import Counter
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+
+from marginal.cli.compact import DISMISSED_SUFFIX
+from marginal.cli.propose import trusted_author
+from marginal.config.schema import PermissionsConfig
+from marginal.github.client import GitHubClient
+from marginal.github.errors import GitHubError
+from marginal.review.render import SEVERITY_EMOJI, calls_in, is_review_summary
+from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
+
+# The badge a finding comment opens with; older ones add `· 92% confidence`.
+_BADGE = re.compile(r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*")
+# shortcut: one page of the most recently updated PRs; page further if a
+# repo needs a window with more than this many.
+MAX_PRS = 100
+OUTCOMES = ("fixed", "dismissed", "open")
+
+
+def run_stats(repo: str, *, days: int = 30, output_format: str = "text") -> int:
+    """Print what happened to marginal's findings on the PRs it reviewed that
+    were updated in the last `days`. Errors print one stderr line and exit 1."""
+    client = GitHubClient(repo, PermissionsConfig())
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    try:
+        trusted = trusted_author(client)
+        prs = []
+        for pr in client.list_recent_pull_requests(MAX_PRS):
+            if _parse_time(pr["updated_at"]) < since:
+                break
+            pr_stats = _pr_stats(client, pr, trusted)
+            if pr_stats is not None:
+                prs.append(pr_stats)
+    except GitHubError as exc:
+        print(f"marginal stats: {exc}", file=sys.stderr)
+        return 1
+    result = summarize(repo, days, prs)
+    if output_format == "json":
+        print(json.dumps(result, indent=2))
+    else:
+        print("\n".join(_text(result)))
+    return 0
+
+
+def finding_outcomes(
+    comments: list[dict[str, object]], threads: list[dict[str, object]]
+) -> list[tuple[str, str]]:
+    """`(severity, outcome)` of each marginal finding in `comments`: fixed
+    when marginal's re-check resolved it, dismissed when marginal closed it on
+    a person's reply or someone resolved the thread by hand, open otherwise."""
+    closed_by_marginal = {
+        c.get("in_reply_to_id"): DISMISSED_SUFFIX in str(c.get("body") or "")
+        for c in comments
+        if RESOLVED_MARKER in str(c.get("body") or "")
+    }
+    resolved = {t["comment_id"] for t in threads if t["is_resolved"]}
+    outcomes = []
+    for comment in comments:
+        body = str(comment.get("body") or "")
+        match = _BADGE.match(body)
+        if comment.get("in_reply_to_id") or not match or not is_marginal_comment(body):
+            continue
+        if comment["id"] in closed_by_marginal:
+            outcome = "dismissed" if closed_by_marginal[comment["id"]] else "fixed"
+        else:
+            outcome = "dismissed" if comment["id"] in resolved else "open"
+        outcomes.append((match.group(1).lower(), outcome))
+    return outcomes
+
+
+def summarize(repo: str, days: int, prs: list[dict[str, object]]) -> dict[str, object]:
+    """Totals and rates over `prs` (each from `_pr_stats`)."""
+    severities = Counter(s for pr in prs for s in pr["severities"])
+    outcomes = Counter({o: sum(pr[o] for pr in prs) for o in OUTCOMES})
+    posted = sum(severities.values())
+    reviews = sum(pr["reviews"] for pr in prs)
+    return {
+        "repo": repo,
+        "days": days,
+        "prs_reviewed": len(prs),
+        "model_reviews": reviews,
+        "reviews_per_pr": round(reviews / len(prs), 2) if prs else None,
+        "findings": {
+            "posted": posted,
+            "by_severity": {s.value: severities[s.value] for s in SEVERITY_EMOJI},
+            **{o: outcomes[o] for o in OUTCOMES},
+            **{f"{o}_rate": round(outcomes[o] / posted, 2) if posted else None for o in OUTCOMES},
+        },
+        "prs": [{k: v for k, v in pr.items() if k != "severities"} for pr in prs],
+    }
+
+
+def _pr_stats(
+    client: GitHubClient, pr: dict[str, object], trusted: Callable[[dict[str, object]], bool]
+) -> dict[str, object] | None:
+    """One PR's reviews and finding outcomes, or `None` if marginal never reviewed it."""
+    number = int(pr["number"])
+    summaries = [
+        r.get("body")
+        for r in client.list_reviews(number)
+        if is_review_summary(r.get("body")) and trusted(r)
+    ]
+    if not summaries:
+        return None
+    outcomes = finding_outcomes(
+        client.list_review_comments(number), client.list_review_threads(number)
+    )
+    counts = Counter(outcome for _, outcome in outcomes)
+    return {
+        "number": number,
+        "title": pr.get("title"),
+        "merged": bool(pr.get("merged_at")),
+        # Reviews before the count existed have no marker: each counts as one.
+        "reviews": max(map(calls_in, summaries)) or len(summaries),
+        "findings": len(outcomes),
+        **{o: counts[o] for o in OUTCOMES},
+        "severities": [s for s, _ in outcomes],
+    }
+
+
+def _text(result: dict[str, object]) -> list[str]:
+    findings = result["findings"]
+    lines = [
+        f"marginal stats · {result['repo']} · last {result['days']} days",
+        f"PRs reviewed: {result['prs_reviewed']} · model reviews: {result['model_reviews']}"
+        + (f" ({result['reviews_per_pr']} per PR)" if result["reviews_per_pr"] else ""),
+    ]
+    if not findings["posted"]:
+        return [*lines, "Findings: none posted"]
+    by_severity = " ".join(
+        f"{emoji} {findings['by_severity'][s.value]}" for s, emoji in SEVERITY_EMOJI.items()
+    )
+    outcome = " · ".join(f"{findings[o]} {o} ({findings[f'{o}_rate']:.0%})" for o in OUTCOMES)
+    return [*lines, f"Findings: {findings['posted']} posted · {by_severity}", f"Outcome: {outcome}"]
+
+
+def _parse_time(value: object) -> datetime:
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
