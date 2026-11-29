@@ -39,6 +39,9 @@ def run_findings(repo: str, pr_number: int, *, output_format: str = "text") -> i
     except GitHubError as exc:
         print(f"marginal findings: {exc}", file=sys.stderr)
         return 1
+    # Only marginal's account or a writer: a look-alike comment someone else
+    # typed would otherwise reach a coding agent as a finding to act on.
+    comments = [c for c in comments if c.get("in_reply_to_id") or trusted(c)]
     found = sorted(open_finding_comments(comments, threads), key=lambda c: _RANK[c[1][0]])
     findings = [_finding(comment, *open_finding) for comment, open_finding in found]
     in_summary = len(last_body_findings(summaries))
