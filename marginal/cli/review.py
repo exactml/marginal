@@ -46,14 +46,7 @@ from marginal.review.dedup import (
     prompt_marker,
     with_prompt_marker,
 )
-from marginal.review.evidence import (
-    HELD_BACK,
-    OVER_MAX_COMMENTS,
-    CodeView,
-    Decision,
-    decide,
-    hold_back,
-)
+from marginal.review.evidence import OVER_MAX_COMMENTS, CodeView, Decision, decide
 from marginal.review.knowledge import knowledge_marker
 from marginal.review.output import build_json_result
 from marginal.review.prompt import (
@@ -74,7 +67,6 @@ from marginal.review.render import (
     coverage_warning_lines,
     finding_lines,
     header_lines,
-    held_back_lines,
     ignored_lines,
     is_ignored,
     is_review_summary,
@@ -327,7 +319,6 @@ def run_review(
     summaries: list[dict[str, object]] = []
     last_hash = None
     calls = 0
-    changed_since = None
     if comment:
         try:
             reviews = client.list_reviews(pr_number)
@@ -356,10 +347,9 @@ def run_review(
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
             return 1
-        # Only read when skipping or holding back can use it.
-        if config.review.skip_rereview_paths or config.review.later_push_min_severity:
-            changed_since = _changed_since_last_review(client, summaries, pull_request)
-        if changed_since and _only_matching(changed_since, config.review.skip_rereview_paths):
+        if _only_skippable_since_last_review(
+            client, summaries, pull_request, config.review.skip_rereview_paths
+        ):
             print(
                 "marginal review: skipped, no model call -- every file changed since the "
                 "last review matches review.skip_rereview_paths",
@@ -404,43 +394,10 @@ def run_review(
         print(f"marginal review: {exc}", file=sys.stderr)
         return 1
 
-    held: list[Decision] = []
-    min_severity = config.review.later_push_min_severity
-    if min_severity and config.review.fail_on:
-        # Never hold back a finding the verdict would fail on.
-        min_severity = min(
-            min_severity, config.review.fail_on, key=lambda s: list(Severity).index(Severity(s))
-        )
-    patches = {str(file["filename"]): file.get("patch") for file in files}
-    if changed_since and min_severity:
-        # A later push: post a new finding only if it's serious or on code the
-        # push changed, so re-reviews converge. One already posted stays.
-        posted = posted_fingerprints(
-            [r.get("body") for r in reviews] + [c.get("body") for c in review_comments]
-        ) | current_fingerprints(review_comments, patches)
-        # The cap ran first: findings it cut compete for the slots held ones free.
-        capped = [d.finding for d in dropped if d.reason == OVER_MAX_COMMENTS]
-        candidates = findings + capped
-        new = [f for f in candidates if not nearby_fingerprints_of(f, patches) & posted]
-        _, held = hold_back(new, changed_since, Severity(min_severity))
-        held_ids = {id(d.finding) for d in held}
-        kept = [f for f in candidates if id(f) not in held_ids]
-        findings = kept[: config.review.max_comments]
-        still_capped = {id(f) for f in kept[config.review.max_comments :]}
-        dropped = [
-            d for d in dropped if d.reason != OVER_MAX_COMMENTS or id(d.finding) in still_capped
-        ] + held
-        if held:
-            print(
-                f"marginal review: held back {len(held)} new finding(s) below {min_severity} "
-                "on code unchanged since the last review",
-                file=sys.stderr,
-            )
     # Without a model call nothing was reviewed, so there's no verdict to give.
     reviewed = reviewer_model is not None and bool(reviewed_files) and over_budget is None
     warning_lines = (
-        held_back_lines(len(held), min_severity)
-        + (["", NO_REVIEWER_NOTICE] if reviewer_model is None else [])
+        (["", NO_REVIEWER_NOTICE] if reviewer_model is None else [])
         + config_change_lines(filenames, base_sha)
         + budget_warning_lines(over_budget)
         + redaction_warning_lines(redacted_files)
@@ -457,6 +414,7 @@ def run_review(
             )
         )
 
+    patches = {str(file["filename"]): file.get("patch") for file in files}
     comment_posted = False
     verdict = None
     if comment:
@@ -879,8 +837,7 @@ def _update_labels(
     # Without a review there are no current findings to judge a label by,
     # and a finding capped by `review.max_comments` is still there.
     if reviewed:
-        # Capped or held back, the finding is still there.
-        capped = [d.finding for d in dropped if d.reason in (OVER_MAX_COMMENTS, HELD_BACK)]
+        capped = [d.finding for d in dropped if d.reason == OVER_MAX_COMMENTS]
         kept = severity_labels(findings + capped)
         for name in stale_severity_labels(pull_request, kept):
             try:
@@ -893,28 +850,26 @@ def _update_labels(
 _COMPARE_FILE_LIMIT = 300
 
 
-def _changed_since_last_review(
-    client: GitHubClient, summaries: list[dict[str, object]], pull_request: dict[str, object]
-) -> list[dict[str, object]] | None:
-    """The files changed since the commit marginal's newest summary reviewed.
-    `None` on a first review, a re-run of the same commit, or a comparison that
-    can't be read, is empty or is cut off: then nothing is skipped or held back."""
+def _only_skippable_since_last_review(
+    client: GitHubClient,
+    summaries: list[dict[str, object]],
+    pull_request: dict[str, object],
+    patterns: list[str],
+) -> bool:
+    """Whether every file changed since the commit marginal's newest summary
+    reviewed matches `patterns`. False on a first review, a re-run of the same
+    commit, or a comparison that can't be read or is cut off -- those are reviewed."""
     last = summaries[-1].get("commit_id") if summaries else None
     head = str(pull_request["head"]["sha"])
-    if not last or last == head:
-        return None
+    if not patterns or not last or last == head:
+        return False
     try:
         changed = client.get_compare_files(str(last), head)
     except GitHubError:
-        return None
-    return changed if 0 < len(changed) < _COMPARE_FILE_LIMIT else None
-
-
-def _only_matching(changed: list[dict[str, object]], patterns: list[str]) -> bool:
-    """Whether every file in `changed` matches `patterns`. A rename counts by
-    both paths: moving code into `docs/` still needs a review."""
+        return False
+    # A rename counts by both paths: moving code into `docs/` still needs a review.
     paths = [str(p) for f in changed for p in (f["filename"], f.get("previous_filename")) if p]
-    return bool(patterns) and all(is_ignored(p, patterns) for p in paths)
+    return 0 < len(changed) < _COMPARE_FILE_LIMIT and all(is_ignored(p, patterns) for p in paths)
 
 
 def _publish_verdict(

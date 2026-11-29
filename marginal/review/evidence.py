@@ -35,9 +35,6 @@ _SEVERITY_RANK = {severity: rank for rank, severity in enumerate(Severity)}
 
 # A finding that passed every check but didn't fit under `review.max_comments`.
 OVER_MAX_COMMENTS = "over review.max_comments"
-# A later push's finding below `review.later_push_min_severity` on code
-# that hasn't changed since marginal last reviewed it.
-HELD_BACK = "below review.later_push_min_severity on code reviewed before"
 
 
 @dataclass(frozen=True)
@@ -161,33 +158,6 @@ def decide(findings: list[Finding], view: CodeView, *, max_comments: int) -> lis
     for decision in posted[max_comments:]:
         decisions.append(Decision(decision.finding, posted=False, reason=OVER_MAX_COMMENTS))
     return posted[:max_comments] + decisions
-
-
-def hold_back(
-    findings: list[Finding], changed: list[dict[str, object]], min_severity: Severity
-) -> tuple[list[Finding], list[Decision]]:
-    """Split a later push's `findings`: keep one at or above `min_severity`,
-    or with a verified quote on a line `changed` (the files changed since the
-    last review) adds; hold back the rest, each with its reason. A changed
-    file GitHub gives no patch for (large or binary) counts as changed throughout."""
-    added: dict[str, set[int] | None] = {
-        str(f["filename"]): _new_lines(str(f["patch"]))[1] if f.get("patch") else None
-        for f in changed
-    }
-
-    def on_change(file: str, line: int) -> bool:
-        return file in added and (added[file] is None or line in added[file])
-
-    kept, held = [], []
-    for finding in findings:
-        checks = finding.checks
-        quotes = zip(finding.evidence[:MAX_QUOTES], checks.quotes if checks else (), strict=False)
-        touched = any(ok and on_change(e.file, e.line) for e, ok in quotes)
-        if touched or _SEVERITY_RANK[finding.severity] >= _SEVERITY_RANK[min_severity]:
-            kept.append(finding)
-        else:
-            held.append(Decision(finding, posted=False, reason=HELD_BACK))
-    return kept, held
 
 
 def _anchor(finding: Finding, view: CodeView) -> None:

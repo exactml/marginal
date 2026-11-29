@@ -374,6 +374,22 @@ class GitHubClient:
             params={"head": f"{owner}:{head}", "state": "all", "per_page": 100},
         )
 
+    def list_recent_pull_requests(self, page: int = 1) -> list[dict[str, object]]:
+        """One page of 100 pull requests, open or closed, most recently updated
+        first; an empty list past the last page."""
+        self._require_read("pull_requests")
+        return self._request(
+            "GET",
+            f"/repos/{self._repo}/pulls",
+            params={
+                "state": "all",
+                "sort": "updated",
+                "direction": "desc",
+                "per_page": 100,
+                "page": page,
+            },
+        )
+
     def create_pull_request(self, head: str, base: str, title: str, body: str) -> dict[str, object]:
         """Open a pull request from branch `head` into `base`.
 
