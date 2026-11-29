@@ -20,6 +20,7 @@ SEVERITY_EMOJI = {
     Severity.MEDIUM: "🟡",
     Severity.LOW: "⚪",
 }
+PRE_EXISTING_EMOJI = "🟣"
 
 
 # A posted finding widens to its verified quotes this close to its own line;
@@ -144,12 +145,17 @@ def verdict_line(findings: list[Finding], *, already_posted: int = 0) -> str:
     PR already flagged them, so "nothing new" isn't read as "nothing wrong".
     """
     if findings:
-        counts = Counter(finding.severity for finding in findings)
+        # A pre-existing finding is counted on its own, not by severity.
+        counts = Counter(f.severity for f in findings if not f.pre_existing)
+        pre_existing = sum(f.pre_existing for f in findings)
         noun = "finding" if len(findings) == 1 else "findings"
         verdict = f"**{len(findings)} {noun}** · " + " · ".join(
-            f"{emoji} {counts[severity]} {severity.value}"
-            for severity, emoji in SEVERITY_EMOJI.items()
-            if counts[severity]
+            [
+                f"{emoji} {counts[severity]} {severity.value}"
+                for severity, emoji in SEVERITY_EMOJI.items()
+                if counts[severity]
+            ]
+            + ([f"{PRE_EXISTING_EMOJI} {pre_existing} pre-existing"] if pre_existing else [])
         )
     else:
         verdict = "✅ **No new issues**" if already_posted else "✅ **No issues found**"
@@ -164,7 +170,8 @@ _SEVERITY_LABELS = {f"marginal:{severity.value}" for severity in Severity}
 def severity_labels(findings: list[Finding]) -> list[str]:
     """One `marginal:<severity>` label per severity among `findings`, most
     serious first. The fixed prefix keeps marginal off labels it doesn't own."""
-    present = {finding.severity for finding in findings}
+    # Labels are for what the PR itself introduced.
+    present = {finding.severity for finding in findings if not finding.pre_existing}
     return [f"marginal:{severity.value}" for severity in SEVERITY_EMOJI if severity in present]
 
 
@@ -183,6 +190,8 @@ def finding_badge(finding: Finding, *, with_location: bool) -> str:
     inline comment is.
     """
     badge = f"{SEVERITY_EMOJI[finding.severity]} **{finding.severity.value.title()}**"
+    if finding.pre_existing:
+        badge += f" · {PRE_EXISTING_EMOJI} pre-existing"
     if with_location:
         location = finding.file if finding.line is None else f"{finding.file}:{finding.line}"
         badge += f" — `{location}`"
