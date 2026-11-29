@@ -32,18 +32,18 @@ def test_open_thread_findings_skips_resolved_threads_replies_and_other_comments(
     threads = [{"id": "T3", "is_resolved": True, "comment_id": 3}]
 
     assert open_thread_findings(comments, threads) == [
-        (Severity.HIGH, False),
-        (Severity.CRITICAL, True),
+        (Severity.HIGH, ""),
+        (Severity.CRITICAL, "pre_existing"),
     ]
 
 
 def test_verdict_fails_at_or_above_fail_on_and_passes_below_it():
-    assert build_verdict([(Severity.HIGH, False)], Severity.HIGH).conclusion == ("failure")
-    assert build_verdict([(Severity.MEDIUM, False)], Severity.HIGH).conclusion == ("success")
+    assert build_verdict([(Severity.HIGH, "")], Severity.HIGH).conclusion == ("failure")
+    assert build_verdict([(Severity.MEDIUM, "")], Severity.HIGH).conclusion == ("success")
 
 
 def test_a_pre_existing_finding_never_fails_the_verdict():
-    verdict = build_verdict([(Severity.CRITICAL, True)], Severity.LOW)
+    verdict = build_verdict([(Severity.CRITICAL, "pre_existing")], Severity.LOW)
 
     assert verdict.conclusion == "success"
     assert verdict.as_dict()["open"] == 1
@@ -51,7 +51,7 @@ def test_a_pre_existing_finding_never_fails_the_verdict():
 
 
 def test_verdict_is_neutral_without_fail_on():
-    assert build_verdict([(Severity.HIGH, False)], None).conclusion == "neutral"
+    assert build_verdict([(Severity.HIGH, "")], None).conclusion == "neutral"
 
 
 def test_a_push_the_model_didnt_review_fails_under_fail_on():
@@ -66,7 +66,7 @@ def test_a_push_the_model_didnt_review_fails_under_fail_on():
 
 def test_check_output_lists_open_counts_most_serious_first_with_a_hidden_verdict():
     verdict = build_verdict(
-        [(Severity.LOW, False), (Severity.HIGH, False), (Severity.HIGH, True)], Severity.HIGH
+        [(Severity.LOW, ""), (Severity.HIGH, ""), (Severity.HIGH, "pre_existing")], Severity.HIGH
     )
 
     output = check_output(verdict)
@@ -81,6 +81,7 @@ def test_check_output_lists_open_counts_most_serious_first_with_a_hidden_verdict
         "medium": 0,
         "low": 1,
         "pre_existing": 1,
+        "reviewed_before": 0,
         "fail_on": "high",
         "reviewed": True,
     }
@@ -93,17 +94,18 @@ def test_check_output_with_nothing_open():
 
 
 def test_step_outputs_are_name_value_lines():
-    verdict = build_verdict([(Severity.HIGH, False)], Severity.HIGH)
+    verdict = build_verdict([(Severity.HIGH, "")], Severity.HIGH)
 
     assert step_outputs(verdict) == (
         "conclusion=failure\nopen=1\nlow=0\nmedium=0\nhigh=1\ncritical=0\npre_existing=0\n"
+        "reviewed_before=0\n"
     )
 
 
 def test_summary_body_findings_round_trip_through_the_marker():
-    in_body = [(Severity.HIGH, False), (Severity.LOW, True)]
+    in_body = [(Severity.HIGH, ""), (Severity.LOW, "pre_existing")]
     summary = "### 👾 marginal review\n<!-- marginal:calls:2 -->"
-    marked = with_body_marker(with_body_marker(summary, [(Severity.MEDIUM, False)]), in_body)
+    marked = with_body_marker(with_body_marker(summary, [(Severity.MEDIUM, "")]), in_body)
 
     assert marked.count("marginal:open-in-body") == 1
     assert last_body_findings([marked]) == in_body
@@ -116,8 +118,35 @@ def test_body_findings_come_from_the_last_reviewed_summary_not_the_newest():
     """The record is written to the summary that got the latest review count,
     which isn't the newest one when a newer summary couldn't be edited."""
     recorded = with_body_marker(
-        "### 👾 marginal review\n<!-- marginal:calls:3 -->", [(Severity.HIGH, False)]
+        "### 👾 marginal review\n<!-- marginal:calls:3 -->", [(Severity.HIGH, "")]
     )
     newer = "### 👾 marginal review\n<!-- marginal:calls:2 -->"
 
-    assert last_body_findings([recorded, newer]) == [(Severity.HIGH, False)]
+    assert last_body_findings([recorded, newer]) == [(Severity.HIGH, "")]
+
+
+def test_a_finding_on_code_reviewed_before_is_counted_but_never_fails():
+    verdict = build_verdict(
+        [(Severity.MEDIUM, "reviewed_before"), (Severity.LOW, "")], Severity.MEDIUM
+    )
+
+    assert verdict.conclusion == "success"
+    assert verdict.as_dict()["reviewed_before"] == 1
+    assert verdict.as_dict()["open"] == 2
+    assert check_output(verdict)["title"] == "Open findings: 1 low, 1 on code reviewed before"
+
+
+def test_the_reviewed_before_tag_is_read_from_the_badge_and_the_body_record():
+    marker = "<!-- marginal:finding:0123456789abcdef -->"
+    body = f"🟡 **Medium** · 🔁 on code reviewed before\n\nx\n{marker}"
+    summary = with_body_marker(
+        "### 👾 marginal review\n<!-- marginal:calls:2 -->", [(Severity.LOW, "reviewed_before")]
+    )
+
+    assert open_thread_findings([{"id": 1, "body": body}], []) == [
+        (Severity.MEDIUM, "reviewed_before")
+    ]
+    assert last_body_findings([summary]) == [(Severity.LOW, "reviewed_before")]
+    # A record written before tags had names.
+    old = "x\n<!-- marginal:calls:1 -->\n<!-- marginal:open-in-body:high:pre -->"
+    assert last_body_findings([old]) == [(Severity.HIGH, "pre_existing")]

@@ -160,6 +160,37 @@ def decide(findings: list[Finding], view: CodeView, *, max_comments: int) -> lis
     return posted[:max_comments] + decisions
 
 
+def on_reviewed_code(
+    findings: list[Finding], changed: list[dict[str, object]], min_severity: Severity
+) -> list[Finding]:
+    """A later push's `findings` below `min_severity` with no verified quote
+    inside a hunk of `changed` (the files changed since the last review):
+    minor, and in code the last review already saw. A whole hunk counts, not
+    just its added lines, so a finding about a deleted guard, which can only
+    quote the lines around it, isn't taken for old code. A changed file GitHub
+    gives no patch for (large or binary) counts as changed throughout."""
+    hunks: dict[str, list[tuple[int, int]] | None] = {
+        str(f["filename"]): _hunk_ranges(str(f["patch"])) if f.get("patch") else None
+        for f in changed
+    }
+
+    def on_change(file: str, line: int) -> bool:
+        ranges = hunks.get(file, [])
+        return ranges is None or any(start <= line <= end for start, end in ranges)
+
+    found = []
+    for finding in findings:
+        if _SEVERITY_RANK[finding.severity] >= _SEVERITY_RANK[min_severity]:
+            continue
+        checks = finding.checks
+        quotes = zip(finding.evidence[:MAX_QUOTES], checks.quotes if checks else (), strict=False)
+        # Its own line counts too: only a finding wholly on old code is tagged.
+        on_its_line = finding.line is not None and on_change(finding.file, finding.line)
+        if not on_its_line and not any(ok and on_change(e.file, e.line) for e, ok in quotes):
+            found.append(finding)
+    return found
+
+
 def _anchor(finding: Finding, view: CodeView) -> None:
     """Move each quote a model numbered a line or two off to where it really
     is, and the finding with it when it pointed at that quote, so a posted

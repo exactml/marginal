@@ -1,7 +1,7 @@
 import pytest
 
 from marginal.review import Evidence, Finding, Severity
-from marginal.review.evidence import CodeView, check, decide
+from marginal.review.evidence import CodeView, check, decide, on_reviewed_code
 
 # The diff shows lines 10-12 of the new pk.py.
 PATCH = (
@@ -234,3 +234,51 @@ def test_a_finding_on_a_diff_line_isnt_moved_out_of_the_diff(tmp_path):
     assert finding.line == 12  # stays inline, and so does its quote
     assert finding.evidence[0].line == 12
     assert finding.checks.caller_shown is False  # a numbering slip isn't a caller
+
+
+def _checked(finding, tmp_path):
+    decide([finding], _view(tmp_path), max_comments=8)
+    return finding
+
+
+# Since the last review, the push changed only line 11.
+CHANGED = [{"filename": "pk.py", "patch": "@@ -10,2 +10,2 @@\n x\n-y\n+    value = 1\n"}]
+
+
+def test_on_reviewed_code_picks_minor_findings_on_code_the_push_didnt_change(tmp_path):
+    serious = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.HIGH), tmp_path)
+    on_change = _checked(
+        _finding([("pk.py", 11, "value = self._get_pk_val(meta)")], severity=Severity.LOW),
+        tmp_path,
+    )
+    minor_old = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.MEDIUM), tmp_path)
+    unverified_on_change = _checked(
+        _finding([("pk.py", 11, "nope()"), ("pk.py", 12, QUOTE)], severity=Severity.LOW), tmp_path
+    )
+
+    picked = on_reviewed_code(
+        [serious, on_change, minor_old, unverified_on_change], CHANGED, Severity.HIGH
+    )
+
+    assert picked == [minor_old, unverified_on_change]
+
+
+def test_a_changed_file_without_a_patch_counts_as_changed_throughout(tmp_path):
+    finding = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.LOW), tmp_path)
+
+    assert on_reviewed_code([finding], [{"filename": "pk.py"}], Severity.HIGH) == []
+
+
+def test_a_finding_next_to_a_deleted_line_counts_as_changed(tmp_path):
+    finding = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.LOW), tmp_path)
+    # The push deleted a guard just above line 12: the hunk spans 11-12 on the new side.
+    deleted_guard = [{"filename": "pk.py", "patch": "@@ -11,3 +11,2 @@\n a\n-guard()\n b\n"}]
+
+    assert on_reviewed_code([finding], deleted_guard, Severity.HIGH) == []
+
+
+def test_a_finding_on_a_changed_line_isnt_tagged_whatever_it_quotes(tmp_path):
+    finding = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.LOW), tmp_path)
+    finding.line = 11  # inside the push's hunk; its quote is on line 12, outside it
+
+    assert on_reviewed_code([finding], CHANGED, Severity.HIGH) == []

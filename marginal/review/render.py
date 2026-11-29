@@ -21,6 +21,10 @@ SEVERITY_EMOJI = {
     Severity.LOW: "⚪",
 }
 PRE_EXISTING_EMOJI = "🟣"
+# Open the summary lines saying the review didn't see all of the diff.
+INCOMPLETE_COVERAGE = "⚠️ **Incomplete review coverage**"
+NO_DIFF = "⚠️ **No diff available**"
+REVIEWED_BEFORE_EMOJI = "🔁"
 
 
 # A posted finding widens to its verified quotes this close to its own line;
@@ -145,9 +149,10 @@ def verdict_line(findings: list[Finding], *, already_posted: int = 0) -> str:
     PR already flagged them, so "nothing new" isn't read as "nothing wrong".
     """
     if findings:
-        # A pre-existing finding is counted on its own, not by severity.
-        counts = Counter(f.severity for f in findings if not f.pre_existing)
+        # A tagged finding is counted on its own, not by severity: it doesn't block.
+        counts = Counter(f.severity for f in findings if not (f.pre_existing or f.reviewed_before))
         pre_existing = sum(f.pre_existing for f in findings)
+        reviewed_before = sum(f.reviewed_before and not f.pre_existing for f in findings)
         noun = "finding" if len(findings) == 1 else "findings"
         verdict = f"**{len(findings)} {noun}** · " + " · ".join(
             [
@@ -156,6 +161,11 @@ def verdict_line(findings: list[Finding], *, already_posted: int = 0) -> str:
                 if counts[severity]
             ]
             + ([f"{PRE_EXISTING_EMOJI} {pre_existing} pre-existing"] if pre_existing else [])
+            + (
+                [f"{REVIEWED_BEFORE_EMOJI} {reviewed_before} on code reviewed before"]
+                if reviewed_before
+                else []
+            )
         )
     else:
         verdict = "✅ **No new issues**" if already_posted else "✅ **No issues found**"
@@ -192,6 +202,8 @@ def finding_badge(finding: Finding, *, with_location: bool) -> str:
     badge = f"{SEVERITY_EMOJI[finding.severity]} **{finding.severity.value.title()}**"
     if finding.pre_existing:
         badge += f" · {PRE_EXISTING_EMOJI} pre-existing"
+    elif finding.reviewed_before:
+        badge += f" · {REVIEWED_BEFORE_EMOJI} on code reviewed before"
     if with_location:
         location = finding.file if finding.line is None else f"{finding.file}:{finding.line}"
         badge += f" — `{location}`"
@@ -381,7 +393,7 @@ def coverage_warning_lines(
     if isinstance(changed_files, int) and changed_files > len(files):
         lines += [
             "",
-            f"⚠️ **Incomplete review coverage** -- reviewed {len(files)} of "
+            f"{INCOMPLETE_COVERAGE} -- reviewed {len(files)} of "
             f"{changed_files} changed files; GitHub did not return the rest.",
         ]
     # An ignored file was never going to be reviewed, so its missing patch isn't a gap.
@@ -392,7 +404,7 @@ def coverage_warning_lines(
         files_list = ", ".join(f"`{filename}`" for filename in missing_patch)
         lines += [
             "",
-            f"⚠️ **No diff available** for {files_list} -- GitHub omitted the patch "
+            f"{NO_DIFF} for {files_list} -- GitHub omitted the patch "
             "(large diff or binary file), so this file wasn't reviewed.",
         ]
     return lines

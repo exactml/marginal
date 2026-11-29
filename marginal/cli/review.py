@@ -51,7 +51,13 @@ from marginal.review.dedup import (
     prompt_marker,
     with_prompt_marker,
 )
-from marginal.review.evidence import OVER_MAX_COMMENTS, CodeView, Decision, decide
+from marginal.review.evidence import (
+    OVER_MAX_COMMENTS,
+    CodeView,
+    Decision,
+    decide,
+    on_reviewed_code,
+)
 from marginal.review.knowledge import knowledge_marker
 from marginal.review.output import build_json_result
 from marginal.review.prompt import (
@@ -62,6 +68,8 @@ from marginal.review.prompt import (
 )
 from marginal.review.redact import redact_patches, redacted_filenames
 from marginal.review.render import (
+    INCOMPLETE_COVERAGE,
+    NO_DIFF,
     NO_REVIEWER_NOTICE,
     anchorable,
     budget_warning_lines,
@@ -90,6 +98,7 @@ from marginal.review.verdict import (
     Verdict,
     build_verdict,
     check_output,
+    finding_tag,
     last_body_findings,
     open_thread_findings,
     step_outputs,
@@ -324,6 +333,7 @@ def run_review(
     summaries: list[dict[str, object]] = []
     last_hash = None
     calls = 0
+    changed_since = None
     if comment:
         try:
             reviews = client.list_reviews(pr_number)
@@ -352,8 +362,15 @@ def run_review(
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
             return 1
-        if _only_skippable_since_last_review(
-            client, summaries, pull_request, config.review.skip_rereview_paths
+        # Only read when skipping or tagging can use it.
+        if config.review.skip_rereview_paths or config.review.later_push_min_severity:
+            changed_since = _changed_since_last_review(client, summaries, pull_request)
+        # A re-run on a head marginal already reviewed is deliberate: never skipped.
+        new_head = all(r.get("commit_id") != pull_request["head"]["sha"] for r in summaries)
+        if (
+            new_head
+            and changed_since
+            and _only_matching(changed_since, config.review.skip_rereview_paths)
         ):
             print(
                 "marginal review: skipped, no model call -- every file changed since the "
@@ -399,6 +416,13 @@ def run_review(
         print(f"marginal review: {exc}", file=sys.stderr)
         return 1
 
+    min_severity = config.review.later_push_min_severity
+    if changed_since and min_severity:
+        # A later push: a minor finding in code the last review already saw is
+        # still posted, but tagged so it doesn't block. Fix loops converge
+        # without hiding what each review finds.
+        for finding in on_reviewed_code(findings, changed_since, Severity(min_severity)):
+            finding._reviewed_before = True
     # Without a model call nothing was reviewed, so there's no verdict to give.
     reviewed = reviewer_model is not None and bool(reviewed_files) and over_budget is None
     warning_lines = (
@@ -725,7 +749,7 @@ def _post_review(
     inline |= current_fingerprints(review_comments, patches)
     posted_inline = {id(f) for f in new_findings if anchorable(f, patches)}
     in_body = [
-        (f.severity, f.pre_existing)
+        (f.severity, finding_tag(f))
         for f in findings
         if id(f) not in posted_inline and not nearby_fingerprints_of(f, patches) & inline
     ]
@@ -871,26 +895,47 @@ def _update_labels(
 _COMPARE_FILE_LIMIT = 300
 
 
-def _only_skippable_since_last_review(
-    client: GitHubClient,
-    summaries: list[dict[str, object]],
-    pull_request: dict[str, object],
-    patterns: list[str],
-) -> bool:
-    """Whether every file changed since the commit marginal's newest summary
-    reviewed matches `patterns`. False on a first review, a re-run of the same
-    commit, or a comparison that can't be read or is cut off -- those are reviewed."""
-    last = summaries[-1].get("commit_id") if summaries else None
+def _changed_since_last_review(
+    client: GitHubClient, summaries: list[dict[str, object]], pull_request: dict[str, object]
+) -> list[dict[str, object]] | None:
+    """The files changed since the last commit before the head that marginal
+    reviewed with a model call (its summary has a review count) and in full.
+    A re-run on the head compares from there too. A summary from a run that
+    never reached the model (over budget), or that saw only part of the diff,
+    isn't a baseline: code it didn't see wasn't reviewed before. `None` with no such
+    commit, or a comparison that can't be read, is empty or is cut off: then
+    nothing is skipped or tagged."""
     head = str(pull_request["head"]["sha"])
-    if not patterns or not last or last == head:
-        return False
+    last = next(
+        (
+            r.get("commit_id")
+            for r in reversed(summaries)
+            if calls_in(r.get("body"))
+            and r.get("commit_id") not in (None, head)
+            and not _partial(r.get("body"))
+        ),
+        None,
+    )
+    if not last:
+        return None
     try:
         changed = client.get_compare_files(str(last), head)
     except GitHubError:
-        return False
-    # A rename counts by both paths: moving code into `docs/` still needs a review.
+        return None
+    return changed if 0 < len(changed) < _COMPARE_FILE_LIMIT else None
+
+
+def _partial(body: object) -> bool:
+    """Whether a summary says its review left part of the diff out."""
+    text = str(body or "")
+    return INCOMPLETE_COVERAGE in text or NO_DIFF in text
+
+
+def _only_matching(changed: list[dict[str, object]], patterns: list[str]) -> bool:
+    """Whether every file in `changed` matches `patterns`. A rename counts by
+    both paths: moving code into `docs/` still needs a review."""
     paths = [str(p) for f in changed for p in (f["filename"], f.get("previous_filename")) if p]
-    return 0 < len(changed) < _COMPARE_FILE_LIMIT and all(is_ignored(p, patterns) for p in paths)
+    return bool(patterns) and all(is_ignored(p, patterns) for p in paths)
 
 
 def _publish_verdict(

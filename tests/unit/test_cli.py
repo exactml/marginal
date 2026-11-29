@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from marginal.cli import main
 from marginal.cli.init import WORKFLOW_TEMPLATE
-from marginal.cli.review import _post_review, run_review
+from marginal.cli.review import _changed_since_last_review, _post_review, run_review
 from marginal.config import MarginalConfig, load_config
 from marginal.config.schema import ModelSpec, ReviewConfig
 from marginal.context import build_graph_context
@@ -2405,6 +2405,7 @@ def test_review_format_json_includes_surviving_findings(
             ],
             "assumptions": [],
             "pre_existing": False,
+            "reviewed_before": False,
             "checks": {
                 "quotes_verified": 1,
                 "quotes_not_found": 0,
@@ -2929,6 +2930,7 @@ def test_review_of_two_commits_reviews_the_compare_diff_with_base_config(
                 ],
                 "assumptions": [],
                 "pre_existing": False,
+                "reviewed_before": False,
                 "checks": {
                     "quotes_verified": 1,
                     "quotes_not_found": 0,
@@ -3706,7 +3708,7 @@ def test_a_finding_first_posted_in_the_summary_stays_a_body_finding_once_anchora
     marker = fingerprint_marker(fingerprint_of(finding, {"marginal/retry.py": _RETRY_PATCH}))
     summary = {"body": f"### 👾 marginal review\n\n{marker}", "user": _WORKFLOW_BOT}
 
-    assert _body_findings_after_posting(finding, [summary], []) == [(Severity.HIGH, False)]
+    assert _body_findings_after_posting(finding, [summary], []) == [(Severity.HIGH, "")]
 
 
 def test_a_finding_with_a_thread_is_not_also_a_body_finding():
@@ -3815,6 +3817,115 @@ def test_a_push_is_reviewed_unless_every_change_is_docs(
     tmp_path, monkeypatch, mock_github_client, mock_provider, changed
 ):
     assert _push_after_review(tmp_path, monkeypatch, mock_github_client, mock_provider, changed)
+
+
+def _later_push(tmp_path, capsys, monkeypatch, mock_github_client, mock_provider, later, patch):
+    """Post a first review at commit `old`, then review a push whose change
+    since is `patch` and where the model finds `later`. Returns the inline
+    comment bodies the second run posted."""
+    _write_reviewer_config(tmp_path)
+    client = mock_github_client.return_value
+    first = _finding_at(2, "This sleep blocks the async retry loop.")
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [first], [])
+    first_post = client.create_review.call_args
+    client.list_reviews.return_value = [
+        {"body": first_post.args[1], "user": _WORKFLOW_BOT, "commit_id": "old"}
+    ]
+    client.get_compare_files.return_value = [{"filename": "marginal/retry.py", "patch": patch}]
+    client.create_review.reset_mock()
+    mock_provider.return_value.generate_structured = AsyncMock(
+        return_value=FindingsResponse(findings=later)
+    )
+    monkeypatch.setattr("marginal.cli.review.read_ci_conclusion", lambda *_: "failure")
+    capsys.readouterr()
+    main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
+    return [
+        c["body"] for call in client.create_review.call_args_list for c in call.kwargs["comments"]
+    ]
+
+
+def test_a_later_push_posts_a_minor_finding_on_unchanged_code_tagged_not_hidden(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    minor = _finding_at(2, "The sleep length is hardcoded.", Severity.LOW)
+    only_line_4 = "@@ -3,1 +3,2 @@\n retry()\n+log()"
+
+    [body] = _later_push(
+        tmp_path, capsys, monkeypatch, mock_github_client, mock_provider, [minor], only_line_4
+    )
+
+    assert body.startswith("⚪ **Low** · 🔁 on code reviewed before")
+
+
+def test_a_later_push_doesnt_tag_a_minor_finding_on_the_lines_it_changed(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    minor = _finding_at(2, "The sleep length is hardcoded.", Severity.LOW)
+    line_2 = "@@ -1,2 +1,3 @@\n import time\n+time.sleep(1)\n retry()"
+
+    [body] = _later_push(
+        tmp_path, capsys, monkeypatch, mock_github_client, mock_provider, [minor], line_2
+    )
+
+    assert body.startswith("⚪ **Low**\n")
+
+
+def test_a_docs_only_rerun_on_a_head_already_reviewed_still_reviews(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    """A re-run on the same commit (say, after a new CI result) is deliberate."""
+    _write_reviewer_config(tmp_path)
+    client = mock_github_client.return_value
+    finding = _finding_at(2, "This sleep blocks the async retry loop.")
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [finding], [])
+    first_post = client.create_review.call_args
+    mock_provider.return_value.generate_structured.reset_mock()
+    head = _pull_request()["head"]["sha"]
+    client.list_reviews.return_value = [
+        {"body": first_post.args[1], "user": _WORKFLOW_BOT, "commit_id": "old"},
+        {"body": first_post.args[1], "user": _WORKFLOW_BOT, "commit_id": head},
+    ]
+    client.get_compare_files.return_value = [{"filename": "README.md"}]
+    monkeypatch.setattr("marginal.cli.review.read_ci_conclusion", lambda *_: "failure")
+
+    main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
+
+    mock_provider.return_value.generate_structured.assert_called()
+
+
+@pytest.mark.parametrize(
+    ("summaries", "baseline"),
+    [
+        # A re-run on the head compares from the last reviewed commit before it.
+        ([("old", 1), ("def456", 2)], "old"),
+        # A run that never reached the model (no count) isn't a baseline.
+        ([("old", 1), ("unreviewed", 0)], "old"),
+        # Only the head was ever reviewed: nothing to compare.
+        ([("def456", 1)], None),
+        # A review that saw only part of the diff isn't a baseline.
+        ([("old", 1), ("partial", 2)], "old"),
+    ],
+    ids=["re-run-on-head", "unreviewed-summary", "first-review", "partial-review"],
+)
+def test_the_baseline_is_the_last_reviewed_commit_before_the_head(summaries, baseline):
+    client = MagicMock()
+    client.get_compare_files.return_value = [{"filename": "a.py"}]
+    partial = "⚠️ **No diff available** for `big.py`\n"
+    bodies = [
+        {
+            "body": (partial if sha == "partial" else "") + (calls_marker(calls) if calls else "x"),
+            "commit_id": sha,
+        }
+        for sha, calls in summaries
+    ]
+
+    changed = _changed_since_last_review(client, bodies, _pull_request())
+
+    if baseline is None:
+        assert changed is None
+        client.get_compare_files.assert_not_called()
+    else:
+        client.get_compare_files.assert_called_once_with(baseline, "def456")
 
 
 def test_rerun_with_a_new_ci_conclusion_calls_the_model(
@@ -4275,6 +4386,16 @@ def test_a_pre_existing_finding_is_tagged_and_earns_no_label():
 
     assert finding_badge(old, with_location=False) == "🔴 **Critical** · 🟣 pre-existing"
     assert severity_labels([old, _finding_of(Severity.LOW)]) == ["marginal:low"]
+
+
+def test_a_finding_on_code_reviewed_before_is_tagged_in_badge_and_verdict():
+    old = _finding_of(Severity.MEDIUM)
+    old._reviewed_before = True
+
+    assert finding_badge(old, with_location=False) == ("🟡 **Medium** · 🔁 on code reviewed before")
+    assert verdict_line([_finding_of(Severity.HIGH), old]) == (
+        "**2 findings** · 🟠 1 high · 🔁 1 on code reviewed before"
+    )
 
 
 def test_review_with_no_findings_leads_with_no_issues_found(

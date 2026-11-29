@@ -96,10 +96,17 @@ class Finding(BaseModel):
 
     # Set by `marginal.review.evidence.decide`; never part of the model's output.
     _checks: Checks | None = PrivateAttr(default=None)
+    # Set by marginal on a later push: minor, and in code unchanged since the
+    # last review, so it's posted but never fails the verdict.
+    _reviewed_before: bool = PrivateAttr(default=False)
 
     @property
     def checks(self) -> Checks | None:
         return self._checks
+
+    @property
+    def reviewed_before(self) -> bool:
+        return self._reviewed_before
 
     @field_validator("message")
     @classmethod

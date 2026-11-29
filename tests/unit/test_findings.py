@@ -69,6 +69,7 @@ def test_findings_lists_open_ones_most_serious_first_with_their_fields(
         "url": "u2",
         "severity": "high",
         "pre_existing": False,
+        "reviewed_before": False,
         "file": "retry.py",
         "line": 2,
         "message": "This sleep blocks the loop.",
