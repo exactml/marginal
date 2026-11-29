@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A finding with a verified quote on a line the PR added is never treated
+  as pre-existing, even if the model says it is, because the PR wrote that code.
+about: marginal/review/evidence.py
+source: marginal/review/evidence.py:146
+pr: 310
+author: exactml
