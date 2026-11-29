@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A finding marked pre-existing is counted separately and never fails the
+  verdict; only findings the PR introduced at or above `review.fail_on` fail it.
+about: README.md
+source: README.md:348
+pr: 312
+author: exactml
