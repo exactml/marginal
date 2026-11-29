@@ -317,6 +317,7 @@ review:
     - "*.snap"
     - "__snapshots__/*"
     - "*/__snapshots__/*"
+  later_push_min_severity: high  # after the first review, a new finding below this on code the push didn't change is posted but doesn't block; null: all block
   skip_rereview_paths:  # after the first review, a push changing only these gets no model call; [] turns it off
     - "*.md"
     - "*.rst"           # by type, not "docs/*": code under docs/ (conf.py, examples) still gets reviewed
@@ -350,7 +351,7 @@ API keys are never stored in configuration — only in your CI secrets or enviro
 
 ### Verdict
 
-After `marginal review --comment`, marginal sums up what is still open on the PR: its unresolved finding threads, plus any finding this run put in the summary. A pre-existing finding is counted apart and never fails it. With `review.fail_on` set, the verdict is `failure` while a finding the PR introduced, at or above that severity, is open, and `success` otherwise. Without it, the verdict is `neutral`.
+After `marginal review --comment`, marginal sums up what is still open on the PR: its unresolved finding threads, plus any finding this run put in the summary. A pre-existing finding is counted apart and never fails it, and so is a finding tagged 🔁 *on code reviewed before*: on a later push, one below `review.later_push_min_severity` (default `high`) whose evidence is all on code the push didn't change. It's still posted, so nothing a review finds is hidden, but it doesn't send a fix loop round again: re-reviews converge. With `review.fail_on` set, the verdict is `failure` while a finding the PR introduced, at or above that severity, is open, and `success` otherwise. Without it, the verdict is `neutral`.
 
 - **Check run**: with `permissions.write.checks: true`, marginal posts a `marginal` check on the head commit, which branch protection can require. The workflow job needs `checks: write`, and GitHub only lets the Actions `GITHUB_TOKEN` (an app token) create one.
 - **Step outputs**: in GitHub Actions, marginal writes `conclusion`, `open`, `critical`, `high`, `medium`, `low` and `pre_existing` to `$GITHUB_OUTPUT`.
