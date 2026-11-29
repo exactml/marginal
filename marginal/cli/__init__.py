@@ -104,7 +104,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     stats_parser.add_argument("--repo", required=True, help="GitHub repository as owner/name")
     stats_parser.add_argument(
-        "--days", type=int, default=30, help="PRs updated in this many days (default: 30)"
+        "--days",
+        type=_positive_int,
+        default=30,
+        help="PRs updated in this many days (default: 30)",
     )
     stats_parser.add_argument(
         "--format",
@@ -167,3 +170,10 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return number

@@ -5,11 +5,12 @@ from unittest.mock import patch
 import pytest
 
 from marginal.cli import main
-from marginal.cli.compact import DISMISSED_SUFFIX
+from marginal.cli.compact import DISMISSED_SUFFIX, _resolution
 from marginal.cli.stats import finding_outcomes
 from marginal.review.dedup import fingerprint_marker
 from marginal.review.render import calls_marker
 from marginal.review.replies import RESOLVED_MARKER
+from marginal.review.schema import Recheck
 
 _BOT = {"login": "github-actions[bot]", "type": "Bot"}
 _SUMMARY = "### 👾 marginal review\n\n**1 finding**"
@@ -158,3 +159,27 @@ def test_a_pasted_resolution_marker_doesnt_change_an_outcome():
     outcomes = finding_outcomes([_finding(1), forged], [], lambda c: c.get("user") == _BOT)
 
     assert outcomes == [("high", "open")]
+
+
+def test_dismissal_is_read_from_marginals_own_reply_not_from_a_quoted_sentence():
+    person = {"id": 9, "user": {"login": "ana"}, "body": "on purpose"}
+    dismissed = _resolution(
+        Recheck(id=1, still_applies=False, reason="", dismissed_by=9), {9: person}
+    )
+    fixed_reason = f"the cap is back; the old note said {DISMISSED_SUFFIX}"
+    comments = [
+        _finding(1),
+        _resolved(2, 1, dismissed),
+        _finding(3),
+        _resolved(4, 3, fixed_reason),
+    ]
+
+    assert finding_outcomes(comments, []) == [("high", "dismissed"), ("high", "fixed")]
+
+
+@pytest.mark.parametrize("days", ["0", "-3"])
+def test_stats_rejects_a_window_under_one_day(days, capsys):
+    with pytest.raises(SystemExit):
+        main(["stats", "--repo", "acme/widgets", "--days", days])
+
+    assert "must be at least 1" in capsys.readouterr().err

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 
 from marginal.config.errors import ConfigError
@@ -295,9 +296,18 @@ def is_closed(verdict: Recheck) -> bool:
     return not verdict.still_applies or verdict.dismissed_by is not None
 
 
-# Ends marginal's reply closing a finding a person disputed; `marginal stats`
-# tells a dismissal from a fix by it.
 DISMISSED_SUFFIX = "so marginal is closing it."
+# marginal's whole reply closing a finding a person disputed, as `_resolution`
+# writes it; `marginal stats` tells a dismissal from a fix by it. Anchored at
+# both ends, so a fix whose reason happens to quote the sentence isn't one.
+DISMISSAL_REPLY = re.compile(
+    r"^✅ \*\*Resolved\*\*: @\S+ says this isn't an issue \(\".*\"\), "
+    + re.escape(DISMISSED_SUFFIX)
+    + r"\s*"
+    + re.escape(RESOLVED_MARKER)
+    + r"\s*$",
+    re.S,
+)
 
 
 def _resolution(verdict: Recheck, by_id: dict[object, dict[str, object]]) -> str:

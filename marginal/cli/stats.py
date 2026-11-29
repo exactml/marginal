@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 
-from marginal.cli.compact import DISMISSED_SUFFIX
+from marginal.cli.compact import DISMISSAL_REPLY
 from marginal.cli.propose import trusted_author
 from marginal.config.schema import PermissionsConfig
 from marginal.github.client import GitHubClient
@@ -65,7 +65,7 @@ def finding_outcomes(
     Only a `trusted` author's resolution reply counts, so pasting the marker
     can't change a finding's outcome."""
     closed_by_marginal = {
-        c.get("in_reply_to_id"): DISMISSED_SUFFIX in str(c.get("body") or "")
+        c.get("in_reply_to_id"): bool(DISMISSAL_REPLY.match(str(c.get("body") or "")))
         for c in comments
         if RESOLVED_MARKER in str(c.get("body") or "") and trusted(c)
     }
