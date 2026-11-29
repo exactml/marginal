@@ -2,7 +2,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 import yaml
@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from marginal.cli import main
 from marginal.cli.init import WORKFLOW_TEMPLATE
-from marginal.cli.review import run_review
+from marginal.cli.review import _post_review, run_review
 from marginal.config import MarginalConfig, load_config
 from marginal.config.schema import ModelSpec, ReviewConfig
 from marginal.context import build_graph_context
@@ -29,6 +29,7 @@ from marginal.review import Checks, Evidence, Finding, Severity
 from marginal.review.dedup import (
     finding_fingerprint,
     fingerprint_marker,
+    fingerprint_of,
 )
 from marginal.review.knowledge import posted_knowledge
 from marginal.review.output import build_json_result
@@ -3676,6 +3677,51 @@ def test_review_turned_off_publishes_no_verdict(
 
     assert exit_code == 0
     mock_github_client.return_value.create_check_run.assert_not_called()
+
+
+def _body_findings_after_posting(finding, reviews, review_comments, patch=_RETRY_PATCH):
+    """What `_post_review` records as summary-body findings for `finding`."""
+    client = MagicMock()
+    client.list_reviews.return_value = reviews
+    patches = {"marginal/retry.py": patch}
+    _, _, in_body = _post_review(
+        client,
+        42,
+        _pull_request(),
+        ["marginal/retry.py"],
+        [finding],
+        [],
+        review_comments,
+        patches,
+        summaries=reviews,
+        calls=2,
+        reviewed=True,
+        over_budget=False,
+    )
+    return in_body
+
+
+def test_a_finding_first_posted_in_the_summary_stays_a_body_finding_once_anchorable():
+    finding = _finding_at(2, "This sleep blocks the async retry loop.")
+    marker = fingerprint_marker(fingerprint_of(finding, {"marginal/retry.py": _RETRY_PATCH}))
+    summary = {"body": f"### 👾 marginal review\n\n{marker}", "user": _WORKFLOW_BOT}
+
+    assert _body_findings_after_posting(finding, [summary], []) == [(Severity.HIGH, False)]
+
+
+def test_a_finding_with_a_thread_is_not_also_a_body_finding():
+    finding = _finding_at(2, "This sleep blocks the async retry loop.")
+    marker = fingerprint_marker(fingerprint_of(finding, {"marginal/retry.py": _RETRY_PATCH}))
+    thread = {
+        "id": 1,
+        "body": f"🟠 **High**\n\nx\n{marker}",
+        "path": "marginal/retry.py",
+        "line": 2,
+    }
+    # A later push leaves line 2 out of the diff: not anchorable, but its thread holds it.
+    later_patch = "@@ -10,1 +10,2 @@\n x = 1\n+y = 2"
+
+    assert _body_findings_after_posting(finding, [], [thread], later_patch) == []
 
 
 def test_same_prompt_rerun_keeps_failing_on_an_open_summary_body_finding(

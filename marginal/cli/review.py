@@ -405,16 +405,9 @@ def run_review(
     patches = {str(file["filename"]): file.get("patch") for file in files}
     comment_posted = False
     verdict = None
-    # Findings in the summary body have no thread to resolve, so the summary
-    # records them; a push the model didn't review leaves the last record standing.
-    in_body = (
-        [(f.severity, f.pre_existing) for f in findings if not anchorable(f, patches)]
-        if over_budget is None
-        else last_body_findings([r.get("body") for r in summaries])
-    )
     if comment:
         try:
-            comment_posted, already_reviewed = _post_review(
+            comment_posted, already_reviewed, in_body = _post_review(
                 client,
                 pr_number,
                 pull_request,
@@ -425,7 +418,6 @@ def run_review(
                 patches,
                 summaries=summaries,
                 calls=calls + 1 if reviewed else None,
-                in_body=in_body,
                 reviewed=reviewed,
                 over_budget=over_budget is not None,
                 knowledge=knowledge,
@@ -434,6 +426,9 @@ def run_review(
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
             return 1
+        if over_budget is not None:
+            # The model didn't review this push: the last review's record stands.
+            in_body = last_body_findings([r.get("body") for r in summaries])
         if config.permissions.write.labels:
             _update_labels(client, pr_number, pull_request, findings, dropped, reviewed=reviewed)
         # Each later push also re-checks what marginal flagged before; only a
@@ -673,13 +668,14 @@ def _post_review(
     over_budget: bool,
     knowledge: list[Knowledge] | None = None,
     prompt_hash: str | None = None,
-    in_body: list[OpenFinding] | None = None,
-) -> tuple[bool, bool]:
+) -> tuple[bool, bool, list[OpenFinding]]:
     """Post the review, leaving out findings already posted on this PR.
 
     Posts nothing when there's nothing new and marginal already reviewed the
-    PR, unless the prompt was over budget. Returns whether it posted, and
-    whether marginal had reviewed this PR before. Raises `GitHubError`.
+    PR, unless the prompt was over budget. Returns whether it posted, whether
+    marginal had reviewed this PR before, and the findings that have no
+    thread (posted in the summary body, now or earlier), which the summary
+    records for the verdict. Raises `GitHubError`.
     """
     # Read just before posting: the model call can take a while, and a run
     # that overlapped this one may have posted since.
@@ -689,6 +685,17 @@ def _post_review(
     )
     posted |= current_fingerprints(review_comments, patches)
     new_findings = [f for f in findings if not nearby_fingerprints_of(f, patches) & posted]
+    # A finding has a thread if an inline comment already holds it, or it's
+    # new and anchorable, so it's posted inline now; where it landed first
+    # matters, not whether it could be anchored today.
+    inline = posted_fingerprints([c.get("body") for c in review_comments])
+    inline |= current_fingerprints(review_comments, patches)
+    posted_inline = {id(f) for f in new_findings if anchorable(f, patches)}
+    in_body = [
+        (f.severity, f.pre_existing)
+        for f in findings
+        if id(f) not in posted_inline and not nearby_fingerprints_of(f, patches) & inline
+    ]
     if len(new_findings) < len(findings):
         print(
             f"marginal review: skipped {len(findings) - len(new_findings)} finding(s) "
@@ -705,8 +712,8 @@ def _post_review(
             file=sys.stderr,
         )
         if calls:
-            _record_calls(client, pr_number, summaries, calls, prompt_hash, in_body or [])
-        return False, already_reviewed
+            _record_calls(client, pr_number, summaries, calls, prompt_hash, in_body)
+        return False, already_reviewed, in_body
     verdict = verdict_line(new_findings, already_posted=len(findings) - len(new_findings))
     body = "\n".join(
         header_lines(pr_number, pull_request, filenames, verdict if reviewed else None)
@@ -724,7 +731,7 @@ def _post_review(
         + ([calls_marker(calls)] if calls else [])
     )
     if calls:
-        body = with_body_marker(body, in_body or [])
+        body = with_body_marker(body, in_body)
     client.create_review(
         pr_number,
         body,
@@ -733,7 +740,7 @@ def _post_review(
             [f for f in new_findings if anchorable(f, patches)], patches
         ),
     )
-    return True, already_reviewed
+    return True, already_reviewed, in_body
 
 
 def _record_calls(
