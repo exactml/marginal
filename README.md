@@ -315,6 +315,9 @@ review:
     - "*.snap"
     - "__snapshots__/*"
     - "*/__snapshots__/*"
+  skip_rereview_paths:  # after the first review, a push changing only these gets no model call; [] turns it off
+    - "*.md"
+    - "*.rst"           # by type, not "docs/*": code under docs/ (conf.py, examples) still gets reviewed
   # With --comment, these PRs get no review and no model call
   skip_drafts: true
   skip_bots: true           # dependabot, renovate, any GitHub App author
