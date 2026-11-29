@@ -57,11 +57,11 @@ class Verdict:
         }
 
 
-def open_thread_findings(
+def open_finding_comments(
     comments: list[dict[str, object]], threads: list[dict[str, object]]
-) -> list[OpenFinding]:
+) -> list[tuple[dict[str, object], OpenFinding]]:
     """Each marginal inline finding whose thread isn't resolved, by hand or
-    by marginal's resolution reply."""
+    by marginal's resolution reply, with its severity and pre-existing tag."""
     resolved = {t["comment_id"] for t in threads if t["is_resolved"]}
     resolved |= {
         c.get("in_reply_to_id") for c in comments if RESOLVED_MARKER in str(c.get("body") or "")
@@ -73,8 +73,14 @@ def open_thread_findings(
             continue
         match = _BADGE.match(body)
         if match and is_marginal_comment(body):
-            found.append((Severity(match.group(1).lower()), bool(match.group("pre"))))
+            found.append((comment, (Severity(match.group(1).lower()), bool(match.group("pre")))))
     return found
+
+
+def open_thread_findings(
+    comments: list[dict[str, object]], threads: list[dict[str, object]]
+) -> list[OpenFinding]:
+    return [finding for _, finding in open_finding_comments(comments, threads)]
 
 
 def with_body_marker(body: str, in_body: list[OpenFinding]) -> str:
