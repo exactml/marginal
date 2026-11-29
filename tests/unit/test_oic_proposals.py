@@ -247,6 +247,23 @@ def test_a_decision_is_the_sentence_that_states_it_without_the_replys_opener():
     ]
 
 
+def test_cleaning_a_reply_keeps_what_the_decision_says():
+    replies = [
+        ("a.py", 1, "No caching on purpose: results change per request.", "x"),
+        ("a.py", 2, "Known and accepted since the cache is rebuilt nightly by design.", "x"),
+        ("a.py", 3, "Timeouts stay at 3600000 ms on purpose, for slow exports.", "x"),
+        ("a.py", 4, "Fixed in 9f3c2ab: we chose retries over failing fast.", "x"),
+    ]
+
+    assert [c.subject for c in decisions_from_replies(replies)] == [
+        "decision: No caching on purpose: results change per request.",
+        "decision: Known and accepted since the cache is rebuilt nightly by design.",
+        "decision: Timeouts stay at 3600000 ms on purpose, for slow exports.",
+        # The opener, hash and all, goes; what's left stands alone.
+        "decision: We chose retries over failing fast.",
+    ]
+
+
 def test_review_knowledge_is_kept_only_while_its_quote_is_in_the_merged_diff():
     files = [_file("shop/pricing.py", "@@ -1,1 +1,2 @@\n x = 1\n+if total >= 100:\n")]
     pricing, refund = "shop/pricing.py", "shop/refund.py"
