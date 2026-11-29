@@ -356,7 +356,9 @@ def run_review(
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
             return 1
-        changed_since = _changed_since_last_review(client, summaries, pull_request)
+        # Only read when skipping or holding back can use it.
+        if config.review.skip_rereview_paths or config.review.later_push_min_severity:
+            changed_since = _changed_since_last_review(client, summaries, pull_request)
         if changed_since and _only_matching(changed_since, config.review.skip_rereview_paths):
             print(
                 "marginal review: skipped, no model call -- every file changed since the "
@@ -416,11 +418,18 @@ def run_review(
         posted = posted_fingerprints(
             [r.get("body") for r in reviews] + [c.get("body") for c in review_comments]
         ) | current_fingerprints(review_comments, patches)
-        new = [f for f in findings if not nearby_fingerprints_of(f, patches) & posted]
+        # The cap ran first: findings it cut compete for the slots held ones free.
+        capped = [d.finding for d in dropped if d.reason == OVER_MAX_COMMENTS]
+        candidates = findings + capped
+        new = [f for f in candidates if not nearby_fingerprints_of(f, patches) & posted]
         _, held = hold_back(new, changed_since, Severity(min_severity))
         held_ids = {id(d.finding) for d in held}
-        findings = [f for f in findings if id(f) not in held_ids]
-        dropped += held
+        kept = [f for f in candidates if id(f) not in held_ids]
+        findings = kept[: config.review.max_comments]
+        still_capped = {id(f) for f in kept[config.review.max_comments :]}
+        dropped = [
+            d for d in dropped if d.reason != OVER_MAX_COMMENTS or id(d.finding) in still_capped
+        ] + held
         if held:
             print(
                 f"marginal review: held back {len(held)} new finding(s) below {min_severity} "
