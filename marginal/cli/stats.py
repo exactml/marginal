@@ -20,8 +20,13 @@ from marginal.github.errors import GitHubError
 from marginal.review.render import SEVERITY_EMOJI, calls_in, is_review_summary
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 
-# The badge a finding comment opens with; older ones add `· 92% confidence`.
-_BADGE = re.compile(r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*")
+# The badge a finding comment opens with; a bug that was on the base branch
+# adds `· 🟣 pre-existing`, and older comments `· 92% confidence`.
+_BADGE = re.compile(
+    r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*(?P<pre> · 🟣 pre-existing)?"
+)
+# Counted apart from the severities, like the verdict and labels do.
+PRE_EXISTING = "pre_existing"
 OUTCOMES = ("fixed", "dismissed", "open")
 
 
@@ -53,7 +58,8 @@ def finding_outcomes(
     threads: list[dict[str, object]],
     trusted: Callable[[dict[str, object]], bool] = lambda _: True,
 ) -> list[tuple[str, str]]:
-    """`(severity, outcome)` of each marginal finding in `comments`: fixed
+    """`(severity, outcome)` of each marginal finding in `comments`, with
+    `PRE_EXISTING` for the severity of one tagged pre-existing: fixed
     when marginal's re-check resolved it, dismissed when marginal closed it on
     a person's reply or someone resolved the thread by hand, open otherwise.
     Only a `trusted` author's resolution reply counts, so pasting the marker
@@ -74,7 +80,8 @@ def finding_outcomes(
             outcome = "dismissed" if closed_by_marginal[comment["id"]] else "fixed"
         else:
             outcome = "dismissed" if comment["id"] in resolved else "open"
-        outcomes.append((match.group(1).lower(), outcome))
+        severity = PRE_EXISTING if match.group("pre") else match.group(1).lower()
+        outcomes.append((severity, outcome))
     return outcomes
 
 
@@ -93,6 +100,7 @@ def summarize(repo: str, days: int, prs: list[dict[str, object]]) -> dict[str, o
         "findings": {
             "posted": posted,
             "by_severity": {s.value: severities[s.value] for s in SEVERITY_EMOJI},
+            "pre_existing": severities[PRE_EXISTING],
             **{o: outcomes[o] for o in OUTCOMES},
             **{f"{o}_rate": round(outcomes[o] / posted, 2) if posted else None for o in OUTCOMES},
         },
@@ -150,7 +158,7 @@ def _text(result: dict[str, object]) -> list[str]:
         return [*lines, "Findings: none posted"]
     by_severity = " ".join(
         f"{emoji} {findings['by_severity'][s.value]}" for s, emoji in SEVERITY_EMOJI.items()
-    )
+    ) + (f" · 🟣 {findings['pre_existing']} pre-existing" if findings["pre_existing"] else "")
     outcome = " · ".join(f"{findings[o]} {o} ({findings[f'{o}_rate']:.0%})" for o in OUTCOMES)
     return [*lines, f"Findings: {findings['posted']} posted · {by_severity}", f"Outcome: {outcome}"]
 

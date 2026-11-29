@@ -18,9 +18,10 @@ _SUMMARY = "### 👾 marginal review\n\n**1 finding**"
 _EMOJI = {"Critical": "🔴", "High": "🟠", "Medium": "🟡", "Low": "⚪"}
 
 
-def _finding(id, severity="High"):
+def _finding(id, severity="High", pre_existing=False):
     marker = fingerprint_marker("0123456789abcdef")
-    return {"id": id, "body": f"{_EMOJI[severity]} **{severity}**\n\nx\n{marker}"}
+    tag = " · 🟣 pre-existing" if pre_existing else ""
+    return {"id": id, "body": f"{_EMOJI[severity]} **{severity}**{tag}\n\nx\n{marker}"}
 
 
 def _resolved(id, parent, reason="the sleep is gone"):
@@ -38,6 +39,7 @@ def test_finding_outcomes_tell_fixed_dismissed_and_open_apart():
         _finding(6, "Critical"),
         {"id": 7, "in_reply_to_id": 6, "body": "will fix"},
         {"id": 8, "body": "🟠 **High** typed by a person, no marker"},
+        _finding(9, "Critical", pre_existing=True),
     ]
     threads = [{"id": "T5", "is_resolved": True, "comment_id": 5}]
 
@@ -46,6 +48,7 @@ def test_finding_outcomes_tell_fixed_dismissed_and_open_apart():
         ("medium", "dismissed"),
         ("low", "dismissed"),
         ("critical", "open"),
+        ("pre_existing", "open"),
     ]
 
 
@@ -79,6 +82,7 @@ def _github(client):
         _finding(1, "High"),
         _resolved(2, 1),
         _finding(3, "Low"),
+        _finding(4, "Critical", pre_existing=True),
     ]
     client.list_review_threads.return_value = []
 
@@ -96,14 +100,15 @@ def test_stats_sums_up_the_prs_marginal_reviewed_in_the_window(client, capsys):
         "reviews_per_pr": 3.0,
     }
     assert result["findings"] == {
-        "posted": 2,
+        "posted": 3,
         "by_severity": {"critical": 0, "high": 1, "medium": 0, "low": 1},
+        "pre_existing": 1,
         "fixed": 1,
         "dismissed": 0,
-        "open": 1,
-        "fixed_rate": 0.5,
+        "open": 2,
+        "fixed_rate": 0.33,
         "dismissed_rate": 0.0,
-        "open_rate": 0.5,
+        "open_rate": 0.67,
     }
     assert result["prs"] == [
         {
@@ -111,10 +116,10 @@ def test_stats_sums_up_the_prs_marginal_reviewed_in_the_window(client, capsys):
             "title": "PR 1",
             "merged": True,
             "reviews": 3,
-            "findings": 2,
+            "findings": 3,
             "fixed": 1,
             "dismissed": 0,
-            "open": 1,
+            "open": 2,
         }
     ]
     # Pages on, and stops at the first PR older than the window: PR 3 is never read.
@@ -130,8 +135,8 @@ def test_stats_text_summary(client, capsys):
     assert capsys.readouterr().out.splitlines() == [
         "marginal stats · acme/widgets · last 30 days",
         "PRs reviewed: 1 · model reviews: 3 (3.0 per PR)",
-        "Findings: 2 posted · 🔴 0 🟠 1 🟡 0 ⚪ 1",
-        "Outcome: 1 fixed (50%) · 0 dismissed (0%) · 1 open (50%)",
+        "Findings: 3 posted · 🔴 0 🟠 1 🟡 0 ⚪ 1 · 🟣 1 pre-existing",
+        "Outcome: 1 fixed (33%) · 0 dismissed (0%) · 2 open (67%)",
     ]
 
 
