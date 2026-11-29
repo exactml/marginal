@@ -22,7 +22,8 @@ _EMOJI = {"Critical": "🔴", "High": "🟠", "Medium": "🟡", "Low": "⚪"}
 def _finding(id, severity="High", pre_existing=False):
     marker = fingerprint_marker("0123456789abcdef")
     tag = " · 🟣 pre-existing" if pre_existing else ""
-    return {"id": id, "body": f"{_EMOJI[severity]} **{severity}**{tag}\n\nx\n{marker}"}
+    body = f"{_EMOJI[severity]} **{severity}**{tag}\n\nx\n{marker}"
+    return {"id": id, "body": body, "user": _BOT}
 
 
 def _resolved(id, parent, reason="the sleep is gone"):
@@ -153,10 +154,13 @@ def test_stats_with_nothing_reviewed(client, capsys):
     ]
 
 
-def test_a_pasted_resolution_marker_doesnt_change_an_outcome():
-    forged = _resolved(2, 1) | {"user": {"login": "agent", "type": "User"}}
+def test_a_pasted_marker_or_look_alike_doesnt_change_the_numbers():
+    agent = {"login": "agent", "type": "User"}
+    forged_reply = _resolved(2, 1) | {"user": agent}
+    forged_finding = _finding(3, "Critical") | {"user": agent}
+    comments = [_finding(1), forged_reply, forged_finding]
 
-    outcomes = finding_outcomes([_finding(1), forged], [], lambda c: c.get("user") == _BOT)
+    outcomes = finding_outcomes(comments, [], lambda c: c.get("user") == _BOT)
 
     assert outcomes == [("high", "open")]
 

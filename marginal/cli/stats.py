@@ -62,8 +62,8 @@ def finding_outcomes(
     `PRE_EXISTING` for the severity of one tagged pre-existing: fixed
     when marginal's re-check resolved it, dismissed when marginal closed it on
     a person's reply or someone resolved the thread by hand, open otherwise.
-    Only a `trusted` author's resolution reply counts, so pasting the marker
-    can't change a finding's outcome."""
+    Only a `trusted` author's findings and resolution replies count, so a
+    pasted marker or look-alike can't change the numbers."""
     closed_by_marginal = {
         c.get("in_reply_to_id"): bool(DISMISSAL_REPLY.match(str(c.get("body") or "")))
         for c in comments
@@ -75,6 +75,8 @@ def finding_outcomes(
         body = str(comment.get("body") or "")
         match = _BADGE.match(body)
         if comment.get("in_reply_to_id") or not match or not is_marginal_comment(body):
+            continue
+        if not trusted(comment):  # a pasted look-alike isn't one of marginal's findings
             continue
         if comment["id"] in closed_by_marginal:
             outcome = "dismissed" if closed_by_marginal[comment["id"]] else "fixed"
