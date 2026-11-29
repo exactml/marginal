@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from marginal.cli import main
 from marginal.cli.init import WORKFLOW_TEMPLATE
-from marginal.cli.review import _post_review, run_review
+from marginal.cli.review import _changed_since_last_review, _post_review, run_review
 from marginal.config import MarginalConfig, load_config
 from marginal.config.schema import ModelSpec, ReviewConfig
 from marginal.context import build_graph_context
@@ -3868,6 +3868,35 @@ def test_a_later_push_doesnt_tag_a_minor_finding_on_the_lines_it_changed(
     )
 
     assert body.startswith("⚪ **Low**\n")
+
+
+@pytest.mark.parametrize(
+    ("summaries", "baseline"),
+    [
+        # A re-run on the head compares from the last reviewed commit before it.
+        ([("old", 1), ("def456", 2)], "old"),
+        # A run that never reached the model (no count) isn't a baseline.
+        ([("old", 1), ("unreviewed", 0)], "old"),
+        # Only the head was ever reviewed: nothing to compare.
+        ([("def456", 1)], None),
+    ],
+    ids=["re-run-on-head", "unreviewed-summary", "first-review"],
+)
+def test_the_baseline_is_the_last_reviewed_commit_before_the_head(summaries, baseline):
+    client = MagicMock()
+    client.get_compare_files.return_value = [{"filename": "a.py"}]
+    bodies = [
+        {"body": calls_marker(calls) if calls else "no count", "commit_id": sha}
+        for sha, calls in summaries
+    ]
+
+    changed = _changed_since_last_review(client, bodies, _pull_request())
+
+    if baseline is None:
+        assert changed is None
+        client.get_compare_files.assert_not_called()
+    else:
+        client.get_compare_files.assert_called_once_with(baseline, "def456")
 
 
 def test_rerun_with_a_new_ci_conclusion_calls_the_model(

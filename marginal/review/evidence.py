@@ -164,16 +164,19 @@ def on_reviewed_code(
     findings: list[Finding], changed: list[dict[str, object]], min_severity: Severity
 ) -> list[Finding]:
     """A later push's `findings` below `min_severity` with no verified quote
-    on a line `changed` (the files changed since the last review) adds: minor,
-    and in code the last review already saw. A changed file GitHub gives no
-    patch for (large or binary) counts as changed throughout."""
-    added: dict[str, set[int] | None] = {
-        str(f["filename"]): _new_lines(str(f["patch"]))[1] if f.get("patch") else None
+    inside a hunk of `changed` (the files changed since the last review):
+    minor, and in code the last review already saw. A whole hunk counts, not
+    just its added lines, so a finding about a deleted guard, which can only
+    quote the lines around it, isn't taken for old code. A changed file GitHub
+    gives no patch for (large or binary) counts as changed throughout."""
+    hunks: dict[str, list[tuple[int, int]] | None] = {
+        str(f["filename"]): _hunk_ranges(str(f["patch"])) if f.get("patch") else None
         for f in changed
     }
 
     def on_change(file: str, line: int) -> bool:
-        return file in added and (added[file] is None or line in added[file])
+        ranges = hunks.get(file, [])
+        return ranges is None or any(start <= line <= end for start, end in ranges)
 
     found = []
     for finding in findings:

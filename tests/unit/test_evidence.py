@@ -267,3 +267,11 @@ def test_a_changed_file_without_a_patch_counts_as_changed_throughout(tmp_path):
     finding = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.LOW), tmp_path)
 
     assert on_reviewed_code([finding], [{"filename": "pk.py"}], Severity.HIGH) == []
+
+
+def test_a_finding_next_to_a_deleted_line_counts_as_changed(tmp_path):
+    finding = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.LOW), tmp_path)
+    # The push deleted a guard just above line 12: the hunk spans 11-12 on the new side.
+    deleted_guard = [{"filename": "pk.py", "patch": "@@ -11,3 +11,2 @@\n a\n-guard()\n b\n"}]
+
+    assert on_reviewed_code([finding], deleted_guard, Severity.HIGH) == []

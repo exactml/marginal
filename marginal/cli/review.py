@@ -869,12 +869,22 @@ _COMPARE_FILE_LIMIT = 300
 def _changed_since_last_review(
     client: GitHubClient, summaries: list[dict[str, object]], pull_request: dict[str, object]
 ) -> list[dict[str, object]] | None:
-    """The files changed since the commit marginal's newest summary reviewed.
-    `None` on a first review, a re-run of the same commit, or a comparison that
-    can't be read, is empty or is cut off: then nothing is skipped or tagged."""
-    last = summaries[-1].get("commit_id") if summaries else None
+    """The files changed since the last commit before the head that marginal
+    reviewed with a model call (its summary has a review count). A re-run on
+    the head compares from there too, and a summary from a run that never
+    reached the model (over budget) isn't a baseline. `None` with no such
+    commit, or a comparison that can't be read, is empty or is cut off: then
+    nothing is skipped or tagged."""
     head = str(pull_request["head"]["sha"])
-    if not last or last == head:
+    last = next(
+        (
+            r.get("commit_id")
+            for r in reversed(summaries)
+            if calls_in(r.get("body")) and r.get("commit_id") not in (None, head)
+        ),
+        None,
+    )
+    if not last:
         return None
     try:
         changed = client.get_compare_files(str(last), head)
