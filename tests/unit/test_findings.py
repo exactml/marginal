@@ -130,3 +130,16 @@ def test_findings_leaves_out_a_look_alike_from_an_untrusted_author(
     _run(mock_github_client, comments)
 
     assert capsys.readouterr().out == "No open findings\n"
+
+
+def test_a_failed_permission_lookup_is_one_error_line(tmp_path, capsys, mock_github_client):
+    from marginal.github.errors import GitHubAPIError
+
+    body = _posted(Severity.HIGH, "This sleep blocks the loop.", tmp_path=tmp_path)
+    comments = [{"id": 1, "body": body, "path": "retry.py", "line": 2, "user": {"login": "x"}}]
+    mock_github_client.return_value.get_permission.side_effect = GitHubAPIError(403, "rate limited")
+
+    exit_code = _run(mock_github_client, comments)
+
+    assert exit_code == 1
+    assert capsys.readouterr().err.startswith("marginal findings: GitHub API error 403")
