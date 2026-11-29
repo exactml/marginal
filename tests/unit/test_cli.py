@@ -2,7 +2,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 import yaml
@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from marginal.cli import main
 from marginal.cli.init import WORKFLOW_TEMPLATE
-from marginal.cli.review import run_review
+from marginal.cli.review import _post_review, run_review
 from marginal.config import MarginalConfig, load_config
 from marginal.config.schema import ModelSpec, ReviewConfig
 from marginal.context import build_graph_context
@@ -29,6 +29,7 @@ from marginal.review import Checks, Evidence, Finding, Severity
 from marginal.review.dedup import (
     finding_fingerprint,
     fingerprint_marker,
+    fingerprint_of,
 )
 from marginal.review.knowledge import posted_knowledge
 from marginal.review.output import build_json_result
@@ -57,6 +58,7 @@ from marginal.review.render import (
     redaction_warning_lines,
     review_limit_marker,
     review_limit_notice,
+    severity_labels,
     verdict_line,
     why_lines,
 )
@@ -959,7 +961,9 @@ def test_review_with_unanchored_finding_posts_it_in_the_summary_body_not_inline(
     )
     client.create_review.assert_called_once_with(
         42,
-        "\n".join([out.rstrip("\n"), marker, _posted_prompt_marker(client), calls_marker(1)]),
+        "\n".join([out.rstrip("\n"), marker, _posted_prompt_marker(client), calls_marker(1)])
+        # The finding has no thread, so the summary records it for the verdict.
+        + "\n<!-- marginal:open-in-body:medium -->",
         event="COMMENT",
         comments=[],
     )
@@ -2400,6 +2404,7 @@ def test_review_format_json_includes_surviving_findings(
                 {"file": "marginal/retry.py", "line": 2, "quote": "time.sleep(1)", "verified": True}
             ],
             "assumptions": [],
+            "pre_existing": False,
             "checks": {
                 "quotes_verified": 1,
                 "quotes_not_found": 0,
@@ -2923,6 +2928,7 @@ def test_review_of_two_commits_reviews_the_compare_diff_with_base_config(
                     }
                 ],
                 "assumptions": [],
+                "pre_existing": False,
                 "checks": {
                     "quotes_verified": 1,
                     "quotes_not_found": 0,
@@ -3086,6 +3092,55 @@ def _write_reviewer_config_with_labels(tmp_path):
         config.write("permissions:\n  write:\n    labels: true\n")
 
 
+def _write_reviewer_config_with_checks(tmp_path, fail_on="high"):
+    _write_reviewer_config(tmp_path)
+    with (tmp_path / ".marginal" / "config.yaml").open("a") as config:
+        config.write(f"review:\n  fail_on: {fail_on}\npermissions:\n  write:\n    checks: true\n")
+
+
+def test_verdict_check_fails_while_a_finding_is_open_and_passes_once_resolved(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    _write_reviewer_config_with_checks(tmp_path)
+    client = mock_github_client.return_value
+    findings = [_finding_at(2, "This sleep blocks the async retry loop.")]
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [])
+    first_post = client.create_review.call_args
+
+    client.list_review_threads.return_value = []
+    _run_review_posting(
+        tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [first_post]
+    )
+    head_sha, conclusion, output = client.create_check_run.call_args.args
+    assert (head_sha, conclusion) == (_pull_request()["head"]["sha"], "failure")
+    assert output["title"] == "Open findings: 1 high"
+
+    client.list_review_threads.return_value = [{"id": "T1", "is_resolved": True, "comment_id": 1}]
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [], [first_post])
+    assert client.create_check_run.call_args.args[1] == "success"
+
+
+def test_verdict_goes_to_step_outputs_without_a_check_run(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    _write_reviewer_config(tmp_path)
+    outputs = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    findings = [_finding_at(2, "This sleep blocks the async retry loop.")]
+    client = mock_github_client.return_value
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [])
+    first_post = client.create_review.call_args
+    client.list_review_threads.return_value = []
+
+    _run_review_posting(
+        tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [first_post]
+    )
+
+    client.create_check_run.assert_not_called()
+    assert "conclusion=neutral\nopen=1\n" in outputs.read_text()
+    assert "high=1\n" in outputs.read_text()
+
+
 def test_review_labels_the_pr_with_a_surviving_findings_severity(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
@@ -3177,7 +3232,8 @@ def test_review_warns_when_labelling_fails_and_still_finishes_the_run(
     assert exit_code == 0
     client.add_labels.assert_called_once()
     # The later steps still run: the re-check of earlier findings and the JSON.
-    client.list_review_threads.assert_called_once_with(42)
+    # Read twice: by the re-check, then by the verdict the JSON carries.
+    assert client.list_review_threads.call_args_list == [call(42), call(42)]
     captured = capsys.readouterr()
     assert json.loads(captured.out)["comment_posted"] is False
     assert (
@@ -3375,7 +3431,8 @@ def test_review_warns_when_removing_a_label_fails_and_still_finishes_the_run(
 
     assert exit_code == 0
     assert client.remove_label.call_count == 2
-    client.list_review_threads.assert_called_once_with(42)
+    # Read twice: by the re-check, then by the verdict the JSON carries.
+    assert client.list_review_threads.call_args_list == [call(42), call(42)]
     captured = capsys.readouterr()
     assert json.loads(captured.out)["comment_posted"] is False
     assert (
@@ -3579,6 +3636,121 @@ def test_rerun_with_the_same_prompt_makes_no_model_call(
     mock_provider.return_value.generate_structured.assert_not_called()
     mock_github_client.return_value.create_review.assert_not_called()
     assert "same prompt as the last review, no model call" in capsys.readouterr().err
+
+
+def test_a_skipped_draft_fails_the_verdict_under_fail_on(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    _write_reviewer_config_with_checks(tmp_path)
+    client = mock_github_client.return_value
+    findings = [_finding_at(2, "This sleep blocks the async retry loop.")]
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, findings, [])
+    first_post = client.create_review.call_args
+    client.create_check_run.reset_mock()
+    mock_provider.return_value.generate_structured.reset_mock()
+
+    client.get_pull_request.return_value = {**_pull_request(), "draft": True}
+    client.list_review_comments.return_value = [
+        {"id": 1, "body": first_post.kwargs["comments"][0]["body"]}
+    ]
+    client.list_review_threads.return_value = []
+    main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
+
+    mock_provider.return_value.generate_structured.assert_not_called()
+    _, conclusion, output = client.create_check_run.call_args.args
+    assert conclusion == "failure"
+    assert output["title"].startswith("Not reviewed: the PR is a draft")
+
+
+def test_review_turned_off_publishes_no_verdict(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    _write_reviewer_config(tmp_path)
+    with (tmp_path / ".marginal" / "config.yaml").open("a") as config:
+        config.write(
+            "review:\n  enabled: false\n  fail_on: high\npermissions:\n  write:\n    checks: true\n"
+        )
+
+    exit_code = _run_review_posting(
+        tmp_path, monkeypatch, mock_github_client, mock_provider, [], []
+    )
+
+    assert exit_code == 0
+    mock_github_client.return_value.create_check_run.assert_not_called()
+
+
+def _body_findings_after_posting(finding, reviews, review_comments, patch=_RETRY_PATCH):
+    """What `_post_review` records as summary-body findings for `finding`."""
+    client = MagicMock()
+    client.list_reviews.return_value = reviews
+    patches = {"marginal/retry.py": patch}
+    _, _, in_body = _post_review(
+        client,
+        42,
+        _pull_request(),
+        ["marginal/retry.py"],
+        [finding],
+        [],
+        review_comments,
+        patches,
+        summaries=reviews,
+        calls=2,
+        reviewed=True,
+        over_budget=False,
+    )
+    return in_body
+
+
+def test_a_finding_first_posted_in_the_summary_stays_a_body_finding_once_anchorable():
+    finding = _finding_at(2, "This sleep blocks the async retry loop.")
+    marker = fingerprint_marker(fingerprint_of(finding, {"marginal/retry.py": _RETRY_PATCH}))
+    summary = {"body": f"### 👾 marginal review\n\n{marker}", "user": _WORKFLOW_BOT}
+
+    assert _body_findings_after_posting(finding, [summary], []) == [(Severity.HIGH, False)]
+
+
+def test_a_finding_with_a_thread_is_not_also_a_body_finding():
+    finding = _finding_at(2, "This sleep blocks the async retry loop.")
+    marker = fingerprint_marker(fingerprint_of(finding, {"marginal/retry.py": _RETRY_PATCH}))
+    thread = {
+        "id": 1,
+        "body": f"🟠 **High**\n\nx\n{marker}",
+        "path": "marginal/retry.py",
+        "line": 2,
+    }
+    # A later push leaves line 2 out of the diff: not anchorable, but its thread holds it.
+    later_patch = "@@ -10,1 +10,2 @@\n x = 1\n+y = 2"
+
+    assert _body_findings_after_posting(finding, [], [thread], later_patch) == []
+
+
+def test_same_prompt_rerun_keeps_failing_on_an_open_summary_body_finding(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    """A body finding has no thread: the skipped re-run reads it back from
+    the summary, so re-running the job can't turn a failing check green."""
+    _write_reviewer_config_with_checks(tmp_path, fail_on="medium")
+    client = mock_github_client.return_value
+    in_body = _evidenced(
+        file="marginal/retry.py",
+        line=None,
+        severity=Severity.MEDIUM,
+        message="Consider adding a backoff cap.",
+        quote="time.sleep(1)",
+        quote_line=2,
+    )
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [in_body], [])
+    first_post = client.create_review.call_args
+    assert client.create_check_run.call_args.args[1] == "failure"
+
+    client.create_check_run.reset_mock()
+    client.list_reviews.return_value = [{"body": first_post.args[1], "user": _WORKFLOW_BOT}]
+    client.list_review_comments.return_value = []
+    client.list_review_threads.return_value = []
+    main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
+
+    mock_provider.return_value.generate_structured.assert_called_once()
+    assert client.create_check_run.call_args.args[1] == "failure"
 
 
 def test_rerun_with_a_new_ci_conclusion_calls_the_model(
@@ -4022,6 +4194,23 @@ def test_verdict_mentions_findings_already_flagged_earlier():
     assert verdict_line([], already_posted=2) == (
         "✅ **No new issues** · 2 already flagged earlier on this PR"
     )
+
+
+def test_verdict_counts_pre_existing_findings_on_their_own():
+    old = _finding_of(Severity.CRITICAL)
+    old.pre_existing = True
+
+    assert verdict_line([_finding_of(Severity.HIGH), old]) == (
+        "**2 findings** · 🟠 1 high · 🟣 1 pre-existing"
+    )
+
+
+def test_a_pre_existing_finding_is_tagged_and_earns_no_label():
+    old = _finding_of(Severity.CRITICAL)
+    old.pre_existing = True
+
+    assert finding_badge(old, with_location=False) == "🔴 **Critical** · 🟣 pre-existing"
+    assert severity_labels([old, _finding_of(Severity.LOW)]) == ["marginal:low"]
 
 
 def test_review_with_no_findings_leads_with_no_issues_found(

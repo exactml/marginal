@@ -55,11 +55,12 @@ class CodeView:
         self._root = Path(repo_root).resolve()
         self._diff_lines: dict[str, dict[int, str]] = {}
         self._hunks: dict[str, list[tuple[int, int]]] = {}
+        self._added: dict[str, set[int]] = {}
         self._file_lines: dict[str, list[str] | None] = {}
         texts = [context]
         for file in files:
             name, patch = str(file["filename"]), str(file.get("patch") or "")
-            self._diff_lines[name] = _new_lines(patch)
+            self._diff_lines[name], self._added[name] = _new_lines(patch)
             self._hunks[name] = _hunk_ranges(patch)
             texts.append(patch)
         self._names = set(_WORD.findall("\n".join(texts)))
@@ -83,6 +84,10 @@ class CodeView:
 
     def in_diff(self, file: str, line: int) -> bool:
         return any(start <= line <= end for start, end in self._hunks.get(file, []))
+
+    def is_added(self, file: str, line: int) -> bool:
+        """Whether the diff adds or changes `file:line`."""
+        return line in self._added.get(file, set())
 
     def names_code(self, trigger: str, quoted: list[str]) -> bool:
         """Whether `trigger` names at least one identifier -- a function,
@@ -138,12 +143,17 @@ def decide(findings: list[Finding], view: CodeView, *, max_comments: int) -> lis
     for finding in findings:
         _anchor(finding, view)
         finding._checks = check(finding, view)
+        if finding.pre_existing and _quotes_added_line(finding, view):
+            finding.pre_existing = False
         failure = _failure(finding._checks)
         if failure is None:
             passing.append(finding)
         else:
             decisions.append(Decision(finding, posted=False, reason=failure))
-    passing.sort(key=lambda f: (-_SEVERITY_RANK[f.severity], -f._checks.quotes_verified))
+    # The PR's own findings first, so pre-existing ones are cut first.
+    passing.sort(
+        key=lambda f: (f.pre_existing, -_SEVERITY_RANK[f.severity], -f._checks.quotes_verified)
+    )
     posted = [Decision(f, posted=True, reason=_posted_reason(f._checks)) for f in passing]
     for decision in posted[max_comments:]:
         decisions.append(Decision(decision.finding, posted=False, reason=OVER_MAX_COMMENTS))
@@ -180,6 +190,16 @@ def _anchor(finding: Finding, view: CodeView) -> None:
         evidence.line = actual
 
 
+def _quotes_added_line(finding: Finding, view: CodeView) -> bool:
+    """Whether a verified quote is on a line the diff adds: the PR wrote
+    that code, so the issue can't have been there before it."""
+    evidence = finding.evidence[:MAX_QUOTES]
+    return any(
+        ok and view.is_added(e.file, e.line)
+        for e, ok in zip(evidence, finding._checks.quotes, strict=True)
+    )
+
+
 def _failure(checks: Checks) -> str | None:
     if not checks.quotes:
         return "no quoted evidence"
@@ -196,17 +216,20 @@ def _posted_reason(checks: Checks) -> str:
     return reason + (", caller shown" if checks.caller_shown else "")
 
 
-def _new_lines(patch: str) -> dict[int, str]:
-    """Each line of the new file the patch shows, by its new line number."""
-    lines, number = {}, None
+def _new_lines(patch: str) -> tuple[dict[int, str], set[int]]:
+    """Each line of the new file the patch shows, by its new line number,
+    and the numbers of the ones it adds (`+`)."""
+    lines, added, number = {}, set(), None
     for row in patch.splitlines():
         header = _HUNK_HEADER.match(row)
         if header:
             number = int(header.group(1))
         elif number is not None and row[:1] in (" ", "+"):
             lines[number] = row[1:]
+            if row[:1] == "+":
+                added.add(number)
             number += 1
-    return lines
+    return lines, added
 
 
 def _first_line(quote: str) -> str:

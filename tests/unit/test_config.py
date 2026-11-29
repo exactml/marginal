@@ -82,6 +82,8 @@ def test_missing_config_returns_defaults(tmp_path):
     assert config.permissions.read.repository is True
     assert config.permissions.write.comments is True
     assert config.permissions.write.labels is False
+    assert config.permissions.write.checks is False
+    assert config.review.fail_on is None
     assert config.permissions.write.approve is False
     assert config.permissions.write.push is False
     assert config.permissions.write.merge is False
@@ -245,6 +247,19 @@ def test_invalid_max_reviews_per_pr_is_rejected(tmp_path, max_reviews):
     write_config(tmp_path, f"review:\n  max_reviews_per_pr: {max_reviews}\n")
 
     with pytest.raises(ConfigValidationError, match="review.max_reviews_per_pr"):
+        load_config(tmp_path)
+
+
+def test_fail_on_takes_a_severity(tmp_path):
+    write_config(tmp_path, "review:\n  fail_on: high\n")
+
+    assert load_config(tmp_path).review.fail_on == "high"
+
+
+def test_fail_on_rejects_anything_but_a_severity(tmp_path):
+    write_config(tmp_path, "review:\n  fail_on: blocker\n")
+
+    with pytest.raises(ConfigValidationError, match="review.fail_on"):
         load_config(tmp_path)
 
 

@@ -124,7 +124,7 @@ Neither tool posted a finding on any clean PR. The cases are in [`cases.yml`](te
 - **Your infrastructure, your keys** — marginal runs in your own GitHub Actions (or on your machine) and calls your model provider with your key, or a local model with none. There is no marginal service.
 - **Secrets stay out of the prompt** — likely secrets (API keys, tokens, private keys, passwords inside URLs) are replaced with `[REDACTED]` in the diff and in every code snippet before the model sees them, and the summary tells you when that happened.
 - **A PR can't rewrite its own rules** — config and policies always come from the PR's base branch, so a PR (or the agent that wrote it) can't switch its review off or add an anti-policy to silence a finding.
-- **Least privilege** — marginal reads the PR and posts review comments, nothing more. It never pushes code, and `permissions` in the config limits what it may read and write. The one push it can make is opt-in: with `permissions.write.push`, `marginal propose` adds knowledge files to a `marginal/knowledge` branch for the team to review. The workflow job then needs `contents: write`, and the repository setting *Allow GitHub Actions to create and approve pull requests* (Settings → Actions → General) must be on, or the branch is pushed but its pull request isn't opened. Turn on `permissions.write.labels` and it also labels the PR `marginal:<severity>` (e.g. `marginal:critical`) for each severity it found, and removes a `marginal:<severity>` label once a later review no longer finds that severity. GitHub creates a missing label on first use, which needs `issues: write` in the workflow's `permissions:` block, unless you create the `marginal:<severity>` labels in the repo first.
+- **Least privilege** — marginal reads the PR and posts review comments, nothing more. It never pushes code, and `permissions` in the config limits what it may read and write. The one push it can make is opt-in: with `permissions.write.push`, `marginal propose` adds knowledge files to a `marginal/knowledge` branch for the team to review. The workflow job then needs `contents: write`, and the repository setting *Allow GitHub Actions to create and approve pull requests* (Settings → Actions → General) must be on, or the branch is pushed but its pull request isn't opened. Turn on `permissions.write.labels` and it also labels the PR `marginal:<severity>` (e.g. `marginal:critical`) for each severity it found (a finding about a bug that was already on the base branch is tagged 🟣 pre-existing and earns no label), and removes a `marginal:<severity>` label once a later review no longer finds that severity. GitHub creates a missing label on first use, which needs `issues: write` in the workflow's `permissions:` block, unless you create the `marginal:<severity>` labels in the repo first.
 
 Working under SOC 2 or ISO 27001? [docs/compliance.md](docs/compliance.md) maps marginal to those controls and lists the evidence an auditor can collect.
 
@@ -302,6 +302,7 @@ review:
   max_comments: 8
   max_prompt_tokens: 100000  # estimated; over this, the model is never called
   max_reviews_per_pr: 20     # after this many model reviews of a PR (posted or not): one notice, then no model call
+  fail_on: null              # e.g. high: the verdict fails while such a finding is open (see Verdict)
   ignore_paths:    # never sent to the model; no "/" matches the file name anywhere
     - "*.lock"
     - package-lock.json
@@ -342,6 +343,16 @@ anti_policies:   # deliberate tradeoffs marginal must never flag
 ```
 
 API keys are never stored in configuration — only in your CI secrets or environment. `marginal init` writes every option with its default, including a few reserved for upcoming features (`tone`, `git_history`, `cross_repository`, `ownership`) that have no effect yet.
+
+### Verdict
+
+After `marginal review --comment`, marginal sums up what is still open on the PR: its unresolved finding threads, plus any finding this run put in the summary. A pre-existing finding is counted apart and never fails it. With `review.fail_on` set, the verdict is `failure` while a finding the PR introduced, at or above that severity, is open, and `success` otherwise. Without it, the verdict is `neutral`.
+
+- **Check run**: with `permissions.write.checks: true`, marginal posts a `marginal` check on the head commit, which branch protection can require. The workflow job needs `checks: write`, and GitHub only lets the Actions `GITHUB_TOKEN` (an app token) create one.
+- **Step outputs**: in GitHub Actions, marginal writes `conclusion`, `open`, `critical`, `high`, `medium`, `low` and `pre_existing` to `$GITHUB_OUTPUT`.
+- **JSON**: a `--comment --format json` run that reviews the PR carries the same `verdict` object.
+
+Every `--comment` run publishes a verdict (unless `review.enabled` is off), so a required check never waits on a new commit: a push that skips the model call (same prompt, review limit) or a PR marginal skips (a draft, a bot author, a `skip_labels` label) is judged on the findings already open. With `fail_on` set, a push the model didn't review fails, and the check says why: too big (over `max_prompt_tokens`), past `max_reviews_per_pr`, or skipped. So padding a PR, pushing past the limit or adding a skip label can't get it past the check; a person who means to merge anyway overrides branch protection. A re-run with the same prompt keeps the last review's result. If agents open your PRs from a bot account, set `review.skip_bots: false`, or they're never reviewed. Working it out reads the PR's threads once more, so marginal only does it when one of these uses it.
 
 ### Policies
 

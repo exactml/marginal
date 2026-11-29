@@ -494,6 +494,35 @@ def test_list_recent_pull_requests_asks_for_the_most_recently_updated(monkeypatc
     }
 
 
+def test_create_check_run_posts_a_completed_marginal_check(monkeypatch):
+    monkeypatch.setenv(GITHUB_TOKEN_ENV_VAR, "ghp_secret")
+    session = MagicMock()
+    session.request.return_value = _response(201, {"id": 1})
+    client = _client(PermissionsConfig(write=PermissionsWrite(checks=True)), session)
+
+    client.create_check_run("abc123", "failure", {"title": "t", "summary": "s"})
+
+    call = session.request.call_args
+    assert call.args == ("POST", "https://api.github.com/repos/acme/widgets/check-runs")
+    assert call.kwargs["json"] == {
+        "name": "marginal",
+        "head_sha": "abc123",
+        "status": "completed",
+        "conclusion": "failure",
+        "output": {"title": "t", "summary": "s"},
+    }
+
+
+def test_create_check_run_denied_without_write_checks(monkeypatch):
+    monkeypatch.setenv(GITHUB_TOKEN_ENV_VAR, "ghp_secret")
+    session = MagicMock()
+    client = _client(PermissionsConfig(), session)
+
+    with pytest.raises(PermissionDeniedError, match="permissions.write.checks"):
+        client.create_check_run("abc123", "neutral", {"title": "t", "summary": "s"})
+    session.request.assert_not_called()
+
+
 def test_remove_label_deletes_it_with_the_name_url_encoded(monkeypatch):
     monkeypatch.setenv(GITHUB_TOKEN_ENV_VAR, "ghp_secret")
     session = MagicMock()

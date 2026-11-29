@@ -7,4 +7,5 @@ Then show your work, which is checked against the code before anything is posted
 - trigger: the concrete input, state or call path that makes it go wrong, naming the functions or variables involved in backticks.
 - evidence: 1-3 lines of code the issue rests on, each with its file, its line number in the new version, and the line's text copied exactly. Quote only lines shown below (the diff or the caller context).
 - assumptions: what must be true for this to be a problem that you couldn't see; an empty list if none.
+- pre_existing: true only if the issue was already there before this pull request and the diff neither causes it nor makes it reachable; false otherwise.
 Don't report an issue you can't quote evidence for, or a stylistic nitpick.
