@@ -1,7 +1,7 @@
 import pytest
 
 from marginal.review import Evidence, Finding, Severity
-from marginal.review.evidence import CodeView, check, decide
+from marginal.review.evidence import HELD_BACK, CodeView, check, decide, hold_back
 
 # The diff shows lines 10-12 of the new pk.py.
 PATCH = (
@@ -234,3 +234,36 @@ def test_a_finding_on_a_diff_line_isnt_moved_out_of_the_diff(tmp_path):
     assert finding.line == 12  # stays inline, and so does its quote
     assert finding.evidence[0].line == 12
     assert finding.checks.caller_shown is False  # a numbering slip isn't a caller
+
+
+def _checked(finding, tmp_path):
+    decide([finding], _view(tmp_path), max_comments=8)
+    return finding
+
+
+# Since the last review, the push changed only line 11.
+CHANGED = [{"filename": "pk.py", "patch": "@@ -10,2 +10,2 @@\n x\n-y\n+    value = 1\n"}]
+
+
+def test_hold_back_keeps_a_finding_at_or_above_the_bar_or_on_a_changed_line(tmp_path):
+    serious = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.HIGH), tmp_path)
+    on_change = _checked(
+        _finding([("pk.py", 11, "value = self._get_pk_val(meta)")], severity=Severity.LOW),
+        tmp_path,
+    )
+    minor_old = _checked(_finding([("pk.py", 12, QUOTE)], severity=Severity.MEDIUM), tmp_path)
+
+    kept, held = hold_back([serious, on_change, minor_old], CHANGED, Severity.HIGH)
+
+    assert kept == [serious, on_change]
+    assert [(d.finding, d.reason) for d in held] == [(minor_old, HELD_BACK)]
+
+
+def test_hold_back_ignores_an_unverified_quote_on_a_changed_line(tmp_path):
+    finding = _checked(
+        _finding([("pk.py", 11, "nope()"), ("pk.py", 12, QUOTE)], severity=Severity.LOW), tmp_path
+    )
+
+    _, held = hold_back([finding], CHANGED, Severity.HIGH)
+
+    assert [d.finding for d in held] == [finding]

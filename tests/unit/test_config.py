@@ -74,6 +74,7 @@ def test_missing_config_returns_defaults(tmp_path):
     assert config.review.max_prompt_tokens == 100_000
     assert config.review.max_reviews_per_pr == 20
     assert config.review.skip_rereview_paths == ["*.md", "*.rst", "docs/*"]
+    assert config.review.later_push_min_severity == "high"
     assert config.review.tone == ReviewTone.CONCISE
     assert config.context.cross_repository is False
     assert config.ownership.notify_responsible is False
