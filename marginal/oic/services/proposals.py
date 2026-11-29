@@ -42,7 +42,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
 # follow, so a sentence that begins "No caching on purpose" keeps its "No".
 _OPENER = re.compile(
     r"^(?:(?:correct|agreed|right|yes|no|not changed|left as is|fixed(?: in \w+)?)"
-    r"\s*[,:;]\s*)+",
+    r"\s*[,:;]\s*)+(?:(?:and|but|so)\s+)?",
     re.IGNORECASE,
 )
 # Only makes sense inside its PR: "this PR", "#294", a commit hash (lowercase

@@ -255,6 +255,7 @@ def test_cleaning_a_reply_keeps_what_the_decision_says():
         ("a.py", 4, "Fixed in 9f3c2ab: we chose retries over failing fast.", "x"),
         ("a.py", 5, "Known and accepted risk of stale reads, by design: nightly rebuilds.", "x"),
         ("a.py", 6, "Retries are deliberate because this change in latency is fine.", "x"),
+        ("a.py", 7, "Correct, and deliberate: retries cover slow exports.", "x"),
     ]
 
     assert [c.subject for c in decisions_from_replies(replies)] == [
@@ -264,6 +265,7 @@ def test_cleaning_a_reply_keeps_what_the_decision_says():
         # A hash anywhere ties the reply to its PR, opener or not: not proposed.
         "decision: Known and accepted risk of stale reads, by design: nightly rebuilds.",
         "decision: Retries are deliberate because this change in latency is fine.",
+        "decision: Deliberate: retries cover slow exports.",
     ]
 
 
