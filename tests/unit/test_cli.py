@@ -3769,7 +3769,9 @@ def _push_after_review(tmp_path, monkeypatch, mock_github_client, mock_provider,
     if isinstance(changed, Exception):
         client.get_compare_files.side_effect = changed
     else:
-        client.get_compare_files.return_value = [{"filename": name} for name in changed]
+        client.get_compare_files.return_value = [
+            name if isinstance(name, dict) else {"filename": name} for name in changed
+        ]
     # A new push: the prompt differs, so only the docs-only rule can skip it.
     monkeypatch.setattr("marginal.cli.review.read_ci_conclusion", lambda *_: "failure")
     main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
@@ -3797,8 +3799,9 @@ def test_a_push_that_only_touches_docs_after_a_review_makes_no_model_call(
         [],
         ["README.md"] * 300,
         GitHubAPIError(404, "No common ancestor"),
+        [{"filename": "docs/auth.py", "previous_filename": "marginal/auth.py"}],
     ],
-    ids=["code-too", "nothing-listed", "cut-off", "unreadable"],
+    ids=["code-too", "nothing-listed", "cut-off", "unreadable", "code-renamed-into-docs"],
 )
 def test_a_push_is_reviewed_unless_every_change_is_docs(
     tmp_path, monkeypatch, mock_github_client, mock_provider, changed

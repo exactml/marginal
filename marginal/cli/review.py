@@ -867,9 +867,9 @@ def _only_skippable_since_last_review(
         changed = client.get_compare_files(str(last), head)
     except GitHubError:
         return False
-    return 0 < len(changed) < _COMPARE_FILE_LIMIT and all(
-        is_ignored(str(f["filename"]), patterns) for f in changed
-    )
+    # A rename counts by both paths: moving code into `docs/` still needs a review.
+    paths = [str(p) for f in changed for p in (f["filename"], f.get("previous_filename")) if p]
+    return 0 < len(changed) < _COMPARE_FILE_LIMIT and all(is_ignored(p, patterns) for p in paths)
 
 
 def _publish_verdict(
