@@ -295,6 +295,11 @@ def is_closed(verdict: Recheck) -> bool:
     return not verdict.still_applies or verdict.dismissed_by is not None
 
 
+# Ends marginal's reply closing a finding a person disputed; `marginal stats`
+# tells a dismissal from a fix by it.
+DISMISSED_SUFFIX = "so marginal is closing it."
+
+
 def _resolution(verdict: Recheck, by_id: dict[object, dict[str, object]]) -> str:
     """Why a closed finding is closed: who dismissed it, or the code change."""
     if verdict.dismissed_by is None:
@@ -303,7 +308,7 @@ def _resolution(verdict: Recheck, by_id: dict[object, dict[str, object]]) -> str
     login = (comment.get("user") or {}).get("login", "someone")
     first_line = str(comment.get("body") or "").strip().splitlines()[0]
     quote = first_line if len(first_line) <= 120 else first_line[:117].rstrip() + "..."
-    return f'@{login} says this isn\'t an issue ("{quote}"), so marginal is closing it.'
+    return f'@{login} says this isn\'t an issue ("{quote}"), {DISMISSED_SUFFIX}'
 
 
 async def _recheck(model_spec: ModelSpec, prompt: str) -> list[Recheck]:

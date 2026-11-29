@@ -475,6 +475,24 @@ def test_add_labels_posts_them_on_the_issue(monkeypatch):
     assert call.kwargs["json"] == {"labels": ["marginal:high"]}
 
 
+def test_list_recent_pull_requests_asks_for_the_most_recently_updated(monkeypatch):
+    monkeypatch.setenv(GITHUB_TOKEN_ENV_VAR, "ghp_secret")
+    session = MagicMock()
+    session.request.return_value = _response(200, [])
+    client = _client(PermissionsConfig(), session)
+
+    client.list_recent_pull_requests(50)
+
+    call = session.request.call_args
+    assert call.args == ("GET", "https://api.github.com/repos/acme/widgets/pulls")
+    assert call.kwargs["params"] == {
+        "state": "all",
+        "sort": "updated",
+        "direction": "desc",
+        "per_page": 50,
+    }
+
+
 def test_remove_label_deletes_it_with_the_name_url_encoded(monkeypatch):
     monkeypatch.setenv(GITHUB_TOKEN_ENV_VAR, "ghp_secret")
     session = MagicMock()
