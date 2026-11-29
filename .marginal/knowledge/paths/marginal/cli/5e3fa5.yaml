@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: A dismissed finding (a person's reply or a thread resolved by hand) still
+  counts as posted, because otherwise the model's repeat of it would be posted on
+  every push.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:708
+pr: 321
+author: exactml
