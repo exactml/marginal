@@ -3900,6 +3900,43 @@ def test_a_later_push_never_holds_back_what_the_verdict_fails_on(
     assert len(json.loads(capsys.readouterr().out)["findings"]) == 1
 
 
+def test_a_held_back_finding_frees_its_max_comments_slot(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    """The cap ranks the medium first and cuts the low; holding the medium
+    back gives its slot to the low, which is on a line the push changed."""
+    _write_reviewer_config(tmp_path)
+    with (tmp_path / ".marginal" / "config.yaml").open("a") as config:
+        config.write("review:\n  max_comments: 1\n")
+    held = _finding_at(2, "The sleep length is hardcoded.", Severity.MEDIUM)
+    on_change = _evidenced(
+        file="marginal/retry.py",
+        line=3,
+        severity=Severity.LOW,
+        message="retry() has no backoff.",
+        quote="retry()",
+        quote_line=3,
+    )
+    changed_line_3 = "@@ -2,1 +2,2 @@\n time.sleep(1)\n+retry()"
+
+    _later_push(
+        tmp_path,
+        capsys,
+        monkeypatch,
+        mock_github_client,
+        mock_provider,
+        [held, on_change],
+        changed_line_3,
+        write_config=False,
+    )
+
+    result = json.loads(capsys.readouterr().out)
+    assert [f["message"] for f in result["findings"]] == ["retry() has no backoff."]
+    assert [d["reason"] for d in result["dropped_findings"]] == [
+        "below review.later_push_min_severity on code reviewed before"
+    ]
+
+
 def test_a_later_push_posts_a_minor_finding_on_the_lines_it_changed(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):
