@@ -24,11 +24,8 @@ def _finding(id, severity="High"):
 
 
 def _resolved(id, parent, reason="the sleep is gone"):
-    return {
-        "id": id,
-        "in_reply_to_id": parent,
-        "body": f"✅ **Resolved**: {reason}\n\n{RESOLVED_MARKER}",
-    }
+    body = f"✅ **Resolved**: {reason}\n\n{RESOLVED_MARKER}"
+    return {"id": id, "in_reply_to_id": parent, "body": body, "user": _BOT}
 
 
 def test_finding_outcomes_tell_fixed_dismissed_and_open_apart():
@@ -71,7 +68,8 @@ def _pr(number, days_ago, merged=True):
 def _github(client):
     """PR 1: reviewed 3 times, a fixed high and an open low. PR 2: never
     reviewed by marginal. PR 3: updated 40 days ago, outside the window."""
-    client.list_recent_pull_requests.return_value = [_pr(1, 2), _pr(2, 5), _pr(3, 40)]
+    pages = {1: [_pr(1, 2)], 2: [_pr(2, 5), _pr(3, 40)]}
+    client.list_recent_pull_requests.side_effect = lambda page: pages.get(page, [])
     reviews = {
         1: [{"body": f"{_SUMMARY}\n{calls_marker(3)}", "user": _BOT}],
         2: [{"body": "LGTM", "user": {"login": "ana", "type": "User"}}],
@@ -119,8 +117,9 @@ def test_stats_sums_up_the_prs_marginal_reviewed_in_the_window(client, capsys):
             "open": 1,
         }
     ]
-    # Stops at the first PR older than the window: PR 3's reviews are never read.
+    # Pages on, and stops at the first PR older than the window: PR 3 is never read.
     assert [c.args[0] for c in client.list_reviews.call_args_list] == [1, 2]
+    assert [c.args[0] for c in client.list_recent_pull_requests.call_args_list] == [1, 2]
 
 
 def test_stats_text_summary(client, capsys):
@@ -146,3 +145,11 @@ def test_stats_with_nothing_reviewed(client, capsys):
         "PRs reviewed: 0 · model reviews: 0",
         "Findings: none posted",
     ]
+
+
+def test_a_pasted_resolution_marker_doesnt_change_an_outcome():
+    forged = _resolved(2, 1) | {"user": {"login": "agent", "type": "User"}}
+
+    outcomes = finding_outcomes([_finding(1), forged], [], lambda c: c.get("user") == _BOT)
+
+    assert outcomes == [("high", "open")]

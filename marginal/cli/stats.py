@@ -9,7 +9,7 @@ import json
 import re
 import sys
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 
 from marginal.cli.compact import DISMISSED_SUFFIX
@@ -22,9 +22,6 @@ from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 
 # The badge a finding comment opens with; older ones add `· 92% confidence`.
 _BADGE = re.compile(r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*")
-# shortcut: one page of the most recently updated PRs; page further if a
-# repo needs a window with more than this many.
-MAX_PRS = 100
 OUTCOMES = ("fixed", "dismissed", "open")
 
 
@@ -36,9 +33,7 @@ def run_stats(repo: str, *, days: int = 30, output_format: str = "text") -> int:
     try:
         trusted = trusted_author(client)
         prs = []
-        for pr in client.list_recent_pull_requests(MAX_PRS):
-            if _parse_time(pr["updated_at"]) < since:
-                break
+        for pr in _updated_since(client, since):
             pr_stats = _pr_stats(client, pr, trusted)
             if pr_stats is not None:
                 prs.append(pr_stats)
@@ -54,15 +49,19 @@ def run_stats(repo: str, *, days: int = 30, output_format: str = "text") -> int:
 
 
 def finding_outcomes(
-    comments: list[dict[str, object]], threads: list[dict[str, object]]
+    comments: list[dict[str, object]],
+    threads: list[dict[str, object]],
+    trusted: Callable[[dict[str, object]], bool] = lambda _: True,
 ) -> list[tuple[str, str]]:
     """`(severity, outcome)` of each marginal finding in `comments`: fixed
     when marginal's re-check resolved it, dismissed when marginal closed it on
-    a person's reply or someone resolved the thread by hand, open otherwise."""
+    a person's reply or someone resolved the thread by hand, open otherwise.
+    Only a `trusted` author's resolution reply counts, so pasting the marker
+    can't change a finding's outcome."""
     closed_by_marginal = {
         c.get("in_reply_to_id"): DISMISSED_SUFFIX in str(c.get("body") or "")
         for c in comments
-        if RESOLVED_MARKER in str(c.get("body") or "")
+        if RESOLVED_MARKER in str(c.get("body") or "") and trusted(c)
     }
     resolved = {t["comment_id"] for t in threads if t["is_resolved"]}
     outcomes = []
@@ -114,7 +113,7 @@ def _pr_stats(
     if not summaries:
         return None
     outcomes = finding_outcomes(
-        client.list_review_comments(number), client.list_review_threads(number)
+        client.list_review_comments(number), client.list_review_threads(number), trusted
     )
     counts = Counter(outcome for _, outcome in outcomes)
     return {
@@ -127,6 +126,17 @@ def _pr_stats(
         **{o: counts[o] for o in OUTCOMES},
         "severities": [s for s, _ in outcomes],
     }
+
+
+def _updated_since(client: GitHubClient, since: datetime) -> Iterator[dict[str, object]]:
+    """The PRs updated since `since`, newest first, a page at a time."""
+    page = 1
+    while batch := client.list_recent_pull_requests(page):
+        for pr in batch:
+            if _parse_time(pr["updated_at"]) < since:
+                return
+            yield pr
+        page += 1
 
 
 def _text(result: dict[str, object]) -> list[str]:

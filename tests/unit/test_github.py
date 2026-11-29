@@ -481,7 +481,7 @@ def test_list_recent_pull_requests_asks_for_the_most_recently_updated(monkeypatc
     session.request.return_value = _response(200, [])
     client = _client(PermissionsConfig(), session)
 
-    client.list_recent_pull_requests(50)
+    client.list_recent_pull_requests(2)
 
     call = session.request.call_args
     assert call.args == ("GET", "https://api.github.com/repos/acme/widgets/pulls")
@@ -489,7 +489,8 @@ def test_list_recent_pull_requests_asks_for_the_most_recently_updated(monkeypatc
         "state": "all",
         "sort": "updated",
         "direction": "desc",
-        "per_page": 50,
+        "per_page": 100,
+        "page": 2,
     }
 
 
