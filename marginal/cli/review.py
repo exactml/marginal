@@ -360,7 +360,13 @@ def run_review(
         # Only read when skipping or tagging can use it.
         if config.review.skip_rereview_paths or config.review.later_push_min_severity:
             changed_since = _changed_since_last_review(client, summaries, pull_request)
-        if changed_since and _only_matching(changed_since, config.review.skip_rereview_paths):
+        # A re-run on a head marginal already reviewed is deliberate: never skipped.
+        new_head = all(r.get("commit_id") != pull_request["head"]["sha"] for r in summaries)
+        if (
+            new_head
+            and changed_since
+            and _only_matching(changed_since, config.review.skip_rereview_paths)
+        ):
             print(
                 "marginal review: skipped, no model call -- every file changed since the "
                 "last review matches review.skip_rereview_paths",

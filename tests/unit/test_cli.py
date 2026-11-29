@@ -3870,6 +3870,29 @@ def test_a_later_push_doesnt_tag_a_minor_finding_on_the_lines_it_changed(
     assert body.startswith("⚪ **Low**\n")
 
 
+def test_a_docs_only_rerun_on_a_head_already_reviewed_still_reviews(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    """A re-run on the same commit (say, after a new CI result) is deliberate."""
+    _write_reviewer_config(tmp_path)
+    client = mock_github_client.return_value
+    finding = _finding_at(2, "This sleep blocks the async retry loop.")
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [finding], [])
+    first_post = client.create_review.call_args
+    mock_provider.return_value.generate_structured.reset_mock()
+    head = _pull_request()["head"]["sha"]
+    client.list_reviews.return_value = [
+        {"body": first_post.args[1], "user": _WORKFLOW_BOT, "commit_id": "old"},
+        {"body": first_post.args[1], "user": _WORKFLOW_BOT, "commit_id": head},
+    ]
+    client.get_compare_files.return_value = [{"filename": "README.md"}]
+    monkeypatch.setattr("marginal.cli.review.read_ci_conclusion", lambda *_: "failure")
+
+    main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
+
+    mock_provider.return_value.generate_structured.assert_called()
+
+
 @pytest.mark.parametrize(
     ("summaries", "baseline"),
     [
