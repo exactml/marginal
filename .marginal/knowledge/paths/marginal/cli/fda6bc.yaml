@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: Pre-existing findings are counted separately from the severity buckets,
+  the same way the verdict and labels treat them.
+about: marginal/cli/stats.py
+source: marginal/cli/stats.py:29
+pr: 319
+author: exactml
