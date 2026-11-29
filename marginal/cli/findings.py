@@ -36,9 +36,10 @@ def run_findings(repo: str, pr_number: int, *, output_format: str = "text") -> i
             for r in client.list_reviews(pr_number)
             if is_review_summary(r.get("body")) and trusted(r)
         ]
-        # Only marginal's account or a writer: a look-alike comment someone else
-        # typed would otherwise reach a coding agent as a finding to act on.
-        comments = [c for c in comments if c.get("in_reply_to_id") or trusted(c)]
+        # Only marginal's account or a writer, replies included: a look-alike
+        # finding would reach a coding agent as one to act on, and a pasted
+        # resolution marker would hide a real one from it.
+        comments = [c for c in comments if trusted(c)]
     except GitHubError as exc:
         print(f"marginal findings: {exc}", file=sys.stderr)
         return 1

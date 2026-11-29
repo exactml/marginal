@@ -351,19 +351,6 @@ def is_ignored(filename: str, patterns: Sequence[str]) -> bool:
     return any(fnmatch.fnmatchcase(filename if "/" in p else name, p) for p in patterns)
 
 
-def held_back_lines(count: int, min_severity: str | None) -> list[str]:
-    """A line saying how many findings a later push held back, so a quiet
-    re-review isn't read as a clean one."""
-    if not count:
-        return []
-    noun = "finding" if count == 1 else "findings"
-    return [
-        "",
-        f"ℹ️ **Held back {count} {noun}** below {min_severity} on code unchanged since "
-        "marginal's last review (`review.later_push_min_severity`).",
-    ]
-
-
 def ignored_lines(count: int) -> list[str]:
     """Name how many changed files `review.ignore_paths` kept from the model."""
     if not count:

@@ -263,6 +263,7 @@ _marginal is under active, in-the-open development. Jump into [Issues](https://g
 | `marginal review --local origin/main` | Reviews your unpushed work (local commits and uncommitted changes) with git alone, against the config a PR from this branch would get. Prints only. |
 | `marginal review ... --provider claude-code` | Runs the review on your Claude Code subscription instead of an API key, for this run only. |
 | `marginal compact --repo owner/name --pr 12 --comment` | Re-checks marginal's open findings against the latest code and resolves the ones that are fixed. `review --comment` already does this on every later push. |
+| `marginal stats --repo owner/name --days 30` | Sums up what happened to marginal's findings on the PRs it reviewed in the window: PRs and model reviews, findings by severity, and how many were fixed (resolved by its re-check), dismissed (closed on a person's reply, or resolved by hand) or are still open. `--format json` adds a per-PR breakdown. Read-only, no model call. |
 | `marginal findings --repo owner/name --pr 12 --format json` | Lists marginal's findings still open on the PR, most serious first, with each comment's id, file, line, message, trigger and assumptions: the input a coding agent needs to fix or answer them. Read-only, no model call. |
 | `marginal propose --repo owner/name --pr 12 --comment` | With `proposals.enabled: true`, on a merged PR, posts one comment with the knowledge it proposes: dependencies, owners and releases, with each dependency's version range and the reason its line gives, plus business rules and decisions from maintainer replies and the review. These are candidates for the team to review, not knowledge yet. With `permissions.write.push: true`, it also adds each rule and decision as a file to one rolling knowledge PR (see [Accepted knowledge](#accepted-knowledge)). On an open PR it prints a preview. No model call. |
 | `marginal doctor` | Checks config, credentials, and GitHub access without calling a model. |
@@ -316,7 +317,6 @@ review:
     - "*.snap"
     - "__snapshots__/*"
     - "*/__snapshots__/*"
-  later_push_min_severity: high  # after the first review, a new finding below this is posted only if it's on lines the push changed; null posts all
   skip_rereview_paths:  # after the first review, a push changing only these gets no model call; [] turns it off
     - "*.md"
     - "*.rst"           # by type, not "docs/*": code under docs/ (conf.py, examples) still gets reviewed

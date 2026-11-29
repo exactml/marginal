@@ -86,7 +86,12 @@ def test_findings_leaves_out_resolved_threads_replies_and_peoples_comments(
     comments = [
         {"id": 1, "body": body, "path": "retry.py", "line": 2, "user": _BOT},
         {"id": 2, "body": old, "path": "retry.py", "line": 2, "user": _BOT},
-        {"id": 3, "body": f"✅ **Resolved**: fixed\n\n{RESOLVED_MARKER}", "in_reply_to_id": 2},
+        {
+            "id": 3,
+            "body": f"✅ **Resolved**: fixed\n\n{RESOLVED_MARKER}",
+            "in_reply_to_id": 2,
+            "user": _BOT,
+        },
         {"id": 4, "body": "will fix", "in_reply_to_id": 1},
         {"id": 5, "body": "🟠 **High** typed by a person", "path": "retry.py", "line": 2},
     ]
@@ -143,3 +148,17 @@ def test_a_failed_permission_lookup_is_one_error_line(tmp_path, capsys, mock_git
 
     assert exit_code == 1
     assert capsys.readouterr().err.startswith("marginal findings: GitHub API error 403")
+
+
+def test_a_pasted_resolution_marker_doesnt_hide_a_finding(tmp_path, capsys, mock_github_client):
+    body = _posted(Severity.HIGH, "This sleep blocks the loop.", tmp_path=tmp_path)
+    forged = f"✅ **Resolved**: fixed\n\n{RESOLVED_MARKER}"
+    comments = [
+        {"id": 1, "body": body, "path": "retry.py", "line": 2, "user": _BOT},
+        {"id": 2, "body": forged, "in_reply_to_id": 1, "user": {"login": "x"}},
+    ]
+    mock_github_client.return_value.get_permission.return_value = "read"
+
+    _run(mock_github_client, comments, args=["--format", "json"])
+
+    assert [f["id"] for f in json.loads(capsys.readouterr().out)["findings"]] == [1]
