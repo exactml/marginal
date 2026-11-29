@@ -197,6 +197,56 @@ def test_replies_that_explain_a_choice_become_decisions():
     assert [c.author for c in claims] == ["ann", "bo"]
 
 
+def test_a_reply_that_only_makes_sense_in_its_thread_proposes_nothing():
+    """Real replies to marginal's findings that were proposed word for word (#322)."""
+    replies = [
+        ("a.py", 1, "Correct, and left as is on purpose.", "x"),
+        (
+            "a.py",
+            2,
+            "Correct, and deliberate for this PR: #294 asks for the count to come from "
+            "marginal's earlier reviews by heading, so the cap counts posted reviews.",
+            "x",
+        ),
+        (
+            "a.py",
+            3,
+            "Known and accepted for this change (#292): a run that posts nothing stores no "
+            "hash, so the next push makes one more model call. Deliberate.",
+            "x",
+        ),
+    ]
+
+    assert decisions_from_replies(replies) == []
+
+
+def test_a_decision_is_the_sentence_that_states_it_without_the_replys_opener():
+    replies = [
+        (
+            "stats.py",
+            5,
+            "Not changed: it's about 3 calls per PR, done in seconds. Failing whole is "
+            "deliberate: printing totals from part of the window would be wrong numbers "
+            "that look right.",
+            "x",
+        ),
+        (
+            "review.py",
+            9,
+            "Not changed, on purpose: a repost after a 'fixed' verdict means the re-check "
+            "and the reviewer disagree about the current code.",
+            "x",
+        ),
+    ]
+
+    assert [c.subject for c in decisions_from_replies(replies)] == [
+        "decision: Failing whole is deliberate: printing totals from part of the window "
+        "would be wrong numbers that look right.",
+        "decision: On purpose: a repost after a 'fixed' verdict means the re-check and the "
+        "reviewer disagree about the current code.",
+    ]
+
+
 def test_review_knowledge_is_kept_only_while_its_quote_is_in_the_merged_diff():
     files = [_file("shop/pricing.py", "@@ -1,1 +1,2 @@\n x = 1\n+if total >= 100:\n")]
     pricing, refund = "shop/pricing.py", "shop/refund.py"

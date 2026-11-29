@@ -37,6 +37,41 @@ _DECISION_WORDS = re.compile(
     re.IGNORECASE,
 )
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
+# How a reply in a thread starts, before the part that could stand alone:
+# "Correct, ...", "Not changed: ...", "Fixed in abc123: ...".
+_OPENER = re.compile(
+    r"^(?:(?:correct|agreed|right|yes|no|not changed|left as is|fixed(?: in \w+)?"
+    r"|known and accepted[^:,]*)\s*[,:;.-]?\s+)+",
+    re.IGNORECASE,
+)
+# Only makes sense inside its PR: "this PR", "#294", a commit hash.
+_PR_LOCAL = re.compile(
+    r"\bthis (?:pr|pull request|push|change|commit)\b|#\d+|\b[0-9a-f]{7,40}\b", re.IGNORECASE
+)
+_WORD = re.compile(r"[A-Za-z][\w'-]{3,}")
+_FILLER = {
+    "that",
+    "this",
+    "with",
+    "have",
+    "from",
+    "they",
+    "been",
+    "were",
+    "what",
+    "when",
+    "then",
+    "than",
+    "into",
+    "just",
+    "also",
+    "left",
+    "kept",
+    "keep",
+    "same",
+    "here",
+    "there",
+}
 
 
 @dataclass(frozen=True)
@@ -150,14 +185,23 @@ def decisions_from_replies(
 ) -> list[ProposedClaim]:
     """A decision for each `(path, line, reply, author)` that answers a review
     finding by explaining a choice ("intentional: zero-stock items stay
-    listed"), about the file the finding was on, by the reply's author."""
+    listed"), about the file the finding was on, by the reply's author.
+
+    Only what stands alone outside the thread: the sentence that states the
+    choice, without a reply's opener ("Correct,", "Not changed:"). A reply
+    that only makes sense in its PR ("this PR", "#294", a commit hash) or
+    says nothing beyond the choice ("Correct, and left as is on purpose.")
+    proposes nothing."""
     claims = []
     for path, line, reply, author in replies:
         text = " ".join(reply.split())
-        if not _DECISION_WORDS.search(text):
+        sentence = next((s for s in _SENTENCE_END.split(text) if _DECISION_WORDS.search(s)), None)
+        if sentence is None:
             continue
-        # The first sentence carries the decision; the rest is usually detail.
-        sentence = _SENTENCE_END.split(text, 1)[0][:200]
+        sentence = _OPENER.sub("", sentence)
+        if not sentence or _PR_LOCAL.search(sentence) or not _says_something(sentence):
+            continue
+        sentence = (sentence[0].upper() + sentence[1:])[:200]
         source = f"{path}:{line}" if line else path
         claims.append(
             ProposedClaim(
@@ -165,6 +209,13 @@ def decisions_from_replies(
             )
         )
     return list({claim.id: claim for claim in claims}.values())
+
+
+def _says_something(sentence: str) -> bool:
+    """Whether `sentence` says more than that something was a choice: two or
+    more real words besides the decision word itself."""
+    words = _WORD.findall(_DECISION_WORDS.sub(" ", sentence))
+    return len([w for w in words if w.lower() not in _FILLER]) >= 2
 
 
 def knowledge_claims(
