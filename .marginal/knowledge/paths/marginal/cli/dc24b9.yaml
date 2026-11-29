@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: Review summaries written before marginal recorded a model-call count have
+  no count marker, so each one counts as a single model review.
+about: marginal/cli/stats.py
+source: marginal/cli/stats.py:131
+pr: 319
+author: exactml
