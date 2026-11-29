@@ -10,7 +10,12 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Literal, get_args
 
-from marginal.cli.compact import CompactSkipped, close_resolved_findings, is_closed
+from marginal.cli.compact import (
+    DISMISSAL_REPLY,
+    CompactSkipped,
+    close_resolved_findings,
+    is_closed,
+)
 from marginal.cli.propose import trusted_author
 from marginal.config.errors import ConfigError
 from marginal.config.schema import MarginalConfig, ModelSpec, PermissionsConfig, ReviewConfig
@@ -78,7 +83,7 @@ from marginal.review.render import (
     verdict_line,
     with_calls_marker,
 )
-from marginal.review.replies import ReplyThread, maintainer_replies
+from marginal.review.replies import RESOLVED_MARKER, ReplyThread, maintainer_replies
 from marginal.review.schema import FindingsResponse, Knowledge, Severity
 from marginal.review.verdict import (
     OpenFinding,
@@ -418,6 +423,19 @@ def run_review(
     comment_posted = False
     verdict = None
     if comment:
+        fixed_ids: set[object] = set()
+        # Each later push re-checks what marginal flagged before, ahead of
+        # posting, so a new finding isn't taken for a repeat of one this push
+        # fixed. Only a resolved finding gets anything posted.
+        if summaries and reviewed:
+            fixed_ids = _close_resolved_findings(
+                client,
+                reviewer_model,
+                config.review.max_prompt_tokens,
+                pr_number,
+                files,
+                review_comments,
+            )
         try:
             comment_posted, already_reviewed, in_body = _post_review(
                 client,
@@ -434,6 +452,7 @@ def run_review(
                 over_budget=over_budget is not None,
                 knowledge=knowledge,
                 prompt_hash=reviewed_hash,
+                fixed_ids=fixed_ids,
             )
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
@@ -443,17 +462,6 @@ def run_review(
             in_body = last_body_findings([r.get("body") for r in summaries])
         if config.permissions.write.labels:
             _update_labels(client, pr_number, pull_request, findings, dropped, reviewed=reviewed)
-        # Each later push also re-checks what marginal flagged before; only a
-        # resolved finding gets anything posted.
-        if already_reviewed and reviewed:
-            _close_resolved_findings(
-                client,
-                reviewer_model,
-                config.review.max_prompt_tokens,
-                pr_number,
-                files,
-                review_comments,
-            )
         verdict = _publish_verdict(
             client,
             config,
@@ -680,6 +688,7 @@ def _post_review(
     over_budget: bool,
     knowledge: list[Knowledge] | None = None,
     prompt_hash: str | None = None,
+    fixed_ids: set[object] | None = None,
 ) -> tuple[bool, bool, list[OpenFinding]]:
     """Post the review, leaving out findings already posted on this PR.
 
@@ -687,11 +696,23 @@ def _post_review(
     PR, unless the prompt was over budget. Returns whether it posted, whether
     marginal had reviewed this PR before, and the findings that have no
     thread (posted in the summary body, now or earlier), which the summary
-    records for the verdict. Raises `GitHubError`.
+    records for the verdict. A finding resolved as fixed (`fixed_ids`, by
+    this run's re-check, or by an earlier one) no longer counts as posted; a
+    dismissed one still does. Raises `GitHubError`.
     """
     # Read just before posting: the model call can take a while, and a run
     # that overlapped this one may have posted since.
     reviews = client.list_reviews(pr_number)
+    # A fixed finding is about code that changed, so it can't hide a new one
+    # next to it. A dismissed one (a person's reply, or resolved by hand)
+    # still does, or the model's repeat of it would be posted every push.
+    fixed = set(fixed_ids or ()) | {
+        c.get("in_reply_to_id")
+        for c in review_comments
+        if RESOLVED_MARKER in str(c.get("body") or "")
+        and not DISMISSAL_REPLY.match(str(c.get("body") or ""))
+    }
+    review_comments = [c for c in review_comments if c.get("id") not in fixed]
     posted = posted_fingerprints(
         [review.get("body") for review in reviews] + [c.get("body") for c in review_comments]
     )
@@ -949,9 +970,10 @@ def _close_resolved_findings(
     pr_number: int,
     files: list[dict[str, object]],
     review_comments: list[dict[str, object]],
-) -> None:
+) -> set[object]:
     """Best-effort `marginal compact --comment` for a re-review: logs one line
-    to stderr and never fails the review or touches stdout."""
+    to stderr and never fails the review or touches stdout. Returns the ids of
+    the findings it resolved as fixed (not dismissed)."""
     try:
         findings, verdicts = close_resolved_findings(
             client,
@@ -967,7 +989,7 @@ def _close_resolved_findings(
         )
     except (CompactSkipped, ProviderError, GitHubError) as exc:
         print(f"marginal review: couldn't re-check earlier findings: {exc}", file=sys.stderr)
-        return
+        return set()
     if findings:
         resolved = sum(1 for v in verdicts.values() if is_closed(v))
         print(
@@ -975,6 +997,7 @@ def _close_resolved_findings(
             f"{resolved} resolved, {len(findings) - resolved} still open",
             file=sys.stderr,
         )
+    return {i for i, v in verdicts.items() if not v.still_applies and v.dismissed_by is None}
 
 
 async def _generate_findings(

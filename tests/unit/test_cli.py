@@ -4350,10 +4350,13 @@ def _rereview(
     earlier_review=True,
     recheck_error=None,
     extra_args=(),
+    new_findings=(),
+    resolved_by_hand=False,
+    replies=(),
 ):
     """Run `marginal review --comment` on a PR where marginal flagged line 2
-    before, with the model generating no new findings and answering the
-    re-check of that earlier finding with `still_applies`."""
+    before, with the model generating `new_findings` (none by default) and
+    answering the re-check of that earlier finding with `still_applies`."""
     from marginal.review.schema import Recheck, RecheckResponse
 
     _write_reviewer_config(tmp_path)
@@ -4366,14 +4369,14 @@ def _rereview(
     client.list_reviews.return_value = (
         [{"body": f"{REVIEW_HEADING}\n\nearlier", "user": _BOT}] if earlier_review else []
     )
-    client.list_review_comments.return_value = [_earlier_finding_comment()]
+    client.list_review_comments.return_value = [_earlier_finding_comment(), *replies]
     client.list_review_threads.return_value = [
-        {"id": "PRRT_1", "is_resolved": False, "comment_id": 1}
+        {"id": "PRRT_1", "is_resolved": resolved_by_hand, "comment_id": 1}
     ]
 
     async def generate(prompt, schema, effort=None):
         if schema is FindingsResponse:
-            return FindingsResponse(findings=[])
+            return FindingsResponse(findings=list(new_findings))
         if recheck_error:
             raise recheck_error
         return RecheckResponse(
@@ -4412,6 +4415,129 @@ def test_rereview_writes_nothing_for_an_earlier_finding_still_there(
     client.reply_to_review_comment.assert_not_called()
     client.resolve_review_thread.assert_not_called()
     assert "0 resolved, 1 still open" in capsys.readouterr().err
+
+
+def _posted_inline(client):
+    return [
+        c["body"] for call in client.create_review.call_args_list for c in call.kwargs["comments"]
+    ]
+
+
+def test_a_new_finding_next_to_one_this_push_fixed_is_posted(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    """The earlier high on line 2 is fixed; a different high on line 3 is new.
+    It used to be skipped as a repeat of the fixed one, then nothing showed."""
+    new = _finding_at(2, "The retry count is read before the lock is taken.")
+    new.line = 3
+
+    _rereview(
+        tmp_path,
+        monkeypatch,
+        mock_github_client,
+        mock_provider,
+        still_applies=False,
+        new_findings=[new],
+    )
+
+    [body] = _posted_inline(mock_github_client.return_value)
+    assert "The retry count is read before the lock is taken." in body
+
+
+def test_a_new_finding_next_to_one_still_open_is_still_a_repeat(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    new = _finding_at(2, "The retry count is read before the lock is taken.")
+    new.line = 3
+
+    _rereview(
+        tmp_path,
+        monkeypatch,
+        mock_github_client,
+        mock_provider,
+        still_applies=True,
+        new_findings=[new],
+    )
+
+    assert _posted_inline(mock_github_client.return_value) == []
+
+
+def _neighbour():
+    new = _finding_at(2, "The retry count is read before the lock is taken.")
+    new.line = 3
+    return new
+
+
+def test_a_repeat_of_a_finding_resolved_by_hand_stays_hidden(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    """Resolving a thread by hand usually dismisses it: the model's repeat of
+    it mustn't come back on every push."""
+    _rereview(
+        tmp_path,
+        monkeypatch,
+        mock_github_client,
+        mock_provider,
+        still_applies=True,
+        new_findings=[_neighbour()],
+        resolved_by_hand=True,
+    )
+
+    assert _posted_inline(mock_github_client.return_value) == []
+
+
+def test_a_repeat_of_a_finding_marginal_dismissed_stays_hidden(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    from marginal.cli.compact import DISMISSED_SUFFIX
+    from marginal.review.replies import RESOLVED_MARKER
+
+    dismissal = {
+        "id": 2,
+        "in_reply_to_id": 1,
+        "body": f'✅ **Resolved**: @ana says this isn\'t an issue ("on purpose"), '
+        f"{DISMISSED_SUFFIX}\n\n{RESOLVED_MARKER}",
+        "user": _BOT,
+    }
+
+    _rereview(
+        tmp_path,
+        monkeypatch,
+        mock_github_client,
+        mock_provider,
+        still_applies=True,
+        new_findings=[_neighbour()],
+        replies=[dismissal],
+    )
+
+    assert _posted_inline(mock_github_client.return_value) == []
+
+
+def test_a_new_finding_next_to_one_fixed_on_an_earlier_push_is_posted(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    from marginal.review.replies import RESOLVED_MARKER
+
+    fixed = {
+        "id": 2,
+        "in_reply_to_id": 1,
+        "body": f"✅ **Resolved**: the sleep is gone\n\n{RESOLVED_MARKER}",
+        "user": _BOT,
+    }
+
+    _rereview(
+        tmp_path,
+        monkeypatch,
+        mock_github_client,
+        mock_provider,
+        still_applies=True,
+        new_findings=[_neighbour()],
+        resolved_by_hand=True,
+        replies=[fixed],
+    )
+
+    [body] = _posted_inline(mock_github_client.return_value)
+    assert "read before the lock" in body
 
 
 def test_first_review_does_not_recheck_anything(
