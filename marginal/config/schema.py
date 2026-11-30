@@ -102,6 +102,41 @@ class ReviewConfig(BaseModel):
     skip_drafts: bool = True
     skip_bots: bool = True
     skip_labels: list[str] = Field(default_factory=lambda: ["skip-review"])
+    # Route each changed file to a cheaper or deeper model; unset, every file
+    # goes to `models.reviewer` (the `standard` level).
+    levels: ReviewLevels = Field(default_factory=lambda: ReviewLevels())
+
+
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+
+
+class DeepLevel(BaseModel):
+    """Files that need the closest look: a model role and how hard it thinks."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # A role in `models`, never a model ID: the team names every model.
+    model: str = Field(min_length=1)
+    effort: Effort | None = None
+    # Matched like `ignore_paths`. Files changing a definition with callers
+    # outside the diff are `deep` either way.
+    paths: list[str] = Field(default_factory=list)
+
+
+class LightLevel(DeepLevel):
+    """Small changes to files the team calls low-risk, touching no definition."""
+
+    # Required: outside Python the code graph sees no definitions, so only
+    # the team can say which files are low-risk.
+    paths: list[str] = Field(min_length=1)
+    max_lines: int = Field(default=50, gt=0, strict=True)
+
+
+class ReviewLevels(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    light: LightLevel | None = None
+    deep: DeepLevel | None = None
 
 
 class ContextConfig(BaseModel):
@@ -214,3 +249,16 @@ class MarginalConfig(BaseModel):
                 f"(marginal currently supports version {SUPPORTED_CONFIG_VERSION})"
             )
         return version
+
+    @model_validator(mode="after")
+    def _check_level_models(self) -> MarginalConfig:
+        levels = self.review.levels
+        for name, level in (("light", levels.light), ("deep", levels.deep)):
+            if level is not None and level.model not in self.models:
+                raise ValueError(
+                    f"review.levels.{name}.model is {level.model!r}, which isn't a role "
+                    f"in models (set: {', '.join(sorted(self.models)) or 'none'})"
+                )
+        if (levels.light or levels.deep) and "reviewer" not in self.models:
+            raise ValueError("review.levels needs models.reviewer for the standard level")
+        return self

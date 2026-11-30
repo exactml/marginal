@@ -275,3 +275,76 @@ def test_dependency_checks_are_off_with_no_internal_packages():
     assert MarginalConfig().dependencies.internal == []
     config = parse_config("version: 1\ndependencies:\n  internal: ['acme-*']\n", "x")
     assert config.dependencies.internal == ["acme-*"]
+
+
+LEVEL_MODELS = """
+models:
+  reviewer: {provider: anthropic, model: claude-opus-5-5}
+  cheap: {provider: anthropic, model: claude-haiku-5-5}
+"""
+
+
+def test_review_levels_are_unset_by_default():
+    levels = MarginalConfig().review.levels
+
+    assert levels.light is None and levels.deep is None
+
+
+def test_review_levels_name_model_roles(tmp_path):
+    write_config(
+        tmp_path,
+        LEVEL_MODELS
+        + "review:\n  levels:\n"
+        + "    light: {model: cheap, effort: low, paths: ['docs/*']}\n"
+        + "    deep: {model: reviewer, effort: high}\n",
+    )
+
+    levels = load_config(tmp_path).review.levels
+
+    assert (levels.light.model, levels.light.effort, levels.light.max_lines) == ("cheap", "low", 50)
+    assert (levels.deep.model, levels.deep.paths) == ("reviewer", [])
+
+
+def test_a_level_naming_a_missing_model_role_is_rejected(tmp_path):
+    write_config(
+        tmp_path, LEVEL_MODELS + "review:\n  levels:\n    deep: {model: claude-opus-5-5}\n"
+    )
+
+    with pytest.raises(ConfigValidationError, match="isn't a role in models"):
+        load_config(tmp_path)
+
+
+def test_levels_need_a_reviewer_for_the_standard_level(tmp_path):
+    write_config(
+        tmp_path,
+        "models:\n  cheap: {provider: anthropic, model: claude-haiku-5-5}\n"
+        "review:\n  levels:\n    light: {model: cheap, paths: ['docs/*']}\n",
+    )
+
+    with pytest.raises(ConfigValidationError, match="needs models.reviewer"):
+        load_config(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "light",
+    [
+        "{model: cheap}",  # paths are required: only the team can call files low-risk
+        "{model: cheap, paths: []}",
+        "{model: cheap, paths: ['docs/*'], effort: tiny}",
+        "{model: cheap, paths: ['docs/*'], max_lines: 0}",
+    ],
+)
+def test_an_invalid_light_level_is_rejected(tmp_path, light):
+    write_config(tmp_path, LEVEL_MODELS + f"review:\n  levels:\n    light: {light}\n")
+
+    with pytest.raises(ConfigValidationError):
+        load_config(tmp_path)
+
+
+def test_deep_takes_no_max_lines(tmp_path):
+    write_config(
+        tmp_path, LEVEL_MODELS + "review:\n  levels:\n    deep: {model: reviewer, max_lines: 9}\n"
+    )
+
+    with pytest.raises(ConfigValidationError):
+        load_config(tmp_path)
