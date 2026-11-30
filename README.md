@@ -325,6 +325,7 @@ review:
   skip_drafts: true
   skip_bots: true           # dependabot, renovate, any GitHub App author
   skip_labels: [skip-review]
+  levels: {}                # off: route files to a cheaper or deeper model (see Review levels)
 
 context:
   code_graph: true   # show the model callers outside the diff (Python)
@@ -358,6 +359,32 @@ After `marginal review --comment`, marginal sums up what is still open on the PR
 - **JSON**: a `--comment --format json` run that reviews the PR carries the same `verdict` object.
 
 Every `--comment` run publishes a verdict (unless `review.enabled` is off), so a required check never waits on a new commit: a push that skips the model call (same prompt, review limit) or a PR marginal skips (a draft, a bot author, a `skip_labels` label) is judged on the findings already open. With `fail_on` set, a push the model didn't review fails, and the check says why: too big (over `max_prompt_tokens`), past `max_reviews_per_pr`, or skipped. So padding a PR, pushing past the limit or adding a skip label can't get it past the check; a person who means to merge anyway overrides branch protection. A re-run with the same prompt keeps the last review's result. If agents open your PRs from a bot account, set `review.skip_bots: false`, or they're never reviewed. Working it out reads the PR's threads once more, so marginal only does it when one of these uses it.
+
+### Review levels
+
+By default every changed file goes to `models.reviewer`. Review levels send small, low-risk files to a cheaper model and risky ones to a closer look, by rules marginal works out from the diff and the code graph, with no extra model call:
+
+```yaml
+models:
+  reviewer: {provider: anthropic, model: claude-opus-5-5}
+  cheap: {provider: anthropic, model: claude-haiku-5-5}
+
+review:
+  levels:
+    light:                       # matches paths, at most max_lines, and changes no function or class
+      model: cheap               # a role in models: marginal never picks a model for you
+      effort: low
+      paths: ["docs/*", "*.md", "tests/*"]
+      max_lines: 50
+    deep:                        # matches paths, or changes a definition with callers outside the diff
+      model: reviewer
+      effort: high
+      paths: ["*/auth/*", "*/permissions/*"]
+```
+
+Every other file is `standard`: `models.reviewer` at its default effort. Each file is reviewed once, with one model call per level that has files, run at the same time. Files where one calls a definition the other changes share the higher level, and a Python file the code graph couldn't read is never `light`. One `max_comments` limit and one verdict cover the whole PR. If a level's model fails (a typo in its name, a missing key), its files are reviewed by `models.reviewer` and the summary says so. `--provider` and `--model` turn levels off for that run.
+
+The summary names the model and effort that reviewed each group, and `--format json` reports tokens per level (`levels`), so cost can be broken down by model and effort. `effort` reaches Anthropic models only for now. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
 
 ### Policies
 

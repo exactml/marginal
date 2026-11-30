@@ -120,8 +120,9 @@ it. It adds, still with no model call:
   one that costs less (Haiku for `deep`), or `light` at a higher effort than
   `deep`. Each is a warning with the fix, not a failure: a team can have a
   reason.
-- **Effort a provider ignores:** OpenAI-compatible providers (OpenAI,
-  Ollama) don't receive `effort` today, so a level that sets one is noted.
+- **Effort a provider ignores:** only the Anthropic provider sends
+  `effort` today (OpenAI, Ollama and Claude Code don't), so a level that
+  sets one on another provider is noted.
 
 ### Cost, broken down by model and effort
 

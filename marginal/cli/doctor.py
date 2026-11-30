@@ -30,7 +30,9 @@ def run_doctor(repo: str | None = None, path: str | Path = ".") -> int:
 
     Checks that `.marginal/config.yaml` exists and is valid, that
     `models.reviewer` is set, that every configured model's provider is
-    usable (SDK installed, API key env var set -- no model is called), that
+    usable (SDK installed, API key env var set -- no model is called), what
+    each review level costs (with notes on an unknown model ID or levels the
+    wrong way round), that
     the permissions let `marginal review` read the PR (with only a note when
     `write.comments` is off), that `GITHUB_TOKEN` is set, and, with `repo`,
     that GitHub accepts the token and the repository is reachable (one
