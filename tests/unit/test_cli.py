@@ -5308,7 +5308,7 @@ def test_a_failing_level_hands_its_files_to_the_reviewer(
     levels = json.loads(capsys.readouterr().out)["levels"]
     light = next(lv for lv in levels if lv["level"] == "light")
     assert "not_found" in light["error"]
-    assert levels[-1]["fallback_for"] == ["light"]
+    assert levels[-1]["fallback_for"] == "light"
     assert levels[-1]["files"] == ["docs/usage.md"]
 
 

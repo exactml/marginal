@@ -132,3 +132,11 @@ def test_a_chain_of_links_reaches_the_highest_level():
         "tests/b.py": "deep",
         "src/auth/c.py": "deep",
     }
+
+
+def test_removed_dash_lines_count_as_changed_lines():
+    # A removed Markdown rule shows as `----`; GitHub patches have no file headers.
+    patch = "@@ -1,6 +1,1 @@\n intro\n" + "----\n" * 6
+    [route] = route_files([{"filename": "docs/a.md", "patch": patch}], LEVELS, None, [])
+
+    assert route.level == "standard"

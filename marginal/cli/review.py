@@ -1107,7 +1107,7 @@ async def _generate_findings(
 
     Returns them with the hash of every prompt together. Each call records
     its token usage, and a level whose call fails with a `ProviderError`
-    gets its `error` set and its files reviewed by `models.reviewer` in one
+    gets its `error` set and its prompt sent to `models.reviewer` in one
     more call, appended to `calls`. Raises `PromptOverBudget` without
     touching a provider if a built prompt is estimated over
     `max_prompt_tokens`, `_SamePrompt` if the prompts hash to
@@ -1172,21 +1172,20 @@ async def _generate_findings(
         await asyncio.gather(*(_call_level(c, p) for c, p in zip(calls, prompts, strict=True)))
     )
     failed = [
-        c
-        for c, outcome in zip(calls, outcomes, strict=True)
+        (c, p)
+        for c, p, outcome in zip(calls, prompts, outcomes, strict=True)
         if isinstance(outcome, ProviderError) and c.level != STANDARD
     ]
-    if failed:
-        fallback = LevelCall(
-            STANDARD,
-            reviewer,
-            None,
-            [f for c in failed for f in c.files],
-            [r for c in failed for r in c.routes],
-            fallback_for=[c.level for c in failed],
-        )
-        outcomes.append(await asyncio.create_task(_call_level(fallback, within_budget(fallback))))
-        calls.append(fallback)
+    # Each failed level's own prompt, which already fit the budget and carries
+    # its release notes, goes to `models.reviewer` instead.
+    fallbacks = [
+        LevelCall(STANDARD, reviewer, None, c.files, c.routes, fallback_for=c.level)
+        for c, _ in failed
+    ]
+    outcomes += await asyncio.gather(
+        *(_call_level(f, p) for f, (_, p) in zip(fallbacks, failed, strict=True))
+    )
+    calls.extend(fallbacks)
     for call in calls:
         record_usage(call.usage["input_tokens"], call.usage["output_tokens"])
     findings: list[Finding] = []

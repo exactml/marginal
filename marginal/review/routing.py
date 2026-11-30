@@ -93,11 +93,10 @@ def _graph_saw(name: str, file: dict[str, object], graph: SymbolGraph | None) ->
 def _changed_lines(patch: object) -> int | None:
     if not patch:
         return None
-    return sum(
-        1
-        for line in str(patch).splitlines()
-        if line[:1] in "+-" and not line.startswith(("+++", "---"))
-    )
+    lines = str(patch).splitlines()
+    # Only hunk lines count: a removed `---` line is a change, not a file header.
+    start = next((i for i, line in enumerate(lines) if line.startswith("@@")), len(lines))
+    return sum(1 for line in lines[start:] if line[:1] in "+-")
 
 
 def _links(
@@ -126,8 +125,8 @@ class LevelCall:
     usage: dict[str, int | None] | None = None
     # Set on a level whose call failed; its files went to `models.reviewer`.
     error: str | None = None
-    # The levels whose files this call reviewed after their own call failed.
-    fallback_for: list[str] = field(default_factory=list)
+    # The level whose files this call reviewed after that level's call failed.
+    fallback_for: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
