@@ -15,6 +15,11 @@ from marginal.github.credentials import require_github_token
 from marginal.github.errors import GitHubAuthenticationError, GitHubError, GitHubNotFoundError
 from marginal.providers.errors import MissingCredentialsError, ProviderError
 from marginal.providers.factory import get_provider
+from marginal.providers.pricing import LAST_UPDATED, PRICES, ModelPrice, price_for
+
+_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+# The only provider that sends `effort` to its API today.
+_EFFORT_PROVIDERS = {"anthropic"}
 
 # (passed, message, fix): passed is None for a check that was skipped.
 Check = tuple[bool | None, str, str | None]
@@ -37,6 +42,8 @@ def run_doctor(repo: str | None = None, path: str | Path = ".") -> int:
     for passed, message, fix in _checks(repo, Path(path)):
         if passed is None:
             print(f"- {message}")
+            if fix:
+                print(f"    → {fix}")
         elif passed:
             print(f"✓ {message}")
         else:
@@ -53,6 +60,7 @@ def _checks(repo: str | None, path: Path) -> Iterator[Check]:
     config = yield from _config_check(path)
     if config is not None:
         yield from _model_checks(config)
+        yield from _level_checks(config)
         yield _permissions_check(config.permissions)
     yield from _github_checks(repo, config.permissions if config else PermissionsConfig())
 
@@ -92,6 +100,96 @@ def _model_checks(config: MarginalConfig) -> Iterator[Check]:
             yield False, f"models.{role}: {exc}", None
         else:
             yield True, f"models.{role}: {spec.provider} / {spec.model} is ready", None
+
+
+def _level_checks(config: MarginalConfig) -> Iterator[Check]:
+    """Notes that guide picking a model per review level: what each costs, a
+    model ID marginal doesn't know, and levels the wrong way round. A note,
+    never a failure: a team can have its reasons."""
+    for role, spec in config.models.items():
+        if spec.provider in PRICES and price_for(f"{spec.provider}:{spec.model}") is None:
+            yield (
+                None,
+                f"models.{role}: {spec.model!r} isn't a {spec.provider} model marginal knows "
+                f"(price list updated {LAST_UPDATED}), so its cost can't be shown",
+                "check the spelling; a model newer than this marginal still works",
+            )
+    reviewer = config.models.get("reviewer")
+    levels = config.review.levels
+    if reviewer is None:
+        return
+    if levels.light is None and levels.deep is None:
+        yield (
+            None,
+            "review.levels is not set, so every file goes to models.reviewer",
+            "a light level on a cheaper model cuts the cost of small changes that touch no code",
+        )
+        return
+    standard = price_for(f"{reviewer.provider}:{reviewer.model}")
+    yield (
+        None,
+        f"review.levels.standard: {_describe(reviewer.provider, reviewer.model, None, standard)}",
+        None,
+    )
+    for name, level in (("light", levels.light), ("deep", levels.deep)):
+        if level is None:
+            continue
+        spec = config.models[level.model]
+        price = price_for(f"{spec.provider}:{spec.model}")
+        yield (
+            None,
+            f"review.levels.{name}: {_describe(spec.provider, spec.model, level.effort, price)}",
+            None,
+        )
+        if level.effort is not None and spec.provider not in _EFFORT_PROVIDERS:
+            yield (
+                None,
+                f"review.levels.{name}.effort is set, but the {spec.provider} provider ignores it",
+                None,
+            )
+        if price is None or standard is None:
+            continue  # a local model, or one marginal doesn't know: no price to compare
+        if name == "light" and _cost(price) > _cost(standard):
+            yield (
+                None,
+                f"review.levels.light uses {spec.model}, which costs more than "
+                f"models.reviewer ({reviewer.model})",
+                "light is for small changes that touch no code: give it a cheaper model",
+            )
+        if name == "deep" and _cost(price) < _cost(standard):
+            yield (
+                None,
+                f"review.levels.deep uses {spec.model}, which costs less than "
+                f"models.reviewer ({reviewer.model}), so risky files get a weaker review",
+                "give deep a model at least as strong as models.reviewer",
+            )
+    light, deep = levels.light, levels.deep
+    if (
+        light
+        and deep
+        and light.effort
+        and deep.effort
+        and (_EFFORTS.index(light.effort) > _EFFORTS.index(deep.effort))
+    ):
+        yield (
+            None,
+            f"review.levels.light thinks harder ({light.effort}) than deep ({deep.effort})",
+            "swap the two efforts",
+        )
+
+
+def _describe(provider: str, model: str, effort: str | None, price: ModelPrice | None) -> str:
+    cost = (
+        f"${price.input:g} in / ${price.output:g} out per million tokens"
+        if price
+        else "price unknown"
+    )
+    return f"{provider} / {model}" + (f", {effort} effort" if effort else "") + f" ({cost})"
+
+
+def _cost(price: ModelPrice) -> float:
+    """One number to rank models by price."""
+    return price.input + price.output
 
 
 def _permissions_check(permissions: PermissionsConfig) -> Check:

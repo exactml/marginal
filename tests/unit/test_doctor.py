@@ -32,6 +32,8 @@ def test_all_checks_pass(repo, capsys):
     assert capsys.readouterr().out == (
         "✓ .marginal/config.yaml is valid\n"
         "✓ models.reviewer: anthropic / claude-sonnet-5 is ready\n"
+        "- review.levels is not set, so every file goes to models.reviewer\n"
+        "    → a light level on a cheaper model cuts the cost of small changes that touch no code\n"
         "✓ permissions allow `marginal review --comment`\n"
         "✓ GITHUB_TOKEN is set\n"
         "✓ GitHub accepted GITHUB_TOKEN and acme/widgets is reachable\n"
@@ -188,3 +190,76 @@ def test_github_failures_are_reported(repo, capsys, error, line):
 def test_help_doctor_prints_its_usage(capsys):
     assert main(["help", "doctor"]) == 0
     assert "usage: marginal doctor" in capsys.readouterr().out
+
+
+def _levels(light="haiku", deep="reviewer", light_effort="low", deep_effort="high", extra=""):
+    return (
+        "version: 1\nmodels:\n"
+        "  reviewer: {provider: anthropic, model: claude-opus-5-5}\n"
+        "  haiku: {provider: anthropic, model: claude-haiku-5-5}\n"
+        "  fable: {provider: anthropic, model: claude-fable-5-1}\n"
+        f"{extra}"
+        "review:\n  levels:\n"
+        f"    light: {{model: {light}, effort: {light_effort}, paths: ['docs/*']}}\n"
+        f"    deep: {{model: {deep}, effort: {deep_effort}}}\n"
+    )
+
+
+def test_each_level_is_listed_with_its_price(repo, tmp_path, capsys):
+    _write_config(tmp_path, _levels())
+
+    assert main(["doctor"]) == 0
+
+    out = capsys.readouterr().out
+    assert (
+        "- review.levels.standard: anthropic / claude-opus-5-5 "
+        "($4 in / $20 out per million tokens)\n"
+    ) in out
+    assert (
+        "- review.levels.light: anthropic / claude-haiku-5-5, low effort "
+        "($0.1 in / $0.5 out per million tokens)\n"
+    ) in out
+    assert "costs more" not in out and "costs less" not in out
+
+
+def test_levels_the_wrong_way_round_are_noted_not_failed(repo, tmp_path, capsys):
+    _write_config(
+        tmp_path, _levels(light="fable", deep="haiku", light_effort="high", deep_effort="low")
+    )
+
+    assert main(["doctor"]) == 0
+
+    out = capsys.readouterr().out
+    assert (
+        "- review.levels.light uses claude-fable-5-1, which costs more than models.reviewer" in out
+    )
+    assert (
+        "- review.levels.deep uses claude-haiku-5-5, which costs less than models.reviewer" in out
+    )
+    assert "- review.levels.light thinks harder (high) than deep (low)" in out
+
+
+def test_a_model_marginal_doesnt_know_is_noted(repo, tmp_path, capsys):
+    _write_config(
+        tmp_path, "version: 1\nmodels:\n  reviewer: {provider: anthropic, model: claude-opsu-5-5}\n"
+    )
+
+    assert main(["doctor"]) == 0
+
+    out = capsys.readouterr().out
+    assert "- models.reviewer: 'claude-opsu-5-5' isn't a anthropic model marginal knows" in out
+    assert "→ check the spelling" in out
+
+
+def test_a_local_model_is_not_flagged_or_compared(repo, tmp_path, capsys):
+    _write_config(
+        tmp_path,
+        _levels(light="mac", extra="  mac: {provider: ollama, model: qwen2.5-coder:7b}\n"),
+    )
+
+    main(["doctor"])
+
+    out = capsys.readouterr().out
+    assert "ollama / qwen2.5-coder:7b, low effort (price unknown)" in out
+    assert "isn't a ollama model" not in out and "costs more" not in out
+    assert "- review.levels.light.effort is set, but the ollama provider ignores it" in out
