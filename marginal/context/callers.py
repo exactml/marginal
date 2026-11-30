@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import sys
 
-from marginal.graph import ChangedDefinition, build_symbol_graph, find_out_of_diff_callers
+from marginal.graph import (
+    ChangedDefinition,
+    SymbolGraph,
+    build_symbol_graph,
+    find_out_of_diff_callers,
+)
 
 
 def build_graph_context(
@@ -19,8 +24,16 @@ def build_graph_context(
     itself, the same way a missing policy file only warns rather than
     aborting.
     """
+    return graph_and_context(repo_root, files, enabled=enabled)[1]
+
+
+def graph_and_context(
+    repo_root: str, files: list[dict[str, object]], *, enabled: bool
+) -> tuple[SymbolGraph | None, list[ChangedDefinition]]:
+    """`build_graph_context`'s result with the graph it came from, which is
+    None when the graph is off or couldn't be built."""
     if not enabled:
-        return []
+        return None, []
     try:
         graph = build_symbol_graph(repo_root)
         if graph.unparsed_files:
@@ -31,10 +44,10 @@ def build_graph_context(
                 f"file(s) it couldn't parse: {shown}" + (f" (+{more} more)" if more > 0 else ""),
                 file=sys.stderr,
             )
-        return find_out_of_diff_callers(graph, files)
+        return graph, find_out_of_diff_callers(graph, files)
     except Exception as exc:
         print(
             f"marginal review: warning: couldn't build code-graph context, skipping: {exc}",
             file=sys.stderr,
         )
-        return []
+        return None, []
