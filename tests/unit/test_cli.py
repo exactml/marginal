@@ -24,7 +24,11 @@ from marginal.github.errors import (
     PermissionDeniedError,
 )
 from marginal.graph import CallSite, ChangedDefinition, Definition
-from marginal.providers.errors import MissingCredentialsError, ProviderResponseError
+from marginal.providers.errors import (
+    MissingCredentialsError,
+    ProviderAPIError,
+    ProviderResponseError,
+)
 from marginal.review import Checks, Evidence, Finding, Severity
 from marginal.review.dedup import (
     finding_fingerprint,
@@ -836,7 +840,7 @@ def test_review_with_anchored_finding_posts_it_as_inline_comment(
 
     call = provider.generate_structured.call_args
     assert call.kwargs["schema"] is FindingsResponse
-    assert "effort" not in call.kwargs
+    assert call.kwargs.get("effort") is None
     prompt = call.args[0]
     assert "marginal/retry.py" in prompt
     assert "time.sleep(1)" in prompt
@@ -2360,6 +2364,7 @@ def test_review_format_json_prints_parseable_json_with_pr_metadata(
         "prompt_over_budget": False,
         # No reviewer configured, so no model call.
         "usage": {"model": None, "input_tokens": 0, "output_tokens": 0},
+        "levels": [],
     }
     # The markdown summary is replaced, not appended to, under --format json.
     assert "### 👾 marginal review" not in out
@@ -2945,6 +2950,17 @@ def test_review_of_two_commits_reviews_the_compare_diff_with_base_config(
         "comment_posted": False,
         "prompt_over_budget": False,
         "usage": {"model": "anthropic:claude-3-5-sonnet", "input_tokens": 0, "output_tokens": 0},
+        "levels": [
+            {
+                "level": "standard",
+                "provider": "anthropic",
+                "model": "claude-3-5-sonnet",
+                "effort": None,
+                "files": ["marginal/retry.py"],
+                "input_tokens": 0,
+                "output_tokens": 0,
+            }
+        ],
     }
 
 
@@ -5174,3 +5190,186 @@ def test_a_review_posted_before_the_heading_changed_still_counts_as_marginals(
 
     client.create_review.assert_not_called()
     assert "nothing new since marginal's last review" in capsys.readouterr().err
+
+
+# -- review levels -----------------------------------------------------
+
+LEVELS_CONFIG = """version: 1
+models:
+  reviewer: {provider: anthropic, model: claude-opus-5-5}
+  cheap: {provider: anthropic, model: claude-haiku-5-5}
+review:
+  max_comments: 1
+  levels:
+    light: {model: cheap, effort: low, paths: ["docs/*"]}
+    deep: {model: reviewer, effort: high, paths: ["*/auth/*"]}
+"""
+
+ROUTED_FILES = [
+    {"filename": "docs/usage.md", "patch": "@@ -1,1 +1,2 @@\n intro\n+time.sleep(1)"},
+    {"filename": "src/auth/token.py", "patch": "@@ -1,1 +1,2 @@\n import time\n+time.sleep(1)"},
+    {"filename": "src/app.py", "patch": "@@ -1,1 +1,2 @@\n import time\n+time.sleep(1)"},
+]
+
+
+def _providers_by_model(mock_provider, responses):
+    """One provider mock per model ID, answering `responses[model]` (a
+    `FindingsResponse` or an exception); returns the providers by model."""
+    providers = {}
+    for model, response in responses.items():
+        provider = MagicMock()
+        provider.generate_structured = AsyncMock(
+            side_effect=response if isinstance(response, Exception) else None,
+            return_value=None if isinstance(response, Exception) else response,
+        )
+        providers[model] = provider
+    mock_provider.side_effect = lambda spec: providers[spec.model]
+    return providers
+
+
+def _run_routed(tmp_path, monkeypatch, mock_github_client, *args):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".marginal").mkdir()
+    (tmp_path / ".marginal" / "config.yaml").write_text(LEVELS_CONFIG)
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = ROUTED_FILES
+    return main(["review", "--repo", "acme/widgets", "--pr", "42", "--format", "json", *args])
+
+
+def _prompts(provider):
+    return [call.args[0] for call in provider.generate_structured.await_args_list]
+
+
+def test_review_levels_send_each_file_once_to_its_level(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    providers = _providers_by_model(
+        mock_provider, {"claude-opus-5-5": empty, "claude-haiku-5-5": empty}
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+
+    [light_prompt] = _prompts(providers["claude-haiku-5-5"])
+    assert "docs/usage.md" in light_prompt and "src/" not in light_prompt
+    deep_prompt, standard_prompt = _prompts(providers["claude-opus-5-5"])
+    assert "src/auth/token.py" in deep_prompt and "src/app.py" not in deep_prompt
+    assert "src/app.py" in standard_prompt and "token.py" not in standard_prompt
+    efforts = [
+        c.kwargs["effort"]
+        for p in providers.values()
+        for c in p.generate_structured.await_args_list
+    ]
+    assert sorted(efforts, key=str) == sorted(["low", "high", None], key=str)
+    levels = json.loads(capsys.readouterr().out)["levels"]
+    assert [(lv["level"], lv["model"], lv["effort"], lv["files"]) for lv in levels] == [
+        ("deep", "claude-opus-5-5", "high", ["src/auth/token.py"]),
+        ("standard", "claude-opus-5-5", None, ["src/app.py"]),
+        ("light", "claude-haiku-5-5", "low", ["docs/usage.md"]),
+    ]
+
+
+def test_review_levels_name_what_ran_in_the_summary(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    _providers_by_model(mock_provider, {"claude-opus-5-5": empty, "claude-haiku-5-5": empty})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".marginal").mkdir()
+    (tmp_path / ".marginal" / "config.yaml").write_text(LEVELS_CONFIG)
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = ROUTED_FILES
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
+
+    assert (
+        "Review levels: deep: anthropic / claude-opus-5-5, high effort (1 file) · "
+        "standard: anthropic / claude-opus-5-5 (1 file) · "
+        "light: anthropic / claude-haiku-5-5, low effort (1 file)"
+    ) in capsys.readouterr().out
+
+
+def test_a_failing_level_hands_its_files_to_the_reviewer(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    providers = _providers_by_model(
+        mock_provider,
+        {"claude-opus-5-5": empty, "claude-haiku-5-5": ProviderAPIError("anthropic", "not_found")},
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+
+    # deep, standard, then the fallback with the light file
+    *_, fallback_prompt = _prompts(providers["claude-opus-5-5"])
+    assert "docs/usage.md" in fallback_prompt and "src/" not in fallback_prompt
+    levels = json.loads(capsys.readouterr().out)["levels"]
+    light = next(lv for lv in levels if lv["level"] == "light")
+    assert "not_found" in light["error"]
+    assert levels[-1]["fallback_for"] == ["light"]
+    assert levels[-1]["files"] == ["docs/usage.md"]
+
+
+def test_a_failing_standard_level_fails_the_review(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    _providers_by_model(
+        mock_provider,
+        {
+            "claude-opus-5-5": ProviderAPIError("anthropic", "overloaded"),
+            "claude-haiku-5-5": FindingsResponse(findings=[]),
+        },
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 1
+    assert "overloaded" in capsys.readouterr().err
+
+
+def test_review_levels_share_one_comment_limit(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    def one_finding(file):
+        return FindingsResponse(
+            findings=[
+                _evidenced(file=file, line=2, severity=Severity.HIGH, message=f"Sleeps in {file}.")
+            ]
+        )
+
+    _providers_by_model(
+        mock_provider,
+        {
+            "claude-opus-5-5": one_finding("src/app.py"),
+            "claude-haiku-5-5": one_finding("docs/usage.md"),
+        },
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert len(result["findings"]) == 1  # max_comments: 1 across every level
+
+
+def test_a_provider_override_turns_review_levels_off(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    providers = _providers_by_model(
+        mock_provider, {"claude-sonnet-5-5": FindingsResponse(findings=[])}
+    )
+
+    assert (
+        _run_routed(
+            tmp_path,
+            monkeypatch,
+            mock_github_client,
+            "--provider",
+            "anthropic",
+            "--model",
+            "claude-sonnet-5-5",
+        )
+        == 0
+    )
+
+    [prompt] = _prompts(providers["claude-sonnet-5-5"])
+    assert all(f["filename"] in prompt for f in ROUTED_FILES)

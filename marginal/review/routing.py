@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from marginal.config.schema import ReviewLevels
+from marginal.config.schema import ModelSpec, ReviewLevels
 from marginal.graph import ChangedDefinition, SymbolGraph
 from marginal.review.render import is_ignored
 
@@ -112,3 +112,80 @@ def _links(
         for site in graph.callers.get(d.definition.qualified_name, [])
         if site.file in names and site.file != d.definition.file
     }
+
+
+@dataclass
+class LevelCall:
+    """One model call of a review: a level's files, and once it ran, what it used."""
+
+    level: str
+    model: ModelSpec
+    effort: str | None
+    files: list[dict[str, object]]
+    routes: list[Route] = field(default_factory=list)
+    usage: dict[str, int | None] | None = None
+    # Set on a level whose call failed; its files went to `models.reviewer`.
+    error: str | None = None
+    # The levels whose files this call reviewed after their own call failed.
+    fallback_for: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "level": self.level,
+            "provider": self.model.provider,
+            "model": self.model.model,
+            "effort": self.effort,
+            "files": [str(f["filename"]) for f in self.files],
+            "input_tokens": (self.usage or {}).get("input_tokens"),
+            "output_tokens": (self.usage or {}).get("output_tokens"),
+            **({"error": self.error} if self.error else {}),
+            **({"fallback_for": self.fallback_for} if self.fallback_for else {}),
+        }
+
+
+def level_calls(
+    files: list[dict[str, object]],
+    levels: ReviewLevels,
+    models: dict[str, ModelSpec],
+    graph: SymbolGraph | None,
+    changed: list[ChangedDefinition],
+) -> list[LevelCall]:
+    """One call per level that has files, deepest first, or a single
+    `standard` call with every file when no level is set."""
+    reviewer = models["reviewer"]
+    if levels.light is None and levels.deep is None:
+        return [LevelCall(STANDARD, reviewer, None, files)]
+    routes = {r.filename: r for r in route_files(files, levels, graph, changed)}
+    calls = []
+    for level, setting in ((DEEP, levels.deep), (STANDARD, None), (LIGHT, levels.light)):
+        group = [f for f in files if routes[str(f["filename"])].level == level]
+        if not group:
+            continue
+        model = reviewer if setting is None else models[setting.model]
+        effort = None if setting is None else setting.effort
+        group_routes = [routes[str(f["filename"])] for f in group]
+        calls.append(LevelCall(level, model, effort, group, group_routes))
+    return calls
+
+
+def level_lines(calls: list[LevelCall]) -> list[str]:
+    """The summary lines naming which model and effort reviewed which files,
+    and any level whose model failed."""
+    ran = [c for c in calls if c.error is None]
+    lines = [
+        "",
+        "Review levels: "
+        + " · ".join(
+            f"{c.level}: {c.model.provider} / {c.model.model}"
+            + (f", {c.effort} effort" if c.effort else "")
+            + f" ({len(c.files)} file{'s' if len(c.files) != 1 else ''})"
+            for c in ran
+        ),
+    ]
+    for c in calls:
+        if c.error is not None:
+            lines.append(
+                f"⚠️ review.levels.{c.level} ({c.model.provider} / {c.model.model}) failed, so "
+                f"its {len(c.files)} file(s) were reviewed by models.reviewer: {c.error}"
+            )
+    return lines
