@@ -171,24 +171,30 @@ def level_calls(
 
 
 def level_lines(calls: list[LevelCall]) -> list[str]:
-    """The summary lines naming which model and effort reviewed which files,
-    and any level whose model failed."""
-    ran = [c for c in calls if c.error is None]
-    lines = [
-        "",
-        "Review levels: "
-        + " · ".join(
-            f"{c.level}{f' (for {c.fallback_for})' if c.fallback_for else ''}: "
-            f"{c.model.provider} / {c.model.model}"
-            + (f", {c.effort} effort" if c.effort else "")
-            + f" ({len(c.files)} file{'s' if len(c.files) != 1 else ''})"
-            for c in ran
-        ),
-    ]
+    """A table of which model and effort reviewed which files, and a line
+    for any level whose model failed."""
+    lines = ["", "**Review levels**", "", "| Level | Model | Effort | Files |", "|---|---|---|---|"]
     for c in calls:
         if c.error is not None:
-            lines.append(
+            continue
+        level = f"{c.level} (for {c.fallback_for})" if c.fallback_for else c.level
+        names = [f"`{f['filename']}`" for f in c.files]
+        shown = ", ".join(names[:_FILES_SHOWN]) + (
+            f" +{len(names) - _FILES_SHOWN} more" if len(names) > _FILES_SHOWN else ""
+        )
+        lines.append(
+            f"| {level} | {c.model.provider} / {c.model.model} | {c.effort or 'default'} "
+            f"| {shown} |"
+        )
+    for c in calls:
+        if c.error is not None:
+            lines += [
+                "",
                 f"⚠️ review.levels.{c.level} ({c.model.provider} / {c.model.model}) failed, so "
-                f"its {len(c.files)} file(s) were reviewed by models.reviewer: {c.error}"
-            )
+                f"its {len(c.files)} file(s) were reviewed by models.reviewer: {c.error}",
+            ]
     return lines
+
+
+# Past this many, a level's row says "+N more"; `--format json` lists them all.
+_FILES_SHOWN = 3

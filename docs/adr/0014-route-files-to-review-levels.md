@@ -104,9 +104,9 @@ Then:
   `review.skip_rereview_paths`.)
 - **`max_reviews_per_pr` counts pushes, not calls.** A push with three
   calls is one review.
-- **The summary says what ran**, for example `light: anthropic /
-  claude-haiku-5-5, low effort (2 files) · deep: anthropic /
-  claude-opus-5-5, high effort (1 file)`.
+- **The summary says what ran**, as a table: each level's model, effort
+  and files (a fallback shows as `standard (for light)`), and a ⚠️ line for
+  a level whose model failed.
 - **`--provider` / `--model` turn routing off** for that run: every file
   goes to the override model, as today.
 - **Re-checking earlier findings is unchanged**: one call to

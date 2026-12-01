@@ -5318,9 +5318,12 @@ def test_review_levels_name_what_ran_in_the_summary(
     assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
 
     assert (
-        "Review levels: deep: anthropic / claude-opus-5-5, high effort (1 file) · "
-        "standard: anthropic / claude-opus-5-5 (1 file) · "
-        "light: anthropic / claude-haiku-5-5, low effort (1 file)"
+        "**Review levels**\n\n"
+        "| Level | Model | Effort | Files |\n"
+        "|---|---|---|---|\n"
+        "| deep | anthropic / claude-opus-5-5 | high | `src/auth/token.py` |\n"
+        "| standard | anthropic / claude-opus-5-5 | default | `src/app.py` |\n"
+        "| light | anthropic / claude-haiku-5-5 | low | `docs/usage.md` |"
     ) in capsys.readouterr().out
 
 
@@ -5356,7 +5359,12 @@ def test_a_fallback_is_named_for_the_level_it_replaced(
 
     assert _run_routed(tmp_path, monkeypatch, mock_github_client, "--format", "text") == 0
 
-    assert "standard (for light): anthropic / claude-opus-5-5 (1 file)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert (
+        "| standard (for light) | anthropic / claude-opus-5-5 | default | `docs/usage.md` |" in out
+    )
+    assert "| light |" not in out
+    assert "⚠️ review.levels.light (anthropic / claude-haiku-5-5) failed" in out
 
 
 def test_the_prompt_budget_covers_every_level_together(
@@ -5385,7 +5393,7 @@ def test_the_prompt_budget_covers_every_level_together(
 def test_a_failing_standard_level_fails_the_review(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):
-    _providers_by_model(
+    providers = _providers_by_model(
         mock_provider,
         {
             "claude-opus-5-5": ProviderAPIError("anthropic", "overloaded"),
@@ -5395,6 +5403,8 @@ def test_a_failing_standard_level_fails_the_review(
 
     assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 1
     assert "overloaded" in capsys.readouterr().err
+    # deep and standard failed: no fallback for deep is paid for on the way out
+    assert len(_prompts(providers["claude-opus-5-5"])) == 2
 
 
 def test_review_levels_share_one_comment_limit(

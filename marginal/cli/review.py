@@ -1169,10 +1169,16 @@ async def _generate_findings(
     outcomes = list(
         await asyncio.gather(*(_call_level(c, p) for c, p in zip(calls, prompts, strict=True)))
     )
+    for call in calls:
+        record_usage(call.usage["input_tokens"], call.usage["output_tokens"])
+    # A failed standard call fails the review: don't pay for fallbacks first.
+    for call, outcome in zip(calls, outcomes, strict=True):
+        if call.level == STANDARD and isinstance(outcome, ProviderError):
+            raise outcome
     failed = [
         (c, p)
         for c, p, outcome in zip(calls, prompts, outcomes, strict=True)
-        if isinstance(outcome, ProviderError) and c.level != STANDARD
+        if isinstance(outcome, ProviderError)
     ]
     # Each failed level's own prompt, already counted in the budget and
     # carrying its release notes, goes to `models.reviewer` instead.
@@ -1183,9 +1189,9 @@ async def _generate_findings(
     outcomes += await asyncio.gather(
         *(_call_level(f, p) for f, (_, p) in zip(fallbacks, failed, strict=True))
     )
-    calls.extend(fallbacks)
-    for call in calls:
+    for call in fallbacks:
         record_usage(call.usage["input_tokens"], call.usage["output_tokens"])
+    calls.extend(fallbacks)
     findings: list[Finding] = []
     found_knowledge: list[Knowledge] = []
     for call, outcome in zip(calls, outcomes, strict=True):
