@@ -290,24 +290,39 @@ def test_review_levels_are_unset_by_default():
     assert levels.light is None and levels.deep is None
 
 
-def test_review_levels_name_model_roles(tmp_path):
+def test_review_levels_take_a_model_role_an_effort_and_rules(tmp_path):
     write_config(
         tmp_path,
         LEVEL_MODELS
         + "review:\n  levels:\n"
-        + "    light: {model: cheap, effort: low, paths: ['docs/*']}\n"
-        + "    deep: {model: reviewer, effort: high}\n",
+        + "    light:\n      model: cheap\n      effort: low\n      rules:\n"
+        + "        - paths: ['docs/*']\n"
+        + "        - max_changed_lines: 50\n"
+        + "    deep:\n      model: reviewer\n      rules:\n"
+        + "        - {paths: ['*/auth/*'], max_changed_lines: 10}\n"
+        + "        - outside_callers: true\n",
     )
 
     levels = load_config(tmp_path).review.levels
 
-    assert (levels.light.model, levels.light.effort, levels.light.max_lines) == ("cheap", "low", 50)
-    assert (levels.deep.model, levels.deep.paths) == ("reviewer", [])
+    assert (levels.light.model, levels.light.effort) == ("cheap", "low")
+    assert [(r.paths, r.max_changed_lines) for r in levels.light.rules] == [
+        (["docs/*"], None),
+        (None, 50),
+    ]
+    assert levels.deep.effort is None
+    assert [(r.paths, r.max_changed_lines, r.outside_callers) for r in levels.deep.rules] == [
+        (["*/auth/*"], 10, None),
+        (None, None, True),
+    ]
 
 
 def test_a_level_naming_a_missing_model_role_is_rejected(tmp_path):
     write_config(
-        tmp_path, LEVEL_MODELS + "review:\n  levels:\n    deep: {model: claude-opus-5-5}\n"
+        tmp_path,
+        LEVEL_MODELS
+        + "review:\n  levels:\n"
+        + "    deep: {model: claude-opus-5-5, rules: [{outside_callers: true}]}\n",
     )
 
     with pytest.raises(ConfigValidationError, match="isn't a role in models"):
@@ -318,7 +333,7 @@ def test_levels_need_a_reviewer_for_the_standard_level(tmp_path):
     write_config(
         tmp_path,
         "models:\n  cheap: {provider: anthropic, model: claude-haiku-5-5}\n"
-        "review:\n  levels:\n    light: {model: cheap, paths: ['docs/*']}\n",
+        "review:\n  levels:\n    light: {model: cheap, rules: [{paths: ['docs/*']}]}\n",
     )
 
     with pytest.raises(ConfigValidationError, match="needs models.reviewer"):
@@ -326,25 +341,22 @@ def test_levels_need_a_reviewer_for_the_standard_level(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "light",
+    ("level", "error"),
     [
-        "{model: cheap}",  # paths are required: only the team can call files low-risk
-        "{model: cheap, paths: []}",
-        "{model: cheap, paths: ['docs/*'], effort: tiny}",
-        "{model: cheap, paths: ['docs/*'], max_lines: 0}",
+        ("{model: cheap}", "rules"),  # a level with no rules would never apply
+        ("{model: cheap, rules: []}", "rules"),
+        ("{model: cheap, rules: [{}]}", "at least one condition"),
+        ("{model: cheap, rules: [{paths: []}]}", "paths"),
+        ("{model: cheap, rules: [{max_changed_lines: 0}]}", "max_changed_lines"),
+        ("{model: cheap, rules: [{max_changed_lines: '50'}]}", "max_changed_lines"),
+        ("{model: cheap, rules: [{outside_callers: false}]}", "outside_callers"),
+        ("{model: cheap, rules: [{max_lines: 50}]}", "max_lines"),  # the old name
+        ("{model: cheap, effort: tiny, rules: [{paths: ['docs/*']}]}", "effort"),
+        ("{model: cheap, paths: ['docs/*'], rules: [{paths: ['a']}]}", "paths"),
     ],
 )
-def test_an_invalid_light_level_is_rejected(tmp_path, light):
-    write_config(tmp_path, LEVEL_MODELS + f"review:\n  levels:\n    light: {light}\n")
+def test_an_invalid_level_is_rejected(tmp_path, level, error):
+    write_config(tmp_path, LEVEL_MODELS + f"review:\n  levels:\n    light: {level}\n")
 
-    with pytest.raises(ConfigValidationError):
-        load_config(tmp_path)
-
-
-def test_deep_takes_no_max_lines(tmp_path):
-    write_config(
-        tmp_path, LEVEL_MODELS + "review:\n  levels:\n    deep: {model: reviewer, max_lines: 9}\n"
-    )
-
-    with pytest.raises(ConfigValidationError):
+    with pytest.raises(ConfigValidationError, match=error):
         load_config(tmp_path)

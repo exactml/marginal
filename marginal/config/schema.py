@@ -110,33 +110,46 @@ class ReviewConfig(BaseModel):
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
-class DeepLevel(BaseModel):
-    """Files that need the closest look: a model role and how hard it thinks."""
+class LevelRule(BaseModel):
+    """One rule: a file matches when every condition set here holds."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # Matched like `ignore_paths`.
+    paths: list[str] | None = Field(default=None, min_length=1)
+    # Lines the diff adds or removes in the file, not the file's length.
+    max_changed_lines: int | None = Field(default=None, gt=0, strict=True)
+    # A definition the file changes is called outside the diff (code graph).
+    outside_callers: Literal[True] | None = None
+
+    @model_validator(mode="after")
+    def _needs_a_condition(self) -> LevelRule:
+        if self.paths is None and self.max_changed_lines is None and self.outside_callers is None:
+            raise ValueError(
+                "a rule needs at least one condition: paths, max_changed_lines or outside_callers"
+            )
+        return self
+
+
+class Level(BaseModel):
+    """A model role, how hard it thinks, and the rules that send a file to it."""
 
     model_config = ConfigDict(extra="forbid")
 
     # A role in `models`, never a model ID: the team names every model.
     model: str = Field(min_length=1)
     effort: Effort | None = None
-    # Matched like `ignore_paths`. Files changing a definition with callers
-    # outside the diff are `deep` either way.
-    paths: list[str] = Field(default_factory=list)
-
-
-class LightLevel(DeepLevel):
-    """Small changes to files the team calls low-risk, touching no definition."""
-
-    # Required: outside Python the code graph sees no definitions, so only
-    # the team can say which files are low-risk.
-    paths: list[str] = Field(min_length=1)
-    max_lines: int = Field(default=50, gt=0, strict=True)
+    # A file gets this level when any rule matches.
+    rules: list[LevelRule] = Field(min_length=1)
 
 
 class ReviewLevels(BaseModel):
+    """`deep` rules are checked first, then `light`; anything else is `standard`."""
+
     model_config = ConfigDict(extra="forbid")
 
-    light: LightLevel | None = None
-    deep: DeepLevel | None = None
+    light: Level | None = None
+    deep: Level | None = None
 
 
 class ContextConfig(BaseModel):

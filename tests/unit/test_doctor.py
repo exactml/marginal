@@ -33,7 +33,7 @@ def test_all_checks_pass(repo, capsys):
         "✓ .marginal/config.yaml is valid\n"
         "✓ models.reviewer: anthropic / claude-sonnet-5 is ready\n"
         "- review.levels is not set, so every file goes to models.reviewer\n"
-        "    → a light level on a cheaper model cuts the cost of small changes that touch no code\n"
+        "    → a light level on a cheaper model cuts the cost of docs and small changes\n"
         "✓ permissions allow `marginal review --comment`\n"
         "✓ GITHUB_TOKEN is set\n"
         "✓ GitHub accepted GITHUB_TOKEN and acme/widgets is reachable\n"
@@ -200,8 +200,8 @@ def _levels(light="haiku", deep="reviewer", light_effort="low", deep_effort="hig
         "  fable: {provider: anthropic, model: claude-fable-5-1}\n"
         f"{extra}"
         "review:\n  levels:\n"
-        f"    light: {{model: {light}, effort: {light_effort}, paths: ['docs/*']}}\n"
-        f"    deep: {{model: {deep}, effort: {deep_effort}}}\n"
+        f"    light: {{model: {light}, effort: {light_effort}, rules: [{{paths: ['docs/*']}}]}}\n"
+        f"    deep: {{model: {deep}, effort: {deep_effort}, rules: [{{outside_callers: true}}]}}\n"
     )
 
 

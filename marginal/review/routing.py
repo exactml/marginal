@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from marginal.config.schema import ModelSpec, ReviewLevels
+from marginal.config.schema import LevelRule, ModelSpec, ReviewLevels
 from marginal.graph import ChangedDefinition, SymbolGraph
 from marginal.review.render import is_ignored
 
@@ -27,17 +27,16 @@ def route_files(
 ) -> list[Route]:
     """Each of `files`' level and why, in `files`' order.
 
-    `graph` is the code graph (None when it's off or failed to build) and
-    `changed` the definitions the diff touches, with their out-of-diff
-    callers. A file the graph didn't see is never `light`, and files linked
-    by a call share the higher of their levels.
+    `deep`'s rules are checked first, then `light`'s; a level applies when
+    any of its rules matches, and a rule matches when all its conditions
+    hold. Anything else is `standard`. Files linked by a call then share the
+    higher of their levels. `graph` is the code graph (None when it's off or
+    failed to build) and `changed` the definitions the diff touches, with
+    their out-of-diff callers.
     """
     names = [str(f["filename"]) for f in files]
-    defined = {d.definition.file for d in changed}
     called_from_outside = {d.definition.file for d in changed if d.callers}
-    routes = {
-        str(f["filename"]): _route(f, levels, graph, defined, called_from_outside) for f in files
-    }
+    routes = {str(f["filename"]): _route(f, levels, called_from_outside) for f in files}
     links = _links(graph, changed, set(names))
     # Levels only go up, so this ends; repeating lets a chain a -> b -> c
     # all reach the highest level.
@@ -54,40 +53,42 @@ def route_files(
     return [routes[name] for name in names]
 
 
-def _route(
-    file: dict[str, object],
-    levels: ReviewLevels,
-    graph: SymbolGraph | None,
-    defined: set[str],
-    called_from_outside: set[str],
-) -> Route:
+def _route(file: dict[str, object], levels: ReviewLevels, called_from_outside: set[str]) -> Route:
     name = str(file["filename"])
-    deep, light = levels.deep, levels.light
-    if deep is not None:
-        if is_ignored(name, deep.paths):
-            return Route(name, DEEP, "matches review.levels.deep.paths")
-        if name in called_from_outside:
-            return Route(name, DEEP, "changes a definition with callers outside the diff")
-    if light is not None and is_ignored(name, light.paths):
-        lines = _changed_lines(file.get("patch"))
-        if lines is None:
-            return Route(name, STANDARD, "no diff to count its lines")
-        if lines > light.max_lines:
-            return Route(name, STANDARD, f"{lines} changed lines, over light.max_lines")
-        if name in defined:
-            return Route(name, STANDARD, "changes a definition")
-        if name.endswith(".py") and not _graph_saw(name, file, graph):
-            return Route(name, STANDARD, "the code graph couldn't read it")
-        return Route(name, LIGHT, f"matches review.levels.light.paths, {lines} lines")
+    lines = _changed_lines(file.get("patch"))
+    for level_name, level in ((DEEP, levels.deep), (LIGHT, levels.light)):
+        if level is None:
+            continue
+        for index, rule in enumerate(level.rules):
+            if _matches(rule, name, lines, name in called_from_outside):
+                return Route(
+                    name,
+                    level_name,
+                    f"review.levels.{level_name}.rules[{index}]: {_describe(rule)}",
+                )
     return Route(name, STANDARD, "no level rule matched")
 
 
-def _graph_saw(name: str, file: dict[str, object], graph: SymbolGraph | None) -> bool:
-    """Whether the graph parsed this Python file, so "no definition changed" is
-    something it saw: never for a deleted file, whose definitions are gone."""
-    return (
-        graph is not None and name not in graph.unparsed_files and file.get("status") != "removed"
-    )
+def _describe(rule: LevelRule) -> str:
+    parts = []
+    if rule.paths is not None:
+        parts.append("paths " + ", ".join(rule.paths))
+    if rule.max_changed_lines is not None:
+        parts.append(f"at most {rule.max_changed_lines} changed lines")
+    if rule.outside_callers:
+        parts.append("callers outside the diff")
+    return " and ".join(parts)
+
+
+def _matches(rule: LevelRule, name: str, lines: int | None, called_from_outside: bool) -> bool:
+    """Whether every condition `rule` sets holds. A file with no diff (binary,
+    or too big for GitHub to send) has no line count, so `max_changed_lines`
+    never holds for it."""
+    if rule.paths is not None and not is_ignored(name, rule.paths):
+        return False
+    if rule.max_changed_lines is not None and (lines is None or lines > rule.max_changed_lines):
+        return False
+    return not (rule.outside_callers and not called_from_outside)
 
 
 def _changed_lines(patch: object) -> int | None:
@@ -137,6 +138,8 @@ class LevelCall:
             "files": [str(f["filename"]) for f in self.files],
             "input_tokens": (self.usage or {}).get("input_tokens"),
             "output_tokens": (self.usage or {}).get("output_tokens"),
+            # Why each file got this level; empty when no levels are set.
+            **({"why": {r.filename: r.reason for r in self.routes}} if self.routes else {}),
             **({"error": self.error} if self.error else {}),
             **({"fallback_for": self.fallback_for} if self.fallback_for else {}),
         }

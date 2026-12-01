@@ -5201,8 +5201,8 @@ models:
 review:
   max_comments: 1
   levels:
-    light: {model: cheap, effort: low, paths: ["docs/*"]}
-    deep: {model: reviewer, effort: high, paths: ["*/auth/*"]}
+    light: {model: cheap, effort: low, rules: [{paths: ["docs/*"]}]}
+    deep: {model: reviewer, effort: high, rules: [{paths: ["*/auth/*"]}]}
 """
 
 ROUTED_FILES = [
@@ -5268,6 +5268,8 @@ def test_review_levels_send_each_file_once_to_its_level(
         ("standard", "claude-opus-5-5", None, ["src/app.py"]),
         ("light", "claude-haiku-5-5", "low", ["docs/usage.md"]),
     ]
+    assert levels[2]["why"] == {"docs/usage.md": "review.levels.light.rules[0]: paths docs/*"}
+    assert levels[1]["why"] == {"src/app.py": "no level rule matched"}
 
 
 def test_review_levels_name_what_ran_in_the_summary(

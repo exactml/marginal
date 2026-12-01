@@ -1,16 +1,45 @@
-from marginal.config.schema import DeepLevel, LightLevel, ReviewLevels
+import pytest
+
+from marginal.config.schema import Level, LevelRule, ReviewLevels
 from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
-from marginal.review.routing import Route, route_files
+from marginal.review.routing import route_files
 
+# The recommended setup: docs are always light, a test change of at most 50
+# lines is light, and deep's rules are checked first.
 LEVELS = ReviewLevels(
-    light=LightLevel(model="cheap", paths=["docs/*", "tests/*"], max_lines=5),
-    deep=DeepLevel(model="reviewer", paths=["*/auth/*"]),
+    deep=Level(
+        model="reviewer",
+        rules=[LevelRule(paths=["*/auth/*"]), LevelRule(outside_callers=True)],
+    ),
+    light=Level(
+        model="cheap",
+        rules=[
+            LevelRule(paths=["docs/*", "*.md", "*.rst"]),
+            LevelRule(paths=["tests/*", "*_test.*", "test_*.*"], max_changed_lines=50),
+        ],
+    ),
 )
+DOCS = "review.levels.light.rules[0]: paths docs/*, *.md, *.rst"
+SMALL = (
+    "review.levels.light.rules[1]: paths tests/*, *_test.*, test_*.* and at most 50 changed lines"
+)
+AUTH = "review.levels.deep.rules[0]: paths */auth/*"
+CALLERS = "review.levels.deep.rules[1]: callers outside the diff"
+NO_RULE = "no level rule matched"
 
 
-def file(name, lines=2, status="modified"):
-    patch = "@@ -1,1 +1,1 @@\n" + "+x\n" * lines
-    return {"filename": name, "patch": patch, "status": status}
+def patch(added=0, removed=0, context=3, at=1):
+    """A one-hunk diff adding and removing lines, starting at line `at`."""
+    return (
+        f"@@ -{at},{context + removed} +{at},{context + added} @@\n"
+        + " same\n" * context
+        + "-old\n" * removed
+        + "+new\n" * added
+    )
+
+
+def file(name, added=0, removed=0, **patch_args):
+    return {"filename": name, "patch": patch(added, removed, **patch_args)}
 
 
 def changed(name, file_name, callers=()):
@@ -20,123 +49,128 @@ def changed(name, file_name, callers=()):
     )
 
 
-def levels_of(routes):
-    return {r.filename: r.level for r in routes}
+@pytest.mark.parametrize(
+    ("changed_file", "callers", "level", "reason"),
+    [
+        # docs are always light, whatever the size
+        (file("docs/guide.md", added=3), [], "light", DOCS),
+        (file("docs/guide.md", added=5000), [], "light", DOCS),
+        (file("README.md", added=400), [], "light", DOCS),  # *.md matches at any depth
+        (file("guides/setup.rst", removed=120), [], "light", DOCS),
+        # a test change of at most 50 lines is light: added plus removed, not file length
+        (file("tests/test_app.py", added=50), [], "light", SMALL),
+        (file("tests/test_app.py", added=25, removed=25), [], "light", SMALL),
+        (file("tests/test_big.py", added=3, removed=3, context=3, at=4200), [], "light", SMALL),
+        (file("pkg/app_test.go", added=10), [], "light", SMALL),
+        (file("web/test_ui.ts", added=10), [], "light", SMALL),
+        (file("tests/test_app.go", added=51), [], "standard", NO_RULE),
+        (file("tests/test_app.py", added=30, removed=21), [], "standard", NO_RULE),
+        # a small change to source code is not light: size isn't reach
+        (file("src/big.py", added=3, removed=3, context=3, at=4200), [], "standard", NO_RULE),
+        (file("src/app.go", added=1), [], "standard", NO_RULE),
+        # a removed `---` or `----` line is a change, not a file header
+        ({"filename": "tests/init.sql", "patch": patch() + "----\n" * 51}, [], "standard", NO_RULE),
+        # no diff to count (binary, or too big for GitHub): never under the limit
+        ({"filename": "tests/logo.png"}, [], "standard", NO_RULE),
+        ({"filename": "tests/test_app.py", "patch": ""}, [], "standard", NO_RULE),
+        # deep's rules come first, even for docs and small changes
+        (file("src/auth/token.py", added=1), [], "deep", AUTH),
+        (file("src/auth/README.md", added=2), [], "deep", AUTH),
+        (file("src/api.py", added=3), ["src/web.py"], "deep", CALLERS),
+        (file("tests/test_api.py", added=3), ["tests/conftest.py"], "deep", CALLERS),
+        (file("src/api.py", added=300), ["src/web.py"], "deep", CALLERS),
+    ],
+)
+def test_each_file_resolves_to_one_level(changed_file, callers, level, reason):
+    name = str(changed_file["filename"])
+    definitions = [changed(f"{name}.f", name, callers)] if callers else []
+
+    [route] = route_files([changed_file], LEVELS, SymbolGraph(), definitions)
+
+    assert (route.level, route.reason) == (level, reason)
 
 
 def test_without_levels_every_file_is_standard():
-    routes = route_files([file("docs/a.md"), file("src/auth/x.py")], ReviewLevels(), None, [])
+    files = [file("docs/a.md", added=1), file("src/auth/x.py", added=900)]
 
-    assert levels_of(routes) == {"docs/a.md": "standard", "src/auth/x.py": "standard"}
+    routes = route_files(files, ReviewLevels(), None, [])
 
-
-def test_a_small_file_on_a_light_path_is_light():
-    assert route_files([file("docs/a.md")], LEVELS, None, []) == [
-        Route("docs/a.md", "light", "matches review.levels.light.paths, 2 lines")
-    ]
+    assert [(r.level, r.reason) for r in routes] == [("standard", NO_RULE)] * 2
 
 
-def test_a_light_path_over_max_lines_is_standard():
-    [route] = route_files([file("docs/a.md", lines=6)], LEVELS, None, [])
-
-    assert route.level == "standard"
-    assert "over light.max_lines" in route.reason
-
-
-def test_a_light_path_without_a_diff_is_standard():
-    [route] = route_files([{"filename": "docs/a.png"}], LEVELS, None, [])
-
-    assert route.level == "standard"
-
-
-def test_a_python_file_changing_a_definition_is_never_light():
-    graph = SymbolGraph()
-    routes = route_files(
-        [file("tests/test_a.py")], LEVELS, graph, [changed("test_a.f", "tests/test_a.py")]
+def test_conditions_in_one_rule_must_all_hold():
+    levels = ReviewLevels(
+        light=Level(model="cheap", rules=[LevelRule(paths=["tests/*"], max_changed_lines=10)])
     )
 
-    assert levels_of(routes) == {"tests/test_a.py": "standard"}
-
-
-def test_a_python_file_the_graph_saw_change_nothing_in_is_light():
-    routes = route_files([file("tests/conftest.py")], LEVELS, SymbolGraph(), [])
-
-    assert levels_of(routes) == {"tests/conftest.py": "light"}
-
-
-def test_a_python_file_the_graph_didnt_see_is_never_light():
-    unparsed = SymbolGraph(unparsed_files=["tests/broken.py"])
-
-    assert levels_of(route_files([file("tests/a.py")], LEVELS, None, [])) == {
-        "tests/a.py": "standard"
-    }
-    assert levels_of(route_files([file("tests/broken.py")], LEVELS, unparsed, [])) == {
-        "tests/broken.py": "standard"
-    }
-    assert levels_of(
-        route_files([file("tests/old.py", status="removed")], LEVELS, SymbolGraph(), [])
-    ) == {"tests/old.py": "standard"}
-
-
-def test_a_deep_path_is_deep():
-    [route] = route_files([file("src/auth/token.py")], LEVELS, None, [])
-
-    assert (route.level, route.reason) == ("deep", "matches review.levels.deep.paths")
-
-
-def test_a_definition_with_outside_callers_is_deep():
     routes = route_files(
-        [file("src/api.py")], LEVELS, SymbolGraph(), [changed("api.get", "src/api.py", ["b.py"])]
+        [file("tests/a.py", added=5), file("tests/b.py", added=20), file("src/c.py", added=5)],
+        levels,
+        None,
+        [],
     )
 
-    assert levels_of(routes) == {"src/api.py": "deep"}
+    assert [r.level for r in routes] == ["light", "standard", "standard"]
 
 
-def test_outside_callers_stay_standard_without_a_deep_level():
+def test_without_a_deep_level_a_small_change_to_a_widely_called_helper_is_light():
     levels = ReviewLevels(light=LEVELS.light)
-    routes = route_files(
-        [file("src/api.py")], levels, SymbolGraph(), [changed("api.get", "src/api.py", ["b.py"])]
-    )
+    used = [changed("helpers.make", "tests/helpers.py", ["tests/test_web.py"])]
 
-    assert levels_of(routes) == {"src/api.py": "standard"}
+    [route] = route_files([file("tests/helpers.py", added=3)], levels, SymbolGraph(), used)
+
+    assert (route.level, route.reason) == ("light", SMALL)
 
 
-def test_linked_files_share_the_higher_level():
+def test_outside_callers_needs_the_code_graph():
+    # Code graph off or failed: no changed definitions are known, so the rule can't hold.
+    [route] = route_files([file("src/api.py", added=300)], LEVELS, None, [])
+
+    assert route.level == "standard"
+
+
+def test_a_file_linked_to_a_deep_file_is_deep():
     graph = SymbolGraph(callers={"auth.check": [CallSite(file="tests/test_auth.py", line=3)]})
+
     routes = route_files(
-        [file("src/auth/check.py"), file("tests/test_auth.py")],
+        [file("src/auth/check.py", added=2), file("tests/test_auth.py", added=4)],
         LEVELS,
         graph,
         [changed("auth.check", "src/auth/check.py")],
     )
 
-    assert routes[1] == Route("tests/test_auth.py", "deep", "linked by a call to src/auth/check.py")
+    assert [(r.level, r.reason) for r in routes] == [
+        ("deep", AUTH),
+        ("deep", "linked by a call to src/auth/check.py"),
+    ]
 
 
 def test_a_chain_of_links_reaches_the_highest_level():
     graph = SymbolGraph(
         callers={
-            "b.f": [CallSite(file="tests/a.py", line=1)],
-            "c.g": [CallSite(file="tests/b.py", line=1)],
+            "b.f": [CallSite(file="src/a.py", line=1)],
+            "c.g": [CallSite(file="src/b.py", line=1)],
         }
     )
+
     routes = route_files(
-        [file("tests/a.py"), file("tests/b.py"), file("src/auth/c.py")],
+        [file("src/a.py", added=1), file("src/b.py", added=1), file("src/auth/c.py", added=1)],
         LEVELS,
         graph,
-        [changed("b.f", "tests/b.py"), changed("c.g", "src/auth/c.py")],
+        [changed("b.f", "src/b.py"), changed("c.g", "src/auth/c.py")],
     )
 
-    assert levels_of(routes) == {
-        "tests/a.py": "deep",
-        "tests/b.py": "deep",
-        "src/auth/c.py": "deep",
-    }
+    assert [r.level for r in routes] == ["deep", "deep", "deep"]
 
 
-def test_removed_dash_lines_count_as_changed_lines():
-    # A removed Markdown rule shows as `----`; GitHub patches have no file headers.
-    patch = "@@ -1,6 +1,1 @@\n intro\n" + "----\n" * 6
-    [route] = route_files([{"filename": "docs/a.md", "patch": patch}], LEVELS, None, [])
+def test_unlinked_files_keep_their_own_level():
+    graph = SymbolGraph(callers={"auth.check": [CallSite(file="src/auth/other.py", line=3)]})
 
-    assert route.level == "standard"
+    routes = route_files(
+        [file("src/auth/check.py", added=2), file("docs/a.md", added=4)],
+        LEVELS,
+        graph,
+        [changed("auth.check", "src/auth/check.py")],
+    )
+
+    assert [r.level for r in routes] == ["deep", "light"]
