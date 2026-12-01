@@ -33,7 +33,7 @@ def test_all_checks_pass(repo, capsys):
         "✓ .marginal/config.yaml is valid\n"
         "✓ models.reviewer: anthropic / claude-sonnet-5 is ready\n"
         "- review.levels is not set, so every file goes to models.reviewer\n"
-        "    → a light level on a cheaper model cuts the cost of docs and small changes\n"
+        "    → a light level on a cheaper model cuts the cost of docs and small test changes\n"
         "✓ permissions allow `marginal review --comment`\n"
         "✓ GITHUB_TOKEN is set\n"
         "✓ GitHub accepted GITHUB_TOKEN and acme/widgets is reachable\n"

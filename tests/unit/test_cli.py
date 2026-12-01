@@ -15,8 +15,8 @@ from marginal.cli.review import _changed_since_last_review, _post_review, run_re
 from marginal.config import MarginalConfig, load_config
 from marginal.config.loader import parse_config
 from marginal.config.schema import ModelSpec, ReviewConfig
-from marginal.context import build_graph_context
 from marginal.context import dependencies as deps
+from marginal.context import graph_and_context
 from marginal.github.errors import (
     GitHubAPIError,
     GitHubAuthenticationError,
@@ -4858,7 +4858,7 @@ def test_build_graph_context_keeps_callers_when_a_file_does_not_parse(tmp_path, 
         }
     ]
 
-    context = build_graph_context(str(tmp_path), files, enabled=True)
+    _, context = graph_and_context(str(tmp_path), files, enabled=True)
 
     # The broken file used to drop the whole graph; now only it is left out.
     assert [c.definition.qualified_name for c in context] == ["a.helper"]

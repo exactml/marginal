@@ -124,7 +124,7 @@ def _level_checks(config: MarginalConfig) -> Iterator[Check]:
         yield (
             None,
             "review.levels is not set, so every file goes to models.reviewer",
-            "a light level on a cheaper model cuts the cost of docs and small changes",
+            "a light level on a cheaper model cuts the cost of docs and small test changes",
         )
         return
     standard = price_for(f"{reviewer.provider}:{reviewer.model}")
@@ -156,7 +156,7 @@ def _level_checks(config: MarginalConfig) -> Iterator[Check]:
                 None,
                 f"review.levels.light uses {spec.model}, which costs more than "
                 f"models.reviewer ({reviewer.model})",
-                "light is for docs and small changes: give it a cheaper model",
+                "light is for docs and small test changes: give it a cheaper model",
             )
         if name == "deep" and _cost(price) < _cost(standard):
             yield (

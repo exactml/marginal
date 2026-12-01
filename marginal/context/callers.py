@@ -12,26 +12,18 @@ from marginal.graph import (
 )
 
 
-def build_graph_context(
-    repo_root: str, files: list[dict[str, object]], *, enabled: bool
-) -> list[ChangedDefinition]:
-    """The PR's changed definitions and their out-of-diff callers, or `[]`.
-
-    `[]` both when `enabled` is `False` and when building the graph fails for
-    any reason (`repo_root` isn't a git working tree, `git` isn't installed,
-    a tracked file has invalid syntax) -- this context is a best-effort
-    addition to the prompt, never something that should fail the review
-    itself, the same way a missing policy file only warns rather than
-    aborting.
-    """
-    return graph_and_context(repo_root, files, enabled=enabled)[1]
-
-
 def graph_and_context(
     repo_root: str, files: list[dict[str, object]], *, enabled: bool
 ) -> tuple[SymbolGraph | None, list[ChangedDefinition]]:
-    """`build_graph_context`'s result with the graph it came from, which is
-    None when the graph is off or couldn't be built."""
+    """The code graph and the PR's changed definitions with their out-of-diff
+    callers, or `(None, [])`.
+
+    `(None, [])` both when `enabled` is `False` and when building the graph
+    fails for any reason (`repo_root` isn't a git working tree, `git` isn't
+    installed) -- this context is a best-effort addition to the review, never
+    something that should fail it, the same way a missing policy file only
+    warns rather than aborting.
+    """
     if not enabled:
         return None, []
     try:
