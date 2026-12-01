@@ -104,7 +104,9 @@ def run_init(path: str | Path = ".", force: bool = False, factory: bool = False)
     from a fresh scaffold. Always returns 0.
     """
     root = Path(path)
-    config_yaml = yaml.safe_dump(MarginalConfig().model_dump(mode="json"), sort_keys=False)
+    config_yaml = _commented(
+        yaml.safe_dump(MarginalConfig().model_dump(mode="json"), sort_keys=False)
+    )
 
     _report(".marginal/config.yaml", _write_file(root / CONFIG_FILE, config_yaml, force))
     _report(".marginal/policies/", _make_dir(root / POLICIES_DIR, force))
@@ -126,6 +128,48 @@ def run_init(path: str | Path = ".", force: bool = False, factory: bool = False)
     print()
     print(NEXT_STEPS, end="")
     return 0
+
+
+LEVELS_HELP = """\
+  # Review levels, off while both are null: send each changed file to a
+  # cheaper or a deeper model by rules, with no extra model call. A file no
+  # rule matches stays on models.reviewer (the "standard" level).
+  # To turn one on, add its model under `models` and replace null, e.g.:
+  #   light:
+  #     model: light_reviewer     # a role under models
+  #     effort: low               # low|medium|high|xhigh|max; Anthropic only
+  #     rules:                    # ANY rule matches -> light
+  #       - paths: ["docs/*", "*.md", "*.rst"]
+  #       - paths: ["tests/*", "*_test.*", "test_*.*"]
+  #         max_changed_lines: 50 # ALL conditions in one rule must hold
+  #   deep:                       # checked before light
+  #     model: reviewer           # a level can reuse a model at a higher effort
+  #     effort: high
+  #     rules:
+  #       - paths: ["*/auth/*"]
+  #       - outside_callers: true # changes code called outside the diff
+  # `marginal doctor` prices each level and flags levels the wrong way round.
+"""
+
+MODELS_HELP = """\
+# The models marginal calls, by role. marginal never picks one for you.
+#   reviewer        required: reviews every file no level rule takes
+#   light_reviewer  optional: a cheaper model for review.levels.light
+#   deep_reviewer   optional: a stronger model for review.levels.deep
+# e.g.:
+#   reviewer: {provider: anthropic, model: <model id>}  # or: openai, ollama, claude-code
+#   light_reviewer: {provider: anthropic, model: <a cheaper model id>}
+"""
+
+
+def _commented(config_yaml: str) -> str:
+    """The schema's defaults, with how to pick models and levels written above them."""
+    levels = "  levels:\n    light: null\n    deep: null\n"
+    for anchor, help_text in ((levels, LEVELS_HELP), ("models: {}\n", MODELS_HELP)):
+        if anchor not in config_yaml:  # the schema changed: move the help text
+            raise RuntimeError(f"init template lost its anchor: {anchor!r}")
+        config_yaml = config_yaml.replace(anchor, help_text + anchor)
+    return config_yaml
 
 
 def _skills() -> list[tuple[str, str]]:

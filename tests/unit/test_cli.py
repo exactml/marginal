@@ -13,6 +13,7 @@ from marginal.cli import main
 from marginal.cli.init import WORKFLOW_TEMPLATE
 from marginal.cli.review import _changed_since_last_review, _post_review, run_review
 from marginal.config import MarginalConfig, load_config
+from marginal.config.loader import parse_config
 from marginal.config.schema import ModelSpec, ReviewConfig
 from marginal.context import build_graph_context
 from marginal.context import dependencies as deps
@@ -95,6 +96,36 @@ def test_init_writes_dependency_checks_off(tmp_path):
     main(["init", str(tmp_path)])
     config = yaml.safe_load((tmp_path / ".marginal" / "config.yaml").read_text())
     assert config["dependencies"] == {"check": False, "internal": []}
+
+
+def test_init_config_explains_models_and_levels_but_leaves_them_off(tmp_path):
+    main(["init", str(tmp_path)])
+    text = (tmp_path / ".marginal" / "config.yaml").read_text()
+    config = yaml.safe_load(text)
+
+    assert config["review"]["levels"] == {"light": None, "deep": None}
+    assert config["models"] == {}
+    assert "# Review levels, off while both are null" in text
+    assert "#   light_reviewer  optional" in text
+
+
+def test_init_levels_example_is_a_valid_config_once_uncommented(tmp_path):
+    main(["init", str(tmp_path)])
+    lines = (tmp_path / ".marginal" / "config.yaml").read_text().splitlines()
+    start = lines.index("  # To turn one on, add its model under `models` and replace null, e.g.:")
+    example = [line.replace("  #   ", "    ", 1) for line in lines[start + 1 :]]
+    example = example[: next(i for i, line in enumerate(example) if "marginal doctor" in line)]
+    yaml_text = (
+        "models:\n"
+        "  reviewer: {provider: anthropic, model: claude-opus-5-5}\n"
+        "  light_reviewer: {provider: anthropic, model: claude-haiku-5-5}\n"
+        "review:\n  levels:\n" + "\n".join(example) + "\n"
+    )
+
+    levels = parse_config(yaml_text, "config.yaml").review.levels
+
+    assert levels.light is not None and levels.light.model == "light_reviewer"
+    assert levels.deep is not None and len(levels.deep.rules) == 2
 
 
 def test_init_next_steps_name_both_providers_without_picking_one(tmp_path, capsys):
@@ -5197,11 +5228,11 @@ def test_a_review_posted_before_the_heading_changed_still_counts_as_marginals(
 LEVELS_CONFIG = """version: 1
 models:
   reviewer: {provider: anthropic, model: claude-opus-5-5}
-  cheap: {provider: anthropic, model: claude-haiku-5-5}
+  light_reviewer: {provider: anthropic, model: claude-haiku-5-5}
 review:
   max_comments: 1
   levels:
-    light: {model: cheap, effort: low, rules: [{paths: ["docs/*"]}]}
+    light: {model: light_reviewer, effort: low, rules: [{paths: ["docs/*"]}]}
     deep: {model: reviewer, effort: high, rules: [{paths: ["*/auth/*"]}]}
 """
 
