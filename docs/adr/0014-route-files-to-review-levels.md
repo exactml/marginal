@@ -23,7 +23,7 @@ list of **rules**:
 ```yaml
 models:
   reviewer: {provider: anthropic, model: claude-opus-5-5}
-  cheap:    {provider: anthropic, model: claude-haiku-5-5}
+  light_reviewer: {provider: anthropic, model: claude-haiku-5-5}
 
 review:
   levels:
@@ -34,7 +34,7 @@ review:
         - paths: ["*/auth/*", "*/permissions/*", "*/crypto/*"]
         - outside_callers: true
     light:
-      model: cheap
+      model: light_reviewer
       effort: low
       rules:
         - paths: ["docs/*", "*.md", "*.rst"]

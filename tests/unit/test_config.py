@@ -280,7 +280,7 @@ def test_dependency_checks_are_off_with_no_internal_packages():
 LEVEL_MODELS = """
 models:
   reviewer: {provider: anthropic, model: claude-opus-5-5}
-  cheap: {provider: anthropic, model: claude-haiku-5-5}
+  light_reviewer: {provider: anthropic, model: claude-haiku-5-5}
 """
 
 
@@ -295,7 +295,7 @@ def test_review_levels_take_a_model_role_an_effort_and_rules(tmp_path):
         tmp_path,
         LEVEL_MODELS
         + "review:\n  levels:\n"
-        + "    light:\n      model: cheap\n      effort: low\n      rules:\n"
+        + "    light:\n      model: light_reviewer\n      effort: low\n      rules:\n"
         + "        - paths: ['docs/*']\n"
         + "        - max_changed_lines: 50\n"
         + "    deep:\n      model: reviewer\n      rules:\n"
@@ -305,7 +305,7 @@ def test_review_levels_take_a_model_role_an_effort_and_rules(tmp_path):
 
     levels = load_config(tmp_path).review.levels
 
-    assert (levels.light.model, levels.light.effort) == ("cheap", "low")
+    assert (levels.light.model, levels.light.effort) == ("light_reviewer", "low")
     assert [(r.paths, r.max_changed_lines) for r in levels.light.rules] == [
         (["docs/*"], None),
         (None, 50),
@@ -332,8 +332,8 @@ def test_a_level_naming_a_missing_model_role_is_rejected(tmp_path):
 def test_levels_need_a_reviewer_for_the_standard_level(tmp_path):
     write_config(
         tmp_path,
-        "models:\n  cheap: {provider: anthropic, model: claude-haiku-5-5}\n"
-        "review:\n  levels:\n    light: {model: cheap, rules: [{paths: ['docs/*']}]}\n",
+        "models:\n  light_reviewer: {provider: anthropic, model: claude-haiku-5-5}\n"
+        "review:\n  levels:\n    light: {model: light_reviewer, rules: [{paths: ['docs/*']}]}\n",
     )
 
     with pytest.raises(ConfigValidationError, match="needs models.reviewer"):
@@ -343,16 +343,16 @@ def test_levels_need_a_reviewer_for_the_standard_level(tmp_path):
 @pytest.mark.parametrize(
     ("level", "error"),
     [
-        ("{model: cheap}", "rules"),  # a level with no rules would never apply
-        ("{model: cheap, rules: []}", "rules"),
-        ("{model: cheap, rules: [{}]}", "at least one condition"),
-        ("{model: cheap, rules: [{paths: []}]}", "paths"),
-        ("{model: cheap, rules: [{max_changed_lines: 0}]}", "max_changed_lines"),
-        ("{model: cheap, rules: [{max_changed_lines: '50'}]}", "max_changed_lines"),
-        ("{model: cheap, rules: [{outside_callers: false}]}", "outside_callers"),
-        ("{model: cheap, rules: [{max_lines: 50}]}", "max_lines"),  # the old name
-        ("{model: cheap, effort: tiny, rules: [{paths: ['docs/*']}]}", "effort"),
-        ("{model: cheap, paths: ['docs/*'], rules: [{paths: ['a']}]}", "paths"),
+        ("{model: light_reviewer}", "rules"),  # a level with no rules would never apply
+        ("{model: light_reviewer, rules: []}", "rules"),
+        ("{model: light_reviewer, rules: [{}]}", "at least one condition"),
+        ("{model: light_reviewer, rules: [{paths: []}]}", "paths"),
+        ("{model: light_reviewer, rules: [{max_changed_lines: 0}]}", "max_changed_lines"),
+        ("{model: light_reviewer, rules: [{max_changed_lines: '50'}]}", "max_changed_lines"),
+        ("{model: light_reviewer, rules: [{outside_callers: false}]}", "outside_callers"),
+        ("{model: light_reviewer, rules: [{max_lines: 50}]}", "max_lines"),  # the old name
+        ("{model: light_reviewer, effort: tiny, rules: [{paths: ['docs/*']}]}", "effort"),
+        ("{model: light_reviewer, paths: ['docs/*'], rules: [{paths: ['a']}]}", "paths"),
     ],
 )
 def test_an_invalid_level_is_rejected(tmp_path, level, error):

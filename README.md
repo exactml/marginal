@@ -367,7 +367,7 @@ By default every changed file goes to `models.reviewer`. Review levels send docs
 ```yaml
 models:
   reviewer: {provider: anthropic, model: claude-opus-5-5}
-  cheap: {provider: anthropic, model: claude-haiku-5-5}
+  light_reviewer: {provider: anthropic, model: claude-haiku-5-5}
 
 review:
   levels:
@@ -378,7 +378,7 @@ review:
         - paths: ["*/auth/*", "*/permissions/*"]
         - outside_callers: true    # changes a definition called outside the diff
     light:
-      model: cheap
+      model: light_reviewer
       effort: low
       rules:                       # ANY rule matches -> light
         - paths: ["docs/*", "*.md", "*.rst"]   # docs, whatever the size

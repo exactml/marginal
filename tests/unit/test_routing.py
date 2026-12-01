@@ -12,7 +12,7 @@ LEVELS = ReviewLevels(
         rules=[LevelRule(paths=["*/auth/*"]), LevelRule(outside_callers=True)],
     ),
     light=Level(
-        model="cheap",
+        model="light_reviewer",
         rules=[
             LevelRule(paths=["docs/*", "*.md", "*.rst"]),
             LevelRule(paths=["tests/*", "*_test.*", "test_*.*"], max_changed_lines=50),
@@ -100,7 +100,9 @@ def test_without_levels_every_file_is_standard():
 
 def test_conditions_in_one_rule_must_all_hold():
     levels = ReviewLevels(
-        light=Level(model="cheap", rules=[LevelRule(paths=["tests/*"], max_changed_lines=10)])
+        light=Level(
+            model="light_reviewer", rules=[LevelRule(paths=["tests/*"], max_changed_lines=10)]
+        )
     )
 
     routes = route_files(
