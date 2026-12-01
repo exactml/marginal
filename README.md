@@ -413,7 +413,7 @@ With the config above:
 | `src/auth/README.md`, 2 lines | deep | `deep.rules[0]`: deep is checked first |
 | `src/api.py`, 3 lines, called from `src/web.py` | deep | `deep.rules[1]`: callers outside the diff |
 
-Each file is reviewed once, with one model call per level that has files, run at the same time. Files where one calls a definition the other changes share the higher level. One `max_comments` limit and one verdict cover the whole PR. If a level's model fails (a typo in its name, a missing key), its files are reviewed by `models.reviewer` and the summary says so. `--provider` and `--model` turn levels off for that run.
+Each file is reviewed once, with one model call per level that has files, run at the same time. Files where one calls a definition the other changes share the higher level. One `max_comments` limit, one `max_prompt_tokens` budget (every level's prompt counts) and one verdict cover the whole PR. If a level's model fails (a typo in its name, a missing key), its files are reviewed by `models.reviewer` and the summary says so. `--provider` and `--model` turn levels off for that run.
 
 The summary names the model and effort that reviewed each group, and `--format json` lists each file's level with the rule that decided it, and tokens per level (`levels`), so cost can be broken down by model and effort. `effort` reaches Anthropic models only for now. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
 

@@ -97,7 +97,7 @@ def _changed_lines(patch: object) -> int | None:
     lines = str(patch).splitlines()
     # Only hunk lines count: a removed `---` line is a change, not a file header.
     start = next((i for i, line in enumerate(lines) if line.startswith("@@")), len(lines))
-    return sum(1 for line in lines[start:] if line[:1] in "+-")
+    return sum(1 for line in lines[start:] if line.startswith(("+", "-")))
 
 
 def _links(
@@ -178,7 +178,8 @@ def level_lines(calls: list[LevelCall]) -> list[str]:
         "",
         "Review levels: "
         + " · ".join(
-            f"{c.level}: {c.model.provider} / {c.model.model}"
+            f"{c.level}{f' (for {c.fallback_for})' if c.fallback_for else ''}: "
+            f"{c.model.provider} / {c.model.model}"
             + (f", {c.effort} effort" if c.effort else "")
             + f" ({len(c.files)} file{'s' if len(c.files) != 1 else ''})"
             for c in ran

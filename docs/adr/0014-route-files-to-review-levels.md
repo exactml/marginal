@@ -95,6 +95,9 @@ Then:
   `max_comments` limit (most severe first) apply to the merged findings, so
   three groups never post more comments than a review does today, and a
   quote in another group's file still counts.
+- **One `max_prompt_tokens` for the whole review**: every level's prompt
+  counts toward it, so routing never sends more than an unrouted review
+  could. Over it, no call is made, as today.
 - **One prompt hash for the whole review**, over every group's prompt. A
   push that leaves every prompt unchanged gets no call, as today; any change
   re-runs every group. (A push that only changes docs is already skipped by

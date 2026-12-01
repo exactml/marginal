@@ -5345,6 +5345,43 @@ def test_a_failing_level_hands_its_files_to_the_reviewer(
     assert levels[-1]["files"] == ["docs/usage.md"]
 
 
+def test_a_fallback_is_named_for_the_level_it_replaced(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    _providers_by_model(
+        mock_provider,
+        {"claude-opus-5-5": empty, "claude-haiku-5-5": ProviderAPIError("anthropic", "not_found")},
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client, "--format", "text") == 0
+
+    assert "standard (for light): anthropic / claude-opus-5-5 (1 file)" in capsys.readouterr().out
+
+
+def test_the_prompt_budget_covers_every_level_together(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    providers = _providers_by_model(
+        mock_provider, {"claude-opus-5-5": empty, "claude-haiku-5-5": empty}
+    )
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+    sizes = [estimate_tokens(p) for provider in providers.values() for p in _prompts(provider)]
+    capsys.readouterr()
+    # Each prompt fits on its own; the three together don't.
+    (tmp_path / ".marginal" / "config.yaml").write_text(
+        LEVELS_CONFIG.replace("  max_comments: 1\n", f"  max_prompt_tokens: {max(sizes)}\n")
+    )
+    for provider in providers.values():
+        provider.generate_structured.reset_mock()
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
+
+    assert all(not _prompts(provider) for provider in providers.values())
+    assert f"3 review prompts are an estimated {sum(sizes):,} tokens" in capsys.readouterr().err
+
+
 def test_a_failing_standard_level_fails_the_review(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):

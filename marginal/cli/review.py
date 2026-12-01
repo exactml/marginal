@@ -1135,28 +1135,26 @@ async def _generate_findings(
             section,
         )
 
-    def within_budget(call: LevelCall) -> str:
-        notes = dependencies if call is deepest else ""
-        prompt = build(call, notes)
-        estimated_tokens = estimate_tokens(prompt)
-        if estimated_tokens > max_prompt_tokens and notes:
-            # Release notes are extra context: drop them before giving up the review.
-            prompt = build(call, "")
-            estimated_tokens = estimate_tokens(prompt)
-            if estimated_tokens <= max_prompt_tokens:
-                print(
-                    "marginal review: left out the bumped dependencies' release notes "
-                    "to stay under review.max_prompt_tokens",
-                    file=sys.stderr,
-                )
-        if estimated_tokens > max_prompt_tokens:
-            raise PromptOverBudget(
-                f"the review prompt is an estimated {estimated_tokens:,} tokens, over "
-                f"review.max_prompt_tokens ({max_prompt_tokens:,}), so no model was called"
+    # The budget bounds the whole review, so every level's prompt counts toward it.
+    notes = [dependencies if call is deepest else "" for call in calls]
+    prompts = [build(call, n) for call, n in zip(calls, notes, strict=True)]
+    estimated_tokens = sum(map(estimate_tokens, prompts))
+    if estimated_tokens > max_prompt_tokens and any(notes):
+        # Release notes are extra context: drop them before giving up the review.
+        prompts = [build(c, "") if n else p for c, n, p in zip(calls, notes, prompts, strict=True)]
+        estimated_tokens = sum(map(estimate_tokens, prompts))
+        if estimated_tokens <= max_prompt_tokens:
+            print(
+                "marginal review: left out the bumped dependencies' release notes "
+                "to stay under review.max_prompt_tokens",
+                file=sys.stderr,
             )
-        return prompt
-
-    prompts = [within_budget(call) for call in calls]
+    if estimated_tokens > max_prompt_tokens:
+        what = "review prompt is" if len(calls) == 1 else f"{len(calls)} review prompts are"
+        raise PromptOverBudget(
+            f"the {what} an estimated {estimated_tokens:,} tokens, over "
+            f"review.max_prompt_tokens ({max_prompt_tokens:,}), so no model was called"
+        )
     # One call hashes as it always has, so an unrouted review keeps its hash.
     digest = prompt_hash(
         f"{settings}\n{prompts[0]}"
@@ -1176,8 +1174,8 @@ async def _generate_findings(
         for c, p, outcome in zip(calls, prompts, outcomes, strict=True)
         if isinstance(outcome, ProviderError) and c.level != STANDARD
     ]
-    # Each failed level's own prompt, which already fit the budget and carries
-    # its release notes, goes to `models.reviewer` instead.
+    # Each failed level's own prompt, already counted in the budget and
+    # carrying its release notes, goes to `models.reviewer` instead.
     fallbacks = [
         LevelCall(STANDARD, reviewer, None, c.files, c.routes, fallback_for=c.level)
         for c, _ in failed

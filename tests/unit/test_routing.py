@@ -68,6 +68,8 @@ def changed(name, file_name, callers=()):
         # a small change to source code is not light: size isn't reach
         (file("src/big.py", added=3, removed=3, context=3, at=4200), [], "standard", NO_RULE),
         (file("src/app.go", added=1), [], "standard", NO_RULE),
+        # a blank line in a hunk (context with its space stripped) is not a change
+        ({"filename": "tests/test_a.py", "patch": patch(added=50) + "\n\n\n"}, [], "light", SMALL),
         # a removed `---` or `----` line is a change, not a file header
         ({"filename": "tests/init.sql", "patch": patch() + "----\n" * 51}, [], "standard", NO_RULE),
         # no diff to count (binary, or too big for GitHub): never under the limit
