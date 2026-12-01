@@ -362,7 +362,7 @@ Every `--comment` run publishes a verdict (unless `review.enabled` is off), so a
 
 ### Review levels
 
-By default every changed file goes to `models.reviewer`. Review levels send small, low-risk files to a cheaper model and risky ones to a closer look, by rules marginal works out from the diff and the code graph, with no extra model call:
+By default every changed file goes to `models.reviewer`. Review levels send docs and small test changes to a cheaper model and risky files to a closer look, by rules marginal works out from the diff and the code graph, with no extra model call:
 
 ```yaml
 models:
@@ -371,20 +371,51 @@ models:
 
 review:
   levels:
-    light:                       # matches paths, at most max_lines, and changes no function or class
-      model: cheap               # a role in models: marginal never picks a model for you
-      effort: low
-      paths: ["docs/*", "*.md", "tests/*"]
-      max_lines: 50
-    deep:                        # matches paths, or changes a definition with callers outside the diff
-      model: reviewer
+    deep:                          # checked first
+      model: reviewer              # a role in models: marginal never picks a model for you
       effort: high
-      paths: ["*/auth/*", "*/permissions/*"]
+      rules:                       # ANY rule matches -> deep
+        - paths: ["*/auth/*", "*/permissions/*"]
+        - outside_callers: true    # changes a definition called outside the diff
+    light:
+      model: cheap
+      effort: low
+      rules:                       # ANY rule matches -> light
+        - paths: ["docs/*", "*.md", "*.rst"]   # docs, whatever the size
+        - paths: ["tests/*", "*_test.*", "test_*.*"]
+          max_changed_lines: 50                # small test changes
 ```
 
-Every other file is `standard`: `models.reviewer` at its default effort. Each file is reviewed once, with one model call per level that has files, run at the same time. Files where one calls a definition the other changes share the higher level, and a Python file the code graph couldn't read is never `light`. One `max_comments` limit and one verdict cover the whole PR. If a level's model fails (a typo in its name, a missing key), its files are reviewed by `models.reviewer` and the summary says so. `--provider` and `--model` turn levels off for that run.
+How a file resolves:
 
-The summary names the model and effort that reviewed each group, and `--format json` reports tokens per level (`levels`), so cost can be broken down by model and effort. `effort` reaches Anthropic models only for now. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
+1. **deep** if any `deep` rule matches.
+2. else **light** if any `light` rule matches.
+3. else **standard**: `models.reviewer` at its default effort.
+
+A level applies when **any** of its rules matches. Inside one rule, **every** condition must hold, so `- {paths: ["tests/*"], max_changed_lines: 10}` means "a test file *and* at most 10 changed lines".
+
+| Condition | Holds when |
+|---|---|
+| `paths` | the file matches a pattern (same matching as `ignore_paths`) |
+| `max_changed_lines` | the diff adds plus removes at most this many lines in the file. It's the change's size, not the file's: 3 changed lines in a 5,000-line file count as 3. A file with no diff (binary, or too big for GitHub to send) never holds |
+| `outside_callers` | a definition the file changes is called outside the diff (from the code graph, so it needs `context.code_graph`) |
+
+`max_changed_lines` measures how big a change is, not how far it reaches: six changed lines can be a constant every function reads. `outside_callers` only sees function and method calls, and only in Python for now, so a changed constant, import or decorator, or any change in another language, is never caught by it. That's why the example scopes the small-change rule to tests: a small change to source code stays on `standard`.
+
+With the config above:
+
+| Changed file | Level | Why |
+|---|---|---|
+| `docs/guide.md`, 5,000 lines | light | `light.rules[0]`: docs |
+| `tests/test_api.py`, 12 changed lines | light | `light.rules[1]`: a test file and at most 50 changed lines |
+| `src/big.py` (5,000 lines), 6 changed lines | standard | no rule matched: small, but source code |
+| `tests/test_api.py`, 51 changed lines | standard | no rule matched |
+| `src/auth/README.md`, 2 lines | deep | `deep.rules[0]`: deep is checked first |
+| `src/api.py`, 3 lines, called from `src/web.py` | deep | `deep.rules[1]`: callers outside the diff |
+
+Each file is reviewed once, with one model call per level that has files, run at the same time. Files where one calls a definition the other changes share the higher level. One `max_comments` limit and one verdict cover the whole PR. If a level's model fails (a typo in its name, a missing key), its files are reviewed by `models.reviewer` and the summary says so. `--provider` and `--model` turn levels off for that run.
+
+The summary names the model and effort that reviewed each group, and `--format json` lists each file's level with the rule that decided it, and tokens per level (`levels`), so cost can be broken down by model and effort. `effort` reaches Anthropic models only for now. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
 
 ### Policies
 

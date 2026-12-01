@@ -17,7 +17,8 @@ predictable: no extra model call to decide how to review.
 
 ## Decision
 
-Three fixed **levels**, each a model role from `models` plus an effort:
+Three fixed **levels**, each a model role from `models`, an effort, and a
+list of **rules**:
 
 ```yaml
 models:
@@ -26,15 +27,19 @@ models:
 
 review:
   levels:
-    light:
-      model: cheap
-      effort: low
-      paths: ["docs/*", "*.md", "tests/*"]
-      max_lines: 50
     deep:
       model: reviewer
       effort: high
-      paths: ["*/auth/*", "*/permissions/*", "*/crypto/*"]
+      rules:
+        - paths: ["*/auth/*", "*/permissions/*", "*/crypto/*"]
+        - outside_callers: true
+    light:
+      model: cheap
+      effort: low
+      rules:
+        - paths: ["docs/*", "*.md", "*.rst"]
+        - paths: ["tests/*", "*_test.*", "test_*.*"]
+          max_changed_lines: 50
 ```
 
 `standard` is always `models.reviewer` at the provider's default effort, so
@@ -42,31 +47,43 @@ it needs no entry. Without `review.levels`, every file is `standard`: the
 review is exactly what it is today.
 
 **Always opt-in, and the team names every model.** marginal never picks a
-model for a level and ships no default levels. Each level's `model` is
-required and must name a role in `models`; `light.paths` is required too.
-New models ship often, and which one reviews a team's code is the team's
-choice. The release benchmark publishes each model's scores to inform that
-choice, but it never changes anyone's config.
+model for a level and ships no default levels or rules. Each level's `model`
+is required and must name a role in `models`, and each level needs at least
+one rule. New models ship often, and which one reviews a team's code is the
+team's choice. The release benchmark publishes each model's scores to inform
+that choice, but it never changes anyone's config.
 
-Each reviewed file (after `ignore_paths`) gets one level, by rules marginal
-computes from the diff and the code graph, with **no model call**:
+Each reviewed file (after `ignore_paths`) gets one level, with **no model
+call**:
 
-1. **deep** if it matches `deep.paths`, or a definition it changes has
-   callers outside the diff.
-2. **light** if it matches `light.paths`, its added plus removed lines are
-   at most `light.max_lines` (default 50), **and it changes no definition**:
-   no function, method or class. A 10-line logic change in `tests/` still
-   gets the `standard` review.
-3. **standard** otherwise.
+1. **deep** if any `deep` rule matches.
+2. else **light** if any `light` rule matches.
+3. else **standard**.
+
+**Rules in a list are OR; conditions inside one rule are AND.** That gives
+both without a logical-operator language to parse or misread. The one case
+that seems to need `not` ("light, except under `auth/`") is the fixed order:
+`deep` is checked first. Each condition is computed the same way for every
+language, from the diff or the code graph, never by searching file text:
+
+| Condition | Holds when |
+|---|---|
+| `paths` | the file matches a pattern, matched like `ignore_paths` |
+| `max_changed_lines` | the diff's added plus removed lines in the file are at most this. The change's size, not the file's. A file with no diff (binary, too big for GitHub) never holds |
+| `outside_callers` | a definition the file changes is called outside the diff (code graph) |
+
+`max_changed_lines` measures a change's size, not its reach: six lines can
+change a constant every function reads, and `outside_callers` sees only
+calls, in Python only for now. So the recommended config scopes the
+small-change rule to tests, and a small change to source code stays
+`standard`.
+
+The route records the rule that decided it, such as
+`review.levels.light.rules[1]: paths tests/*, *_test.*, test_*.* and at most 50 changed lines`, and the review's
+`--format json` lists it per file.
 
 Then:
 
-- **Never downgrade the unknown.** The code graph reads Python. A Python
-  file it couldn't parse, or any Python file when `context.code_graph` is
-  off, is never `light`: "no definition changed" must be something the
-  graph saw, not something it missed. Other files have no definitions the
-  graph can see, so for them the team's `light.paths` is the statement that
-  they're low-risk.
 - **Linked files share a group.** If a changed file calls a definition
   changed in another file, both go to the higher of their two levels, so a
   signature change and its caller are never split across two models.
@@ -137,7 +154,7 @@ the same way, by model and effort, never as one number.
 
 | PR | Today (Opus 5.5) | Routed |
 |---|---|---|
-| Docs and tests only, no definition changed | ~$0.07 | ~$0.002 (all `light` on Haiku 5.5) |
+| Docs, or a small test change | ~$0.07 | ~$0.002 (all `light` on Haiku 5.5) |
 | Mixed: docs + one core file | ~$0.07 | ~$0.07: `light` adds ~$0.001, `standard` sees fewer files |
 | Auth change with outside callers | ~$0.07 | more, `high` effort thinks longer. This is where depth is worth paying for |
 
@@ -155,6 +172,9 @@ per extra call.
 | A router model picks the level | Can read intent the rules can't. | An extra call on every push, and a wrong cheap pick is invisible. |
 | Cascade: cheap model first, strong model checks | Catches the cheap model's misses. | Two passes over the same files, roughly double the cost. |
 | User-named levels | Flexible. | Names and rules nobody shares across repos, and more config to validate. Three fixed names cover the rules. |
+| A logical-operator language (`and` / `or` / `not`, nested) | Any rule can be written. | Rules become hard to read in review, and the order deep-then-light already covers `not`. `any:` / `all:` groups can be added later without breaking this format. |
+| Any change under N lines is `light` | The most savings. | Size isn't reach: a 6-line change to a constant or an import in a big file goes to the cheap model, and `outside_callers` can't see it. Kept as a condition, but the recommended config only uses it with test paths. A tree-sitter graph (own PR) makes `outside_callers` language-agnostic and can add a condition for changes outside any function. |
+| Light only when no definition changed | A small logic change stays `standard`. | Needs a parser per language: the code graph reads Python only, so it would hardcode Python and leave every other language out. A comments-only check on tree-sitter can come later as one more condition. |
 | marginal ships default models per level, updated each release | Teams get savings with no config. Upgrades come benchmarked. | marginal would choose which vendor reads a team's code and what it costs, and a marginal upgrade would quietly change both. |
 | Follow the provider's "latest" alias | No upgrade work. | Quality and cost change overnight with no release and no benchmark. |
 | A separate comment limit for `deep` | More findings on risky code. | More noise, and one more setting. |
