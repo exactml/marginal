@@ -5390,6 +5390,45 @@ def test_the_prompt_budget_covers_every_level_together(
     assert f"3 review prompts are an estimated {sum(sizes):,} tokens" in capsys.readouterr().err
 
 
+def test_an_over_budget_review_reports_no_level_calls(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    _providers_by_model(mock_provider, {"claude-opus-5-5": None, "claude-haiku-5-5": None})
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".marginal").mkdir()
+    (tmp_path / ".marginal" / "config.yaml").write_text(
+        LEVELS_CONFIG.replace("  max_comments: 1\n", "  max_prompt_tokens: 1\n")
+    )
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = ROUTED_FILES
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--format", "json"]) == 0
+
+    assert json.loads(capsys.readouterr().out)["levels"] == []
+
+
+def test_a_level_with_a_missing_api_key_hands_its_files_to_the_reviewer(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    providers = _providers_by_model(
+        mock_provider, {"claude-opus-5-5": FindingsResponse(findings=[]), "claude-haiku-5-5": None}
+    )
+
+    def build(spec):
+        if spec.model == "claude-haiku-5-5":
+            raise MissingCredentialsError("OPENAI_API_KEY is not set")
+        return providers[spec.model]
+
+    mock_provider.side_effect = build
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+
+    levels = json.loads(capsys.readouterr().out)["levels"]
+    assert "OPENAI_API_KEY" in next(lv for lv in levels if lv["level"] == "light")["error"]
+    assert levels[-1]["fallback_for"] == "light"
+
+
 def test_a_failing_standard_level_fails_the_review(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):

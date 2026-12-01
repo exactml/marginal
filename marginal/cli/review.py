@@ -700,7 +700,8 @@ def _review_files(
         )
         # The dependency checks need no model, so they still post.
         decisions = decide(dependency_issues, view, max_comments=config.review.max_comments)
-        return [d.finding for d in decisions if d.posted], [], redacted_files, exc, [], None, calls
+        # No model was called, so there are no calls to report.
+        return [d.finding for d in decisions if d.posted], [], redacted_files, exc, [], None, []
 
     knowledge = [
         k
