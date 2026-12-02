@@ -268,3 +268,5 @@ def test_the_by_marker_reads_back_a_model_name_with_a_colon_or_angle_bracket():
     assert marker.count(">") == 1  # only the comment's own close
     assert by_in(f"finding\n{marker}") == key
     assert by_in("an older finding, posted before the marker") is None
+    # A look-alike quoted in the model's message comes before marginal's own.
+    assert by_in(f"finding quoting `{by_marker('deep:x:y:-')}`\n{marker}") == key

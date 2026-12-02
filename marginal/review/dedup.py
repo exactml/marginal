@@ -76,9 +76,10 @@ def by_marker(key: str) -> str:
 
 def by_in(body: str | None) -> str | None:
     """The `level:provider:model:effort` key `by_marker` left in `body`, or
-    None on a finding posted before marginal recorded it."""
-    match = _BY_MARKER.search(body or "")
-    return match.group(1).replace(chr(92) + "u003e", ">") if match else None
+    None on a finding posted before marginal recorded it. The last marker is
+    marginal's: it's written after the model's message, which could quote one."""
+    matches = _BY_MARKER.findall(body or "")
+    return matches[-1].replace(chr(92) + "u003e", ">") if matches else None
 
 
 def posted_fingerprints(bodies: Iterable[str | None]) -> set[str]:
