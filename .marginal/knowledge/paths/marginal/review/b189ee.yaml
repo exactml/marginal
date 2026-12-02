@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: Only review-round markers inside a summary's cost block are read back,
+  so a round marker quoted in a finding isn't counted as a round.
+about: marginal/review/cost.py
+source: marginal/review/cost.py:138
+pr: 329
+author: exactml
