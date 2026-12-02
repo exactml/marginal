@@ -1441,7 +1441,9 @@ def test_a_review_adds_its_cost_to_the_prs_cost_so_far(
     assert totals["input_tokens"] == 1_000_000
     assert totals["usd"] == pytest.approx(4.60)
     assert body.count("Cost so far") == 1
-    assert "<summary>Cost so far: $4.60 over 2 model calls</summary>" in body
+    # A run that posted nothing still shows what it cost, beside the PR's total.
+    summary = "Cost so far: $4.60 over 2 model calls · latest review: $4.50 over 1 model call"
+    assert f"<summary>{summary}</summary>" in body
     assert "- anthropic / claude-3-5-sonnet: $4.60 (2 calls)" in body
 
 

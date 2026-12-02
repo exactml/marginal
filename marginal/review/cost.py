@@ -83,15 +83,14 @@ def total_usd(totals: Totals) -> tuple[float, int]:
     return usd, unpriced
 
 
-def cost_lines(totals: Totals) -> list[str]:
-    """The collapsed footer: the total, then a line per provider, model and effort."""
+def cost_lines(totals: Totals, latest: Totals | None = None) -> list[str]:
+    """The collapsed footer: the PR's total, the latest review's share when
+    there were earlier ones, then a line per provider, model and effort."""
     if not totals:
         return []
-    usd, unpriced = total_usd(totals)
-    calls = sum(e.get("calls") or 0 for e in totals.values())
-    summary = f"Cost so far: {money(usd)} over {calls} model call{'s' if calls != 1 else ''}"
-    if unpriced:
-        summary += f" ({unpriced} not priced)"
+    summary = f"Cost so far: {_spend(totals)}"
+    if latest and _calls(latest) < _calls(totals):
+        summary += f" · latest review: {_spend(latest)}"
     lines = ["", "<details>", f"<summary>{summary}</summary>", ""]
     for key, entry in sorted(totals.items(), key=lambda kv: -(kv[1].get("usd") or 0)):
         n = entry.get("calls") or 0
@@ -104,6 +103,17 @@ def cost_lines(totals: Totals) -> list[str]:
     return lines
 
 
+def _calls(totals: Totals) -> int:
+    return sum(e.get("calls") or 0 for e in totals.values())
+
+
+def _spend(totals: Totals) -> str:
+    usd, unpriced = total_usd(totals)
+    calls = _calls(totals)
+    text = f"{money(usd)} over {calls} model call{'s' if calls != 1 else ''}"
+    return text + (f" ({unpriced} not priced)" if unpriced else "")
+
+
 def usage_marker(totals: Totals) -> str:
     data = json.dumps({"v": _VERSION, "models": totals}, separators=(",", ":"))
     # `>` only occurs inside strings, where its escape reads back the same; it
@@ -112,12 +122,13 @@ def usage_marker(totals: Totals) -> str:
     return f"<!-- marginal:usage:{data} -->"
 
 
-def with_cost(body: str, totals: Totals) -> str:
-    """`body` with its cost footer and marker replaced by `totals`'."""
+def with_cost(body: str, totals: Totals, latest: Totals | None = None) -> str:
+    """`body` with its cost footer and marker replaced by `totals`', noting
+    what the `latest` review's calls cost."""
     body = _BLOCK.sub("", body).rstrip()
     if not totals:
         return body
-    return "\n".join([body, *cost_lines(totals), usage_marker(totals)])
+    return "\n".join([body, *cost_lines(totals, latest), usage_marker(totals)])
 
 
 def label(key: str) -> str:

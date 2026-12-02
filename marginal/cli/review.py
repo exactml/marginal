@@ -483,9 +483,8 @@ def run_review(
         # count: the count is a running total (each run writes the highest
         # count + 1), always written in the same edit as the cost.
         latest = max(reversed([r.get("body") for r in summaries]), key=calls_in, default=None)
-        cost_so_far = add_cost(
-            usage_in(latest), run_totals(calls_by_level + ([recheck] if recheck else []))
-        )
+        this_run = run_totals(calls_by_level + ([recheck] if recheck else []))
+        cost_so_far = add_cost(usage_in(latest), this_run)
         try:
             comment_posted, already_reviewed, in_body = _post_review(
                 client,
@@ -504,6 +503,7 @@ def run_review(
                 prompt_hash=reviewed_hash,
                 fixed_ids=fixed_ids,
                 cost_so_far=cost_so_far,
+                this_run=this_run,
             )
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
@@ -764,6 +764,7 @@ def _post_review(
     prompt_hash: str | None = None,
     fixed_ids: set[object] | None = None,
     cost_so_far: Totals | None = None,
+    this_run: Totals | None = None,
 ) -> tuple[bool, bool, list[OpenFinding]]:
     """Post the review, leaving out findings already posted on this PR.
 
@@ -774,7 +775,8 @@ def _post_review(
     records for the verdict. A finding resolved as fixed (`fixed_ids`, by
     this run's re-check, or by an earlier one) no longer counts as posted; a
     dismissed one still does. `cost_so_far`, the PR's model calls with this
-    run's, goes in the summary's cost footer. Raises `GitHubError`.
+    run's, goes in the summary's cost footer,
+    with `this_run`'s share. Raises `GitHubError`.
     """
     # Read just before posting: the model call can take a while, and a run
     # that overlapped this one may have posted since.
@@ -822,7 +824,14 @@ def _post_review(
         )
         if calls:
             _record_calls(
-                client, pr_number, summaries, calls, prompt_hash, in_body, cost_so_far or {}
+                client,
+                pr_number,
+                summaries,
+                calls,
+                prompt_hash,
+                in_body,
+                cost_so_far or {},
+                this_run,
             )
         return False, already_reviewed, in_body
     verdict = verdict_line(new_findings, already_posted=len(findings) - len(new_findings))
@@ -843,7 +852,7 @@ def _post_review(
     )
     if calls:
         body = with_body_marker(body, in_body)
-    body = with_cost(body, cost_so_far or {})
+    body = with_cost(body, cost_so_far or {}, this_run)
     client.create_review(
         pr_number,
         body,
@@ -863,6 +872,7 @@ def _record_calls(
     digest: str | None,
     in_body: list[OpenFinding],
     cost_so_far: Totals,
+    this_run: Totals | None = None,
 ) -> None:
     """Write the model-review count, the reviewed prompt's hash and the PR's
     cost so far into marginal's newest summary this token can edit, for a run
@@ -884,6 +894,7 @@ def _record_calls(
                         in_body,
                     ),
                     cost_so_far,
+                    this_run,
                 ),
             )
             return

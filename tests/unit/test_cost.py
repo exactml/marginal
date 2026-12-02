@@ -58,6 +58,17 @@ def test_the_footer_shows_the_total_and_each_model_most_expensive_first():
     ]
 
 
+def test_the_footer_shows_the_latest_reviews_share_once_there_are_earlier_ones():
+    latest = run_totals([call(HAIKU, input_tokens=20_000, output_tokens=1_000)])
+
+    assert "<summary>Cost so far: $0.0025 over 1 model call</summary>" in cost_lines(latest, latest)
+    summary = cost_lines(add(latest, latest), latest)[2]
+    assert summary == (
+        "<summary>Cost so far: $0.0050 over 2 model calls"
+        " · latest review: $0.0025 over 1 model call</summary>"
+    )
+
+
 def test_a_model_name_with_a_colon_keeps_it():
     totals = run_totals([call(LOCAL, "low", input_tokens=10)])
 

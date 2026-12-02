@@ -420,16 +420,16 @@ The summary names the model and effort that reviewed each group, and `--format j
 
 ### Review cost
 
-Each summary ends with what marginal's reviews of the PR have cost so far, collapsed, with a line per provider, model and effort:
+Each summary ends with what marginal's reviews of the PR have cost so far, and what the latest review cost, collapsed, with a line per provider, model and effort:
 
 ```
-▶ Cost so far: $0.71 over 8 model calls
+▶ Cost so far: $0.71 over 8 model calls · latest review: $0.09 over 2 model calls
   - anthropic / claude-opus-5-5, high effort: $0.35 (2 calls)
   - anthropic / claude-opus-5-5: $0.36 (5 calls)
   - openai / gpt-5-mini: $0.0060 (1 call)
 ```
 
-Every model call counts: each level, and the re-check of earlier findings. A push that posts nothing still adds its calls. Cache reads and writes are priced at their own rates, and a long prompt at its tier. Prices come from Pydantic's [genai-prices](https://github.com/pydantic/genai-prices) data, bundled with the package: a review makes no network call for them, and new prices arrive with a new genai-prices version. For a negotiated rate, a model newer than that data, or a model you host, set `models.<role>.price` (USD per million tokens; a cache price you leave out is charged at `input`). A model with no price shows as "price unknown", never as $0. The tokens are kept with the dollars, in a hidden marker in the summary, so the cost can be worked out again; `--format json` reports `cost_usd` per level and in total, and `marginal stats` sums it across PRs by model and effort.
+Every model call counts: each level, and the re-check of earlier findings. A push that posts nothing still adds its calls: the newest summary's footer is updated in place, and its "latest review" is that push. Cache reads and writes are priced at their own rates, and a long prompt at its tier. Prices come from Pydantic's [genai-prices](https://github.com/pydantic/genai-prices) data, bundled with the package: a review makes no network call for them, and new prices arrive with a new genai-prices version. For a negotiated rate, a model newer than that data, or a model you host, set `models.<role>.price` (USD per million tokens; a cache price you leave out is charged at `input`). A model with no price shows as "price unknown", never as $0. The tokens are kept with the dollars, in a hidden marker in the summary, so the cost can be worked out again; `--format json` reports `cost_usd` per level and in total, and `marginal stats` sums it across PRs by model and effort.
 
 ### Policies
 
