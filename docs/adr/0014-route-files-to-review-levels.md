@@ -132,9 +132,9 @@ it. It adds, still with no model call:
   that a `light` level on a cheaper model cuts the cost of small non-code
   changes.
 - **A model name marginal doesn't know:** an Anthropic or OpenAI model that
-  isn't in marginal's price list is flagged, since it's most often a typo.
-  A model newer than the list also shows up here; the review still runs, but
-  its cost can't be shown.
+  genai-prices has no price for is flagged, since it's most often a typo.
+  A model newer than that data also shows up here; the review still runs,
+  and its cost shows once `models.<role>.price` is set.
 - **Levels the wrong way round:** `light` on a model that costs more than
   `models.reviewer` (say Fable for `light`, Opus for `standard`), `deep` on
   one that costs less (Haiku for `deep`), or `light` at a higher effort than
