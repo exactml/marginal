@@ -110,10 +110,17 @@ def summarize(repo: str, days: int, prs: list[dict[str, object]]) -> dict[str, o
         "cost": _cost(prs),
         "prs": [
             {k: v for k, v in pr.items() if k not in ("severities", "usage")}
-            | {"cost_usd": total_usd(pr["usage"])[0] if pr["usage"] else None}
+            | {"cost_usd": _pr_cost(pr["usage"])}
             for pr in prs
         ],
     }
+
+
+def _pr_cost(totals: Totals) -> float | None:
+    """A PR's cost, or None when it has no totals or a call has no price,
+    as in `review --format json`: a partial sum would understate it."""
+    usd, unpriced = total_usd(totals)
+    return None if not totals or unpriced else usd
 
 
 def _cost(prs: list[dict[str, object]]) -> dict[str, object]:

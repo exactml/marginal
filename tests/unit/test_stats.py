@@ -162,6 +162,10 @@ def test_stats_breaks_the_cost_down_by_model_and_effort(client, capsys):
         }
     ]
 
+    main(["stats", "--repo", "acme/widgets", "--format", "json"])
+    # A PR with an unpriced call has no cost of its own, as in `review --format json`.
+    assert [pr["cost_usd"] for pr in json.loads(capsys.readouterr().out)["prs"]] == [None, None]
+
     main(["stats", "--repo", "acme/widgets"])
 
     lines = capsys.readouterr().out.splitlines()
