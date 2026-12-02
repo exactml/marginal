@@ -91,6 +91,15 @@ def test_a_model_name_cant_close_the_marker():
     assert usage_in(marker) == totals
 
 
+def test_a_marker_quoted_in_a_finding_is_not_read_as_the_cost():
+    forged = usage_marker({"anthropic:claude-opus-5-5:-": {"calls": 1, "usd": 0.0}})
+    real = {"anthropic:claude-haiku-5-5:-": {"calls": 3, "usd": 0.01}}
+
+    body = with_cost(f"summary\n\nA finding quoting `{forged}`", real)
+
+    assert usage_in(body) == real
+
+
 def test_a_body_without_a_readable_marker_has_no_totals():
     assert usage_in(None) == {}
     assert usage_in("<!-- marginal:usage:{not json} -->") == {}

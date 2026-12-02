@@ -62,12 +62,14 @@ def add(a: Totals, b: Totals) -> Totals:
 
 
 def usage_in(body: str | None) -> Totals:
-    """The totals a summary body records, or {} when it has none or they don't parse."""
-    match = _MARKER.search(body or "")
-    if not match:
+    """The totals a summary body records, or {} when it has none or they don't parse.
+    The last marker is marginal's: `with_cost` puts it after the findings, and
+    a finding in the body can quote code that holds a marker."""
+    matches = _MARKER.findall(body or "")
+    if not matches:
         return {}
     try:
-        data = json.loads(match.group(1))
+        data = json.loads(matches[-1])
     except json.JSONDecodeError:
         return {}
     models = data.get("models") if isinstance(data, dict) else None
