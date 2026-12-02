@@ -58,6 +58,22 @@ git diff --stat marginal/context/popular/
 
 Commit any change with the release in Step 4.
 
+## Step 1c — Check model prices
+
+Review cost uses Pydantic's `genai-prices` data, which marginal never
+downloads at review time. A release's `constraints.txt` freezes the newest
+genai-prices, so its prices are the ones a pinned run uses. Check that it
+prices the models the README and the benchmark name:
+
+```bash
+pip install -U genai-prices
+python -c "from marginal.config.schema import ModelSpec as M; from marginal.providers.pricing import price_for as p; [print(m, p(M(provider=v, model=m))) for v, m in [('anthropic', 'claude-opus-5-5'), ('anthropic', 'claude-haiku-5-5'), ('openai', 'gpt-5.5')]]"
+```
+
+A `None` means genai-prices doesn't list that model yet: say so in the
+release notes, since its reviews show "price unknown" until a team sets
+`models.<role>.price`.
+
 ## Step 2 — Build CHANGELOG.md
 
 ```bash

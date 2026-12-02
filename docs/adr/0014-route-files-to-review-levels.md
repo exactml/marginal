@@ -146,12 +146,11 @@ it. It adds, still with no model call:
 
 ### Cost, broken down by model and effort
 
-Today marginal doesn't post a review's cost on the PR or in `marginal stats`;
-only `--format json` reports usage, as one total for one model. With levels,
-one total would hide what each level costs. So `--format json` reports usage
-**per level**: level, provider, model, effort, files, input and output tokens.
-When cost is shown on the PR or in `marginal stats` (#164), it breaks down
-the same way, by model and effort, never as one number.
+With levels, one total would hide what each level costs. So `--format json`
+reports usage **per level**: level, provider, model, effort, files, tokens
+and cost. The PR's summary footer and `marginal stats` (#164) break the
+cost down the same way, by provider, model and effort, never as one number.
+Prices come from Pydantic's genai-prices data, or `models.<role>.price`.
 
 ## Per-review cost
 
