@@ -161,11 +161,15 @@ def _cost(prs: list[dict[str, object]]) -> dict[str, object]:
     usd, unpriced = total_usd(totals)
     # Averaged over the PRs whose every call has a price, so a PR reviewed on
     # an unpriced model doesn't pull the average down.
-    known = [c for c in (_pr_cost(pr["usage"]) for pr in prs) if c is not None]
+    priced = [(c, pr["fixed"]) for pr in prs if (c := _pr_cost(pr["usage"])) is not None]
+    known = [c for c, _ in priced]
+    fixed = sum(f for _, f in priced)
     return {
         "usd": round(usd, 4),
         "prs": sum(1 for pr in prs if pr["usage"]),
         "usd_per_pr": round(sum(known) / len(known), 4) if known else None,
+        # Over the same priced PRs, so their cost isn't spread over fixes it didn't buy.
+        "usd_per_fixed_finding": round(sum(known) / fixed, 4) if fixed else None,
         "unpriced_calls": unpriced,
         "by_model": totals,
     }
@@ -291,6 +295,11 @@ def _cost_text(cost: dict[str, object]) -> list[str]:
     lines = [
         f"Cost: {money(cost['usd'])} over {cost['prs']} PRs"
         + (f" ({money(per_pr)} per PR)" if per_pr is not None else "")
+        + (
+            f" · {money(per_fix)} per fixed finding"
+            if (per_fix := cost["usd_per_fixed_finding"]) is not None
+            else ""
+        )
         + (f" · {cost['unpriced_calls']} calls not priced" if cost["unpriced_calls"] else "")
     ]
     by_model = sorted(cost["by_model"].items(), key=lambda kv: -(kv[1].get("usd") or 0))

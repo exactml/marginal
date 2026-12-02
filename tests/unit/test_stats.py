@@ -379,3 +379,41 @@ def test_stats_breaks_finding_outcomes_down_by_level(client, capsys):
         "  unknown (posted before marginal recorded it): 1 posted · 0 fixed (0%)"
         " · 0 dismissed (0%)",
     ]
+
+
+def test_the_cost_per_fixed_finding_counts_only_priced_prs():
+    priced = {"anthropic:claude-opus-5-5:-": {"calls": 1, "usd": 0.40}}
+    local = {"ollama:qwen3:-": {"calls": 1, "usd": None}}
+
+    cost = _cost(
+        [
+            {"usage": priced, "fixed": 1},
+            {"usage": priced, "fixed": 3},
+            # Its fixes weren't priced, so they don't lower the cost per fix.
+            {"usage": local, "fixed": 5},
+            {"usage": {}, "fixed": 2},
+        ]
+    )
+
+    assert cost["usd_per_fixed_finding"] == 0.2
+    assert _cost([{"usage": priced, "fixed": 0}])["usd_per_fixed_finding"] is None
+
+
+def test_the_cost_line_shows_the_cost_per_fixed_finding(client, capsys):
+    _github(client)
+    client.list_reviews.side_effect = lambda n: [
+        {
+            "body": with_cost(
+                f"{_SUMMARY}\n{calls_marker(3)}",
+                {"anthropic:claude-opus-5-5:-": {"calls": 1, "usd": 0.30}},
+            ),
+            "user": _BOT,
+        }
+    ]
+
+    main(["stats", "--repo", "acme/widgets"])
+
+    # Two PRs at $0.30, one fixed finding on each.
+    assert capsys.readouterr().out.splitlines()[2] == (
+        "Cost: $0.60 over 2 PRs ($0.30 per PR) · $0.30 per fixed finding"
+    )
