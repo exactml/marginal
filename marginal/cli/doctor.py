@@ -15,7 +15,7 @@ from marginal.github.credentials import require_github_token
 from marginal.github.errors import GitHubAuthenticationError, GitHubError, GitHubNotFoundError
 from marginal.providers.errors import MissingCredentialsError, ProviderError
 from marginal.providers.factory import get_provider
-from marginal.providers.pricing import LAST_UPDATED, PRICES, ModelPrice, price_for
+from marginal.providers.pricing import LISTED_PROVIDERS, PRICES_VERSION, ModelPrice, price_for
 
 _EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 # The only provider that sends `effort` to its API today.
@@ -109,12 +109,13 @@ def _level_checks(config: MarginalConfig) -> Iterator[Check]:
     model ID marginal doesn't know, and levels the wrong way round. A note,
     never a failure: a team can have its reasons."""
     for role, spec in config.models.items():
-        if spec.provider in PRICES and price_for(f"{spec.provider}:{spec.model}") is None:
+        if spec.provider in LISTED_PROVIDERS and price_for(spec) is None:
             yield (
                 None,
-                f"models.{role}: {spec.model!r} isn't a {spec.provider} model marginal knows "
-                f"(price list updated {LAST_UPDATED}), so its cost can't be shown",
-                "check the spelling; a model newer than this marginal still works",
+                f"models.{role}: {spec.model!r} isn't a {spec.provider} model marginal has a "
+                f"price for (genai-prices {PRICES_VERSION}), so its cost can't be shown",
+                "check the spelling; for a model newer than the price data, set "
+                f"models.{role}.price",
             )
     reviewer = config.models.get("reviewer")
     levels = config.review.levels
@@ -127,7 +128,7 @@ def _level_checks(config: MarginalConfig) -> Iterator[Check]:
             "a light level on a cheaper model cuts the cost of docs and small test changes",
         )
         return
-    standard = price_for(f"{reviewer.provider}:{reviewer.model}")
+    standard = price_for(reviewer)
     yield (
         None,
         f"review.levels.standard: {_describe(reviewer.provider, reviewer.model, None, standard)}",
@@ -137,7 +138,7 @@ def _level_checks(config: MarginalConfig) -> Iterator[Check]:
         if level is None:
             continue
         spec = config.models[level.model]
-        price = price_for(f"{spec.provider}:{spec.model}")
+        price = price_for(spec)
         yield (
             None,
             f"review.levels.{name}: {_describe(spec.provider, spec.model, level.effort, price)}",
