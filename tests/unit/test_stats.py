@@ -7,7 +7,7 @@ import pytest
 from marginal.cli import main
 from marginal.cli.compact import DISMISSED_SUFFIX, _resolution
 from marginal.cli.stats import _cost, finding_outcomes
-from marginal.review.cost import with_cost
+from marginal.review.cost import cost_block, new_run, with_cost
 from marginal.review.dedup import fingerprint_marker
 from marginal.review.render import calls_marker
 from marginal.review.replies import RESOLVED_MARKER
@@ -118,12 +118,16 @@ def test_stats_sums_up_the_prs_marginal_reviewed_in_the_window(client, capsys):
             "number": 1,
             "title": "PR 1",
             "merged": True,
+            "created_at": None,
+            "merged_at": "2026-11-01T00:00:00Z",
             "reviews": 3,
             "findings": 3,
             "fixed": 1,
             "dismissed": 0,
             "open": 2,
+            "runs": [],
             "cost_usd": None,  # reviewed before marginal recorded cost
+            "by_model": {},
         }
     ]
     assert result["cost"]["prs"] == 0
@@ -175,6 +179,48 @@ def test_stats_breaks_the_cost_down_by_model_and_effort(client, capsys):
         "  anthropic / claude-opus-5-5, high effort: $0.60 · 4 calls",
         "  anthropic / claude-haiku-5-5, low effort: $0.0120 · 6 calls",
         "  ollama / qwen3: price unknown · 2 calls",
+    ]
+
+
+def test_stats_for_one_pr_lists_each_review_round(client, capsys):
+    opus = {"anthropic:claude-opus-5-5:-": {"calls": 1, "input_tokens": 9, "output_tokens": 1}}
+    first = new_run(1, {k: v | {"usd": 0.02} for k, v in opus.items()}, posted=True)
+    second = new_run(2, {k: v | {"usd": 0.03} for k, v in opus.items()}, posted=True)
+    quiet = new_run(3, {k: v | {"usd": 0.01} for k, v in opus.items()}, posted=False)
+    totals = {"anthropic:claude-opus-5-5:-": {"calls": 3, "usd": 0.06}}
+    newer = with_cost(
+        "\n".join([f"{_SUMMARY}\n{calls_marker(2)}", *cost_block(totals, [second])]), totals, quiet
+    )
+    client.get_pull_request.return_value = {
+        "number": 7,
+        "title": "PR 7",
+        "created_at": "2026-12-01T09:00:00Z",
+    }
+    client.list_reviews.return_value = [
+        {"body": "\n".join([_SUMMARY, *cost_block(totals, [first])]), "user": _BOT},
+        {"body": newer, "user": _BOT},
+    ]
+
+    main(["stats", "--repo", "acme/widgets", "--pr", "7", "--format", "json"])
+
+    [pr] = json.loads(capsys.readouterr().out)["prs"]
+    assert pr["created_at"] == "2026-12-01T09:00:00Z"
+    assert [(r["review"], r["posted"], r["cost_usd"]) for r in pr["runs"]] == [
+        (1, True, 0.02),
+        (2, True, 0.03),
+        (3, False, 0.01),
+    ]
+    assert pr["runs"][0]["by_model"] == first["models"]
+    client.list_recent_pull_requests.assert_not_called()
+
+    main(["stats", "--repo", "acme/widgets", "--pr", "7"])
+
+    today = first["date"]
+    assert capsys.readouterr().out.splitlines()[-4:] == [
+        "Reviews:",
+        f"  #1 · {today} · $0.0200",
+        f"  #2 · {today} · $0.0300",
+        f"  #3 · {today} · $0.0100 · nothing new posted",
     ]
 
 

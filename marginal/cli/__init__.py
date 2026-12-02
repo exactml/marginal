@@ -133,6 +133,12 @@ def main(argv: list[str] | None = None) -> int:
         help="PRs updated in this many days (default: 30)",
     )
     stats_parser.add_argument(
+        "--pr",
+        type=_positive_int,
+        dest="pr_number",
+        help="Only this PR, with what each of its reviews cost (ignores --days)",
+    )
+    stats_parser.add_argument(
         "--format",
         choices=["text", "json"],
         default="text",
@@ -163,7 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "propose":
         return run_propose(args.repo, args.pr_number, comment=args.comment)
     if args.command == "stats":
-        return run_stats(args.repo, days=args.days, output_format=args.output_format)
+        return run_stats(
+            args.repo, days=args.days, output_format=args.output_format, pr_number=args.pr_number
+        )
     if args.command == "doctor":
         return run_doctor(args.repo)
     if args.command == "init":
