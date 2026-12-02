@@ -154,7 +154,20 @@ def fingerprint_of(finding: Finding, patches: dict[str, str | None]) -> str:
 
 
 def nearby_fingerprints_of(finding: Finding, patches: dict[str, str | None]) -> set[str]:
-    return nearby_fingerprints(*_identity(finding, patches))
+    """What `finding` counts as a repeat of: a same-severity finding near its
+    own line, or near a line its verified evidence quotes in the diff. The
+    model can pin the same issue to a different file on the next run (the
+    test a change breaks, then the change itself), and the evidence still
+    cites the first spot."""
+    fingerprints = nearby_fingerprints(*_identity(finding, patches))
+    checks = finding.checks
+    for i, quote in enumerate(finding.evidence):
+        verified = checks is None or (i < len(checks.quotes) and checks.quotes[i])
+        if verified and quote.file in patches:
+            fingerprints |= nearby_fingerprints(
+                quote.file, quote.line, finding.severity.value, "", patches[quote.file]
+            )
+    return fingerprints
 
 
 def _identity(
