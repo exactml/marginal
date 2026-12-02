@@ -11,7 +11,7 @@ and whether the CLI and the core can live in one process.
 
 ## Decision
 
-Python (3.10 or newer) for everything, the CLI included, in one codebase. It
+Python (3.11 or newer; 3.10 until #326) for everything, the CLI included, in one codebase. It
 ships on PyPI as `marginal-review`.
 
 ## Trade-offs

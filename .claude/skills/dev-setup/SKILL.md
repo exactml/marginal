@@ -21,14 +21,14 @@ out to be false.
 
 ## Step 1 — Check the Python version
 
-`pyproject.toml` requires `>=3.10`.
+`pyproject.toml` requires `>=3.11`.
 
 ```bash
 python3 --version
 ```
 
-If it's below 3.10, stop and tell the user which interpreter to use instead
-(e.g. `python3.11 -m venv .venv` in every step below) -- don't silently
+If it's below 3.11, stop and tell the user which interpreter to use instead
+(e.g. `python3.12 -m venv .venv` in every step below) -- don't silently
 create a venv that will fail `pip install -e ".[dev]"` later with a cryptic
 resolver error.
 
