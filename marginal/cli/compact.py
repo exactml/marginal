@@ -108,6 +108,9 @@ def run_compact(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
         return 3
     except (ProviderError, GitHubError) as exc:
         print(f"marginal compact: {exc}", file=sys.stderr)
+        if comment:
+            # A GitHub error after the model ran still leaves its call to pay for.
+            _record_cost(client, pr_number, reviewer_model)
         return 1
     if comment:
         _record_cost(client, pr_number, reviewer_model)

@@ -536,3 +536,15 @@ def test_a_failed_cost_edit_does_not_fail_compact(client, provider, capsys):
 
     assert _compact("--comment") == 0
     assert "couldn't record the re-check's cost" in capsys.readouterr().err
+
+
+def test_a_github_error_after_the_model_ran_still_records_its_cost(client, provider):
+    client.list_review_comments.return_value = [_finding(1)]
+    client.list_reviews.return_value = [_summary()]
+    client.reply_to_review_comment.side_effect = GitHubAPIError(500, "server error")
+    provider.generate_structured = _billed((1, False, "the sleep is gone"))
+
+    assert _compact("--comment") == 1
+
+    *_, run = runs_in(client.update_review.call_args.args[2])
+    assert run["kind"] == "compact"
