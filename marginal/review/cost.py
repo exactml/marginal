@@ -28,6 +28,11 @@ _RUN = re.compile(r"<!-- marginal:run:(\{.*?\}) -->")
 # Around the cost block, so a later push can rebuild it whole.
 _START = "<!-- marginal:cost -->"
 _END = "<!-- /marginal:cost -->"
+# The footer #328 wrote, before the block had start and end markers.
+_UNMARKED = re.compile(
+    r"\n*<details>\n<summary>Cost so far: .*?</details>\n<!-- marginal:usage:\{.*?\} -->",
+    re.DOTALL,
+)
 _VERSION = 1
 
 
@@ -223,6 +228,8 @@ def with_cost(body: str, totals: Totals, run: Run | None = None) -> str:
     if block := _block(body):
         # Markers written after the block (the review count) stay, before it.
         body = body[: block[0]].rstrip() + body[block[1] :]
+    else:
+        body = _UNMARKED.sub("", body)
     if run is not None:
         runs.append(run)
     return "\n".join([body.rstrip(), *cost_block(totals, runs)])

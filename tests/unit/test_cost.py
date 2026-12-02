@@ -105,6 +105,19 @@ def test_a_quiet_push_adds_its_round_and_keeps_the_summarys_own():
     assert usage_in(body)["anthropic:claude-haiku-5-5:-"]["calls"] == 2
 
 
+def test_a_footer_written_before_the_block_markers_is_replaced():
+    first = run_totals([call(HAIKU, input_tokens=50_000)])
+    old = "\n".join(
+        ["summary", *cost_lines(first), usage_marker(first), "<!-- marginal:calls:1 -->"]
+    )
+
+    body = with_cost(old, add(first, first), new_run(2, first, posted=False))
+
+    assert body.count("Cost so far") == 1 and body.count("marginal:usage") == 1
+    assert "<!-- marginal:calls:1 -->" in body
+    assert usage_in(body)["anthropic:claude-haiku-5-5:-"]["calls"] == 2
+
+
 def test_a_run_marker_quoted_in_a_finding_is_not_a_round():
     forged = _marker("run", new_run(9, {}, posted=True))
     totals = run_totals([call(HAIKU, input_tokens=50_000)])
