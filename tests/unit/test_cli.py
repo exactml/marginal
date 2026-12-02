@@ -5318,12 +5318,15 @@ def test_review_levels_name_what_ran_in_the_summary(
     assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
 
     assert (
-        "**Review levels**\n\n"
-        "| Level | Model | Effort | Files |\n"
-        "|---|---|---|---|\n"
-        "| deep | anthropic / claude-opus-5-5 | high | `src/auth/token.py` |\n"
-        "| standard | anthropic / claude-opus-5-5 | default | `src/app.py` |\n"
-        "| light | anthropic / claude-haiku-5-5 | low | `docs/usage.md` |"
+        "<details>\n"
+        "<summary>Review levels: deep 1 · standard 1 · light 1</summary>\n\n"
+        "- 🔴 **deep**: anthropic / claude-opus-5-5, high effort\n"
+        "  - `src/auth/token.py`\n"
+        "- 🟡 **standard**: anthropic / claude-opus-5-5\n"
+        "  - `src/app.py`\n"
+        "- 🟢 **light**: anthropic / claude-haiku-5-5, low effort\n"
+        "  - `docs/usage.md`\n\n"
+        "</details>"
     ) in capsys.readouterr().out
 
 
@@ -5360,10 +5363,8 @@ def test_a_fallback_is_named_for_the_level_it_replaced(
     assert _run_routed(tmp_path, monkeypatch, mock_github_client, "--format", "text") == 0
 
     out = capsys.readouterr().out
-    assert (
-        "| standard (for light) | anthropic / claude-opus-5-5 | default | `docs/usage.md` |" in out
-    )
-    assert "| light |" not in out
+    assert "- 🟡 **standard (for light)**: anthropic / claude-opus-5-5\n  - `docs/usage.md`" in out
+    assert "**light**" not in out
     assert "⚠️ review.levels.light (anthropic / claude-haiku-5-5) failed" in out
 
 

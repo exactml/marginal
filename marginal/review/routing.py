@@ -171,21 +171,22 @@ def level_calls(
 
 
 def level_lines(calls: list[LevelCall]) -> list[str]:
-    """A table of which model and effort reviewed which files, and a line
-    for any level whose model failed."""
-    lines = ["", "**Review levels**", "", "| Level | Model | Effort | Files |", "|---|---|---|---|"]
-    for c in calls:
-        if c.error is not None:
-            continue
-        level = f"{c.level} (for {c.fallback_for})" if c.fallback_for else c.level
-        names = [f"`{f['filename']}`" for f in c.files]
-        shown = ", ".join(names[:_FILES_SHOWN]) + (
-            f" +{len(names) - _FILES_SHOWN} more" if len(names) > _FILES_SHOWN else ""
-        )
-        lines.append(
-            f"| {level} | {c.model.provider} / {c.model.model} | {c.effort or 'default'} "
-            f"| {shown} |"
-        )
+    """Which model and effort reviewed which files, collapsed behind a
+    `<details>` block, and a line, left open, for any level whose model failed."""
+    ran = [
+        (c, f"{c.level} (for {c.fallback_for})" if c.fallback_for else c.level)
+        for c in calls
+        if c.error is None
+    ]
+    counts = " · ".join(f"{label} {len(c.files)}" for c, label in ran)
+    lines = ["", "<details>", f"<summary>Review levels: {counts}</summary>", ""]
+    for c, label in ran:
+        effort = f", {c.effort} effort" if c.effort else ""
+        lines += [
+            f"- {_ICON[c.level]} **{label}**: {c.model.provider} / {c.model.model}{effort}",
+            "  - " + ", ".join(f"`{f['filename']}`" for f in c.files),
+        ]
+    lines += ["", "</details>"]
     for c in calls:
         if c.error is not None:
             lines += [
@@ -196,5 +197,4 @@ def level_lines(calls: list[LevelCall]) -> list[str]:
     return lines
 
 
-# Past this many, a level's row says "+N more"; `--format json` lists them all.
-_FILES_SHOWN = 3
+_ICON = {DEEP: "🔴", STANDARD: "🟡", LIGHT: "🟢"}
