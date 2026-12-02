@@ -18,9 +18,15 @@ from marginal.cli.compact import (
 )
 from marginal.cli.propose import trusted_author
 from marginal.config.errors import ConfigError
-from marginal.config.schema import MarginalConfig, ModelSpec, PermissionsConfig, ReviewConfig
+from marginal.config.schema import (
+    MarginalConfig,
+    ModelSpec,
+    PermissionsConfig,
+    ReviewConfig,
+    ReviewLevels,
+)
 from marginal.context import (
-    build_graph_context,
+    graph_and_context,
     load_base_config,
     load_base_policies,
     read_ci_conclusion,
@@ -36,7 +42,7 @@ from marginal.context.local import LocalCheckout
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
 from marginal.graph import ChangedDefinition
-from marginal.providers.base import reset_usage, usage
+from marginal.providers.base import record_usage, reset_usage, usage
 from marginal.providers.errors import MissingCredentialsError, ProviderError, ProviderResponseError
 from marginal.providers.factory import get_provider
 from marginal.review import Finding
@@ -92,6 +98,7 @@ from marginal.review.render import (
     with_calls_marker,
 )
 from marginal.review.replies import RESOLVED_MARKER, ReplyThread, maintainer_replies
+from marginal.review.routing import STANDARD, LevelCall, level_calls, level_lines
 from marginal.review.schema import FindingsResponse, Knowledge, Severity
 from marginal.review.verdict import (
     OpenFinding,
@@ -391,17 +398,19 @@ def run_review(
         coverage_lines += coverage_warning_lines(pull_request, files, ignore_paths)
 
     try:
-        findings, dropped, redacted_files, over_budget, knowledge, reviewed_hash = _review_files(
-            client,
-            config,
-            pull_request,
-            reviewed_files,
-            review_comments,
-            path,
-            policies,
-            anti_policies,
-            repo,
-            last_hash,
+        findings, dropped, redacted_files, over_budget, knowledge, reviewed_hash, calls_by_level = (
+            _review_files(
+                client,
+                config,
+                pull_request,
+                reviewed_files,
+                review_comments,
+                path,
+                policies,
+                anti_policies,
+                repo,
+                last_hash,
+            )
         )
     except _SamePrompt:
         print("marginal review: same prompt as the last review, no model call", file=sys.stderr)
@@ -423,6 +432,8 @@ def run_review(
         # without hiding what each review finds.
         for finding in on_reviewed_code(findings, changed_since, Severity(min_severity)):
             finding._reviewed_before = True
+    levels = config.review.levels
+    routed = bool(calls_by_level) and over_budget is None and (levels.light or levels.deep)
     # Without a model call nothing was reviewed, so there's no verdict to give.
     reviewed = reviewer_model is not None and bool(reviewed_files) and over_budget is None
     warning_lines = (
@@ -431,6 +442,7 @@ def run_review(
         + budget_warning_lines(over_budget)
         + redaction_warning_lines(redacted_files)
         + coverage_lines
+        + (level_lines(calls_by_level) if routed else [])
     )
     if output_format == "text":
         print(
@@ -444,10 +456,12 @@ def run_review(
         )
 
     patches = {str(file["filename"]): file.get("patch") for file in files}
+    recheck: LevelCall | None = None
     comment_posted = False
     verdict = None
     if comment:
         fixed_ids: set[object] = set()
+        before = usage()
         # Each later push re-checks what marginal flagged before, ahead of
         # posting, so a new finding isn't taken for a repeat of one this push
         # fixed. Only a resolved finding gets anything posted.
@@ -459,6 +473,9 @@ def run_review(
                 pr_number,
                 files,
                 review_comments,
+            )
+            recheck = LevelCall(
+                "recheck", reviewer_model, "low", [], usage=_usage_since(before, usage())
             )
         try:
             comment_posted, already_reviewed, in_body = _post_review(
@@ -513,6 +530,10 @@ def run_review(
         # Summed over every model call above: findings, its retry, the re-check.
         model = f"{reviewer_model.provider}:{reviewer_model.model}" if reviewer_model else None
         result["usage"] = {"model": model, **usage()}
+        # The same calls by model and effort, so a cost can be broken down.
+        result["levels"] = [call.as_dict() for call in calls_by_level] + (
+            [recheck.as_dict()] if recheck is not None else []
+        )
         if verdict is not None:
             result["verdict"] = verdict.as_dict()
         print(json.dumps(result, indent=2))
@@ -542,7 +563,8 @@ def _load_rules(
 def _override_reviewer(
     config: MarginalConfig, provider: str | None, model: str | None
 ) -> MarginalConfig:
-    """`config` with `models.reviewer`'s provider and/or model replaced.
+    """`config` with `models.reviewer`'s provider and/or model replaced, and
+    `review.levels` cleared.
 
     A model ID belongs to its provider, so the configured one carries over to
     a new provider only from `anthropic` to `claude-code`, which runs the same
@@ -568,7 +590,11 @@ def _override_reviewer(
         # A base URL belongs to the configured provider's server, not a new one.
         base_url=current.base_url if same_provider else None,
     )
-    return config.model_copy(update={"models": {**config.models, "reviewer": reviewer}})
+    # An override is for trying one model, so every file goes to it.
+    review = config.review.model_copy(update={"levels": ReviewLevels()})
+    return config.model_copy(
+        update={"models": {**config.models, "reviewer": reviewer}, "review": review}
+    )
 
 
 def _review_files(
@@ -583,24 +609,33 @@ def _review_files(
     repo: str,
     last_prompt_hash: str | None = None,
 ) -> tuple[
-    list[Finding], list[Decision], list[str], PromptOverBudget | None, list[Knowledge], str | None
+    list[Finding],
+    list[Decision],
+    list[str],
+    PromptOverBudget | None,
+    list[Knowledge],
+    str | None,
+    list[LevelCall],
 ]:
-    """Have the reviewer model review `files`, then check what it found.
+    """Have the reviewer model review `files`, routed by `review.levels`,
+    then check what it found.
 
     Returns the findings to post, the dropped ones with their reason, the
     files whose diff had a likely secret redacted, the over-budget error if
     the prompt was too big to send, the business knowledge whose quote
-    was found in the diff, and the hash of the prompt the model was given.
+    was found in the diff, the hash of the prompts the models were given,
+    and the model calls by level.
     Nothing happens without a reviewer model or when every changed file is
     ignored. Raises `ProviderError`, or `_SamePrompt` when the prompt hashes
     to `last_prompt_hash`.
     """
     reviewer_model = config.models.get("reviewer")
     if reviewer_model is None or not files:
-        return [], [], [], None, [], None
+        return [], [], [], None, [], None, []
     redacted = redact_patches(files)
     redacted_files = redacted_filenames(files, redacted)
-    graph_context = build_graph_context(path, files, enabled=config.context.code_graph)
+    graph, graph_context = graph_and_context(path, files, enabled=config.context.code_graph)
+    calls = level_calls(redacted, config.review.levels, config.models, graph, graph_context)
     try:
         accepted = load_accepted(
             client,
@@ -635,10 +670,10 @@ def _review_files(
     # which the model was shown there, not in the diff.
     view = CodeView(path, redacted, f"{context}\n{bumps}")
     try:
-        response, reviewed_hash = asyncio.run(
+        found, found_knowledge, reviewed_hash = asyncio.run(
             _generate_findings(
+                calls,
                 reviewer_model,
-                redacted,
                 policies,
                 graph_context,
                 path,
@@ -665,18 +700,19 @@ def _review_files(
         )
         # The dependency checks need no model, so they still post.
         decisions = decide(dependency_issues, view, max_comments=config.review.max_comments)
-        return [d.finding for d in decisions if d.posted], [], redacted_files, exc, [], None
+        # No model was called, so there are no calls to report.
+        return [d.finding for d in decisions if d.posted], [], redacted_files, exc, [], None, []
 
     knowledge = [
         k
-        for k in response.knowledge
+        for k in found_knowledge
         if config.proposals.enabled
         and view.has_quote(k.evidence.file, k.evidence.line, k.evidence.quote)
     ]
     # decide() sorts by severity; on a tie the code findings, listed first, win a slot.
-    findings = [*response.findings, *dependency_issues]
+    findings = [*found, *dependency_issues]
     if not findings:
-        return [], [], redacted_files, None, knowledge, reviewed_hash
+        return [], [], redacted_files, None, knowledge, reviewed_hash, calls
     decisions = decide(findings, view, max_comments=config.review.max_comments)
     dropped = [d for d in decisions if not d.posted]
     if dropped:
@@ -693,6 +729,7 @@ def _review_files(
         None,
         knowledge,
         reviewed_hash,
+        calls,
     )
 
 
@@ -1046,8 +1083,8 @@ def _close_resolved_findings(
 
 
 async def _generate_findings(
-    model_spec: ModelSpec,
-    files: list[dict[str, object]],
+    calls: list[LevelCall],
+    reviewer: ModelSpec,
     policies: list[tuple[str, str]],
     graph_context: list[ChangedDefinition],
     repo_root: str,
@@ -1062,27 +1099,34 @@ async def _generate_findings(
     dependency_note: str = "",
     last_prompt_hash: str | None = None,
     settings: str = "",
-) -> tuple[FindingsResponse, str]:
-    """Generate a bounded list of unvalidated `Finding`s, and any business
-    `Knowledge` the diff states, from `model_spec` over
-    `files`' diffs, `policies`, `graph_context`, maintainer `replies`,
-    `anti_policies`, the triggering CI run's `ci_conclusion`, and the
-    team's `accepted` rules and decisions.
+) -> tuple[list[Finding], list[Knowledge], str]:
+    """Generate unvalidated `Finding`s, and any business `Knowledge` the diff
+    states, with one model call per level in `calls` (deepest first), each
+    over its own files' diffs and their `graph_context`, plus `policies`,
+    maintainer `replies`, `anti_policies`, the triggering CI run's
+    `ci_conclusion`, and the team's `accepted` rules and decisions.
 
-    Returns them with the prompt's hash. Raises `PromptOverBudget` without
-    touching the provider if the built prompt is estimated over
-    `max_prompt_tokens`, and `_SamePrompt` if it hashes to `last_prompt_hash`.
-    The checks run on the final prompt string, so every section the builder
+    Returns them with the hash of every prompt together. Each call records
+    its token usage, and a level whose call fails with a `ProviderError`
+    gets its `error` set and its prompt sent to `models.reviewer` in one
+    more call, appended to `calls`. Raises `PromptOverBudget` without
+    touching a provider if a built prompt is estimated over
+    `max_prompt_tokens`, `_SamePrompt` if the prompts hash to
+    `last_prompt_hash`, and `ProviderError` if the `standard` call fails.
+    The checks run on the final prompt strings, so every section the builder
     adds counts toward them.
     """
+    # Release notes go with the deepest call: a bump's callers can be anywhere.
+    deepest = calls[0]
 
-    def build(dependencies: str) -> str:
+    def build(call: LevelCall, dependencies: str) -> str:
+        names = {str(f["filename"]) for f in call.files}
         # The note stays when the notes are dropped, so the model never repeats a check.
         section = "\n\n".join(filter(None, [dependency_note, dependencies]))
         return build_finding_prompt(
-            files,
+            call.files,
             policies,
-            graph_context,
+            [d for d in graph_context if d.definition.file in names],
             repo_root,
             replies,
             anti_policies,
@@ -1092,12 +1136,14 @@ async def _generate_findings(
             section,
         )
 
-    prompt = build(dependencies)
-    estimated_tokens = estimate_tokens(prompt)
-    if estimated_tokens > max_prompt_tokens and dependencies:
+    # The budget bounds the whole review, so every level's prompt counts toward it.
+    notes = [dependencies if call is deepest else "" for call in calls]
+    prompts = [build(call, n) for call, n in zip(calls, notes, strict=True)]
+    estimated_tokens = sum(map(estimate_tokens, prompts))
+    if estimated_tokens > max_prompt_tokens and any(notes):
         # Release notes are extra context: drop them before giving up the review.
-        prompt = build("")
-        estimated_tokens = estimate_tokens(prompt)
+        prompts = [build(c, "") if n else p for c, n, p in zip(calls, notes, prompts, strict=True)]
+        estimated_tokens = sum(map(estimate_tokens, prompts))
         if estimated_tokens <= max_prompt_tokens:
             print(
                 "marginal review: left out the bumped dependencies' release notes "
@@ -1105,18 +1151,92 @@ async def _generate_findings(
                 file=sys.stderr,
             )
     if estimated_tokens > max_prompt_tokens:
+        what = "review prompt is" if len(calls) == 1 else f"{len(calls)} review prompts are"
         raise PromptOverBudget(
-            f"the review prompt is an estimated {estimated_tokens:,} tokens, over "
+            f"the {what} an estimated {estimated_tokens:,} tokens, over "
             f"review.max_prompt_tokens ({max_prompt_tokens:,}), so no model was called"
         )
-    digest = prompt_hash(f"{settings}\n{prompt}")
+    # One call hashes as it always has, so an unrouted review keeps its hash.
+    digest = prompt_hash(
+        f"{settings}\n{prompts[0]}"
+        if len(calls) == 1
+        else settings + "".join(f"\n{c.level}\n{p}" for c, p in zip(calls, prompts, strict=True))
+    )
     # The model would see exactly what it saw last time: nothing new to review.
     if digest == last_prompt_hash:
         raise _SamePrompt
-    provider = get_provider(model_spec)
-    result = await provider.generate_structured(prompt, schema=FindingsResponse)
-    if not isinstance(result, FindingsResponse):
-        raise ProviderResponseError(
-            f"expected a FindingsResponse from generate_structured, got {type(result).__name__}"
+
+    # Each call runs as its own task, so it keeps its own usage total.
+    outcomes = list(
+        await asyncio.gather(*(_call_level(c, p) for c, p in zip(calls, prompts, strict=True)))
+    )
+    for call in calls:
+        record_usage(call.usage["input_tokens"], call.usage["output_tokens"])
+    # A failed standard call fails the review: don't pay for fallbacks first.
+    for call, outcome in zip(calls, outcomes, strict=True):
+        if call.level == STANDARD and isinstance(outcome, ProviderError):
+            raise outcome
+    failed = [
+        (c, p)
+        for c, p, outcome in zip(calls, prompts, outcomes, strict=True)
+        if isinstance(outcome, ProviderError)
+    ]
+    # Each failed level's own prompt, already counted in the budget and
+    # carrying its release notes, goes to `models.reviewer` instead.
+    fallbacks = [
+        LevelCall(STANDARD, reviewer, None, c.files, c.routes, fallback_for=c.level)
+        for c, _ in failed
+    ]
+    outcomes += await asyncio.gather(
+        *(_call_level(f, p) for f, (_, p) in zip(fallbacks, failed, strict=True))
+    )
+    for call in fallbacks:
+        record_usage(call.usage["input_tokens"], call.usage["output_tokens"])
+    calls.extend(fallbacks)
+    findings: list[Finding] = []
+    found_knowledge: list[Knowledge] = []
+    for call, outcome in zip(calls, outcomes, strict=True):
+        if isinstance(outcome, ProviderError):
+            if call.level == STANDARD:
+                raise outcome
+            call.error = str(outcome)
+            print(
+                f"marginal review: review.levels.{call.level} failed, reviewing its "
+                f"{len(call.files)} file(s) with models.reviewer: {outcome}",
+                file=sys.stderr,
+            )
+            continue
+        findings += outcome.findings
+        found_knowledge += outcome.knowledge
+    return findings, found_knowledge, digest
+
+
+def _usage_since(
+    before: dict[str, int | None], after: dict[str, int | None]
+) -> dict[str, int | None]:
+    """The tokens used between two `usage()` snapshots, None where either doesn't say."""
+    return {
+        key: None if before[key] is None or after[key] is None else after[key] - before[key]
+        for key in after
+    }
+
+
+async def _call_level(call: LevelCall, prompt: str) -> FindingsResponse | ProviderError:
+    """Run one level's call, recording its tokens on `call`. Run it as its own
+    task: it resets the usage total of the context it runs in. A
+    `ProviderError` is returned, not raised, so the other levels finish."""
+    reset_usage()
+    try:
+        provider = get_provider(call.model)
+        result = await provider.generate_structured(
+            prompt, schema=FindingsResponse, effort=call.effort
         )
-    return result, digest
+        if not isinstance(result, FindingsResponse):
+            raise ProviderResponseError(
+                f"expected a FindingsResponse from generate_structured, got {type(result).__name__}"
+            )
+        return result
+    except ProviderError as exc:
+        return exc
+    finally:
+        call.usage = usage()

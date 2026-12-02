@@ -1,0 +1,200 @@
+"""Route each changed file to a review level, with no model call (ADR 0014)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from marginal.config.schema import LevelRule, ModelSpec, ReviewLevels
+from marginal.graph import ChangedDefinition, SymbolGraph
+from marginal.review.render import is_ignored
+
+LIGHT, STANDARD, DEEP = "light", "standard", "deep"
+_RANK = {LIGHT: 0, STANDARD: 1, DEEP: 2}
+
+
+@dataclass(frozen=True)
+class Route:
+    filename: str
+    level: str
+    reason: str
+
+
+def route_files(
+    files: list[dict[str, object]],
+    levels: ReviewLevels,
+    graph: SymbolGraph | None,
+    changed: list[ChangedDefinition],
+) -> list[Route]:
+    """Each of `files`' level and why, in `files`' order.
+
+    `deep`'s rules are checked first, then `light`'s; a level applies when
+    any of its rules matches, and a rule matches when all its conditions
+    hold. Anything else is `standard`. Files linked by a call then share the
+    higher of their levels. `graph` is the code graph (None when it's off or
+    failed to build) and `changed` the definitions the diff touches, with
+    their out-of-diff callers.
+    """
+    names = [str(f["filename"]) for f in files]
+    called_from_outside = {d.definition.file for d in changed if d.callers}
+    routes = {str(f["filename"]): _route(f, levels, called_from_outside) for f in files}
+    links = _links(graph, changed, set(names))
+    # Levels only go up, so this ends; repeating lets a chain a -> b -> c
+    # all reach the highest level.
+    moved = True
+    while moved:
+        moved = False
+        for a, b in links:
+            high, low = sorted((routes[a], routes[b]), key=lambda r: _RANK[r.level], reverse=True)
+            if high.level != low.level:
+                routes[low.filename] = Route(
+                    low.filename, high.level, f"linked by a call to {high.filename}"
+                )
+                moved = True
+    return [routes[name] for name in names]
+
+
+def _route(file: dict[str, object], levels: ReviewLevels, called_from_outside: set[str]) -> Route:
+    name = str(file["filename"])
+    lines = _changed_lines(file.get("patch"))
+    for level_name, level in ((DEEP, levels.deep), (LIGHT, levels.light)):
+        if level is None:
+            continue
+        for index, rule in enumerate(level.rules):
+            if _matches(rule, name, lines, name in called_from_outside):
+                return Route(
+                    name,
+                    level_name,
+                    f"review.levels.{level_name}.rules[{index}]: {_describe(rule)}",
+                )
+    return Route(name, STANDARD, "no level rule matched")
+
+
+def _describe(rule: LevelRule) -> str:
+    parts = []
+    if rule.paths is not None:
+        parts.append("paths " + ", ".join(rule.paths))
+    if rule.max_changed_lines is not None:
+        parts.append(f"at most {rule.max_changed_lines} changed lines")
+    if rule.outside_callers:
+        parts.append("callers outside the diff")
+    return " and ".join(parts)
+
+
+def _matches(rule: LevelRule, name: str, lines: int | None, called_from_outside: bool) -> bool:
+    """Whether every condition `rule` sets holds. A file with no diff (binary,
+    or too big for GitHub to send) has no line count, so `max_changed_lines`
+    never holds for it."""
+    if rule.paths is not None and not is_ignored(name, rule.paths):
+        return False
+    if rule.max_changed_lines is not None and (lines is None or lines > rule.max_changed_lines):
+        return False
+    return not (rule.outside_callers and not called_from_outside)
+
+
+def _changed_lines(patch: object) -> int | None:
+    if not patch:
+        return None
+    lines = str(patch).splitlines()
+    # Only hunk lines count: a removed `---` line is a change, not a file header.
+    start = next((i for i, line in enumerate(lines) if line.startswith("@@")), len(lines))
+    return sum(1 for line in lines[start:] if line.startswith(("+", "-")))
+
+
+def _links(
+    graph: SymbolGraph | None, changed: list[ChangedDefinition], names: set[str]
+) -> set[tuple[str, str]]:
+    """Pairs of changed files where one calls a definition the diff changes in the other."""
+    if graph is None:
+        return set()
+    return {
+        (site.file, d.definition.file)
+        for d in changed
+        for site in graph.callers.get(d.definition.qualified_name, [])
+        if site.file in names and site.file != d.definition.file
+    }
+
+
+@dataclass
+class LevelCall:
+    """One model call of a review: a level's files, and once it ran, what it used."""
+
+    level: str
+    model: ModelSpec
+    effort: str | None
+    files: list[dict[str, object]]
+    routes: list[Route] = field(default_factory=list)
+    usage: dict[str, int | None] | None = None
+    # Set on a level whose call failed; its files went to `models.reviewer`.
+    error: str | None = None
+    # The level whose files this call reviewed after that level's call failed.
+    fallback_for: str | None = None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "level": self.level,
+            "provider": self.model.provider,
+            "model": self.model.model,
+            "effort": self.effort,
+            "files": [str(f["filename"]) for f in self.files],
+            "input_tokens": (self.usage or {}).get("input_tokens"),
+            "output_tokens": (self.usage or {}).get("output_tokens"),
+            # Why each file got this level; empty when no levels are set.
+            **({"why": {r.filename: r.reason for r in self.routes}} if self.routes else {}),
+            **({"error": self.error} if self.error else {}),
+            **({"fallback_for": self.fallback_for} if self.fallback_for else {}),
+        }
+
+
+def level_calls(
+    files: list[dict[str, object]],
+    levels: ReviewLevels,
+    models: dict[str, ModelSpec],
+    graph: SymbolGraph | None,
+    changed: list[ChangedDefinition],
+) -> list[LevelCall]:
+    """One call per level that has files, deepest first, or a single
+    `standard` call with every file when no level is set."""
+    reviewer = models["reviewer"]
+    if levels.light is None and levels.deep is None:
+        return [LevelCall(STANDARD, reviewer, None, files)]
+    routes = {r.filename: r for r in route_files(files, levels, graph, changed)}
+    calls = []
+    for level, setting in ((DEEP, levels.deep), (STANDARD, None), (LIGHT, levels.light)):
+        group = [f for f in files if routes[str(f["filename"])].level == level]
+        if not group:
+            continue
+        model = reviewer if setting is None else models[setting.model]
+        effort = None if setting is None else setting.effort
+        group_routes = [routes[str(f["filename"])] for f in group]
+        calls.append(LevelCall(level, model, effort, group, group_routes))
+    return calls
+
+
+def level_lines(calls: list[LevelCall]) -> list[str]:
+    """Which model and effort reviewed which files, collapsed behind a
+    `<details>` block, and a line, left open, for any level whose model failed."""
+    ran = [
+        (c, f"{c.level} (for {c.fallback_for})" if c.fallback_for else c.level)
+        for c in calls
+        if c.error is None
+    ]
+    counts = " · ".join(f"{label} {len(c.files)}" for c, label in ran)
+    lines = ["", "<details>", f"<summary>Review levels: {counts}</summary>", ""]
+    for c, label in ran:
+        effort = f", {c.effort} effort" if c.effort else ""
+        lines += [
+            f"- {_ICON[c.level]} **{label}**: {c.model.provider} / {c.model.model}{effort}",
+            "  - " + ", ".join(f"`{f['filename']}`" for f in c.files),
+        ]
+    lines += ["", "</details>"]
+    for c in calls:
+        if c.error is not None:
+            lines += [
+                "",
+                f"⚠️ review.levels.{c.level} ({c.model.provider} / {c.model.model}) failed, so "
+                f"its {len(c.files)} file(s) were reviewed by models.reviewer: {c.error}",
+            ]
+    return lines
+
+
+_ICON = {DEEP: "🔴", STANDARD: "🟡", LIGHT: "🟢"}
