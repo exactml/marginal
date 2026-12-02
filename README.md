@@ -263,7 +263,7 @@ _marginal is under active, in-the-open development. Jump into [Issues](https://g
 | `marginal review --local origin/main` | Reviews your unpushed work (local commits and uncommitted changes) with git alone, against the config a PR from this branch would get. Prints only. |
 | `marginal review ... --provider claude-code` | Runs the review on your Claude Code subscription instead of an API key, for this run only. |
 | `marginal compact --repo owner/name --pr 12 --comment` | Re-checks marginal's open findings against the latest code and resolves the ones that are fixed. `review --comment` already does this on every later push. |
-| `marginal stats --repo owner/name --days 30` | Sums up what happened to marginal's findings on the PRs it reviewed in the window: PRs and model reviews, findings by severity, and how many were fixed (resolved by its re-check), dismissed (closed on a person's reply, or resolved by hand) or are still open. `--format json` adds a per-PR breakdown. Read-only, no model call. |
+| `marginal stats --repo owner/name --days 30` | Sums up what happened to marginal's findings on the PRs it reviewed in the window: PRs and model reviews, findings by severity, how many were fixed (resolved by its re-check), dismissed (closed on a person's reply, or resolved by hand) or are still open, and what the reviews cost by model and effort. `--format json` adds a per-PR breakdown. Read-only, no model call. |
 | `marginal findings --repo owner/name --pr 12 --format json` | Lists marginal's findings still open on the PR, most serious first, with each comment's id, file, line, message, trigger and assumptions: the input a coding agent needs to fix or answer them. Read-only, no model call. |
 | `marginal propose --repo owner/name --pr 12 --comment` | With `proposals.enabled: true`, on a merged PR, posts one comment with the knowledge it proposes: dependencies, owners and releases, with each dependency's version range and the reason its line gives, plus business rules and decisions from maintainer replies and the review. These are candidates for the team to review, not knowledge yet. With `permissions.write.push: true`, it also adds each rule and decision as a file to one rolling knowledge PR (see [Accepted knowledge](#accepted-knowledge)). On an open PR it prints a preview. No model call. |
 | `marginal doctor` | Checks config, credentials, and GitHub access without calling a model. |
@@ -341,6 +341,7 @@ models:
   reviewer:
     provider: anthropic   # or: openai, ollama
     model: claude-opus-5-5
+    # price: {input: 3.2, output: 16.0}  # USD per million tokens, overrides the list price
 
 policies:        # rules the review checks the diff against
   - .marginal/policies/security.md
@@ -415,7 +416,20 @@ With the config above:
 
 Each file is reviewed once, with one model call per level that has files, run at the same time. Files where one calls a definition the other changes share the higher level. One `max_comments` limit, one `max_prompt_tokens` budget (every level's prompt counts) and one verdict cover the whole PR. If a level's model fails (a typo in its name, a missing key), its files are reviewed by `models.reviewer` and the summary says so. `--provider` and `--model` turn levels off for that run.
 
-The summary names the model and effort that reviewed each group, and `--format json` lists each file's level with the rule that decided it, and tokens per level (`levels`), so cost can be broken down by model and effort. `effort` reaches Anthropic models only for now. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
+The summary names the model and effort that reviewed each group, and `--format json` lists each file's level with the rule that decided it, and tokens and cost per level (`levels`). `effort` reaches Anthropic models only for now. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
+
+### Review cost
+
+Each summary ends with what marginal's reviews of the PR have cost so far, and what the latest review cost, collapsed, with a line per provider, model and effort:
+
+```
+▶ Cost so far: $0.71 over 8 model calls · latest review: $0.09 over 2 model calls
+  - anthropic / claude-opus-5-5, high effort: $0.35 (2 calls)
+  - anthropic / claude-opus-5-5: $0.36 (5 calls)
+  - openai / gpt-5-mini: $0.0060 (1 call)
+```
+
+Every model call counts: each level, and the re-check of earlier findings. A push that posts nothing still adds its calls: the newest summary's footer is updated in place, and its "latest review" is that push. Cache reads and writes are priced at their own rates, and a long prompt at its tier. Prices come from Pydantic's [genai-prices](https://github.com/pydantic/genai-prices) data, bundled with the package: a review makes no network call for them, and new prices arrive with a new genai-prices version. For a negotiated rate, a model newer than that data, or a model you host, set `models.<role>.price` (USD per million tokens; a cache price you leave out is charged at `input`). A model with no price shows as "price unknown", never as $0. The tokens are kept with the dollars, in a hidden marker in the summary, so the cost can be worked out again; `--format json` reports `cost_usd` per level and in total, and `marginal stats` sums it across PRs by model and effort.
 
 ### Policies
 

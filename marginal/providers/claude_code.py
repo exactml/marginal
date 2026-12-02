@@ -13,7 +13,12 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from marginal.providers.base import ModelProvider, record_usage, retry_once_on_validation_error
+from marginal.providers.base import (
+    ModelProvider,
+    anthropic_usage,
+    record_usage,
+    retry_once_on_validation_error,
+)
 from marginal.providers.errors import MissingCredentialsError, ProviderAPIError
 
 TIMEOUT_SECONDS = 600
@@ -79,14 +84,8 @@ class ClaudeCodeProvider(ModelProvider):
         self._model = model
         self._executable = executable
 
-    def _usage(self, response: object) -> tuple[int | None, int | None]:
-        usage = response.get("usage") or {}
-        if usage.get("input_tokens") is None:
-            return None, usage.get("output_tokens")
-        # `claude` caches the prompt, and cached tokens are still prompt tokens.
-        cached = ("cache_creation_input_tokens", "cache_read_input_tokens")
-        input_tokens = usage["input_tokens"] + sum(usage.get(key) or 0 for key in cached)
-        return input_tokens, usage.get("output_tokens")
+    def _usage(self, response: object) -> dict[str, int | None]:
+        return anthropic_usage(response.get("usage") or {})
 
     async def _run(self, prompt: str, *flags: str) -> dict:
         env = {
@@ -157,7 +156,7 @@ class ClaudeCodeProvider(ModelProvider):
                     f"the {self._name!r} provider: {message} -- run `claude` and sign in"
                 )
             raise ProviderAPIError(self._name, message)
-        record_usage(*self._usage(response))
+        record_usage(self._usage(response))
         return _without_injected_emails(response, prompt)
 
     async def generate(self, prompt: str, **kwargs: object) -> str:

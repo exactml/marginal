@@ -6,7 +6,8 @@ import pytest
 
 from marginal.cli import main
 from marginal.cli.compact import DISMISSED_SUFFIX, _resolution
-from marginal.cli.stats import finding_outcomes
+from marginal.cli.stats import _cost, finding_outcomes
+from marginal.review.cost import with_cost
 from marginal.review.dedup import fingerprint_marker
 from marginal.review.render import calls_marker
 from marginal.review.replies import RESOLVED_MARKER
@@ -122,8 +123,10 @@ def test_stats_sums_up_the_prs_marginal_reviewed_in_the_window(client, capsys):
             "fixed": 1,
             "dismissed": 0,
             "open": 2,
+            "cost_usd": None,  # reviewed before marginal recorded cost
         }
     ]
+    assert result["cost"]["prs"] == 0
     # Pages on, and stops at the first PR older than the window: PR 3 is never read.
     assert [c.args[0] for c in client.list_reviews.call_args_list] == [1, 2]
     assert [c.args[0] for c in client.list_recent_pull_requests.call_args_list] == [1, 2]
@@ -139,6 +142,39 @@ def test_stats_text_summary(client, capsys):
         "PRs reviewed: 1 · model reviews: 3 (3.0 per PR)",
         "Findings: 3 posted · 🔴 0 🟠 1 🟡 0 ⚪ 1 · 🟣 1 pre-existing",
         "Outcome: 1 fixed (33%) · 0 dismissed (0%) · 2 open (67%)",
+    ]
+
+
+def test_stats_breaks_the_cost_down_by_model_and_effort(client, capsys):
+    _github(client)
+    opus = {"input_tokens": 9, "output_tokens": 1}
+    client.list_reviews.side_effect = lambda n: [
+        {
+            "body": with_cost(
+                f"{_SUMMARY}\n{calls_marker(3)}",
+                {
+                    "anthropic:claude-opus-5-5:high": {"calls": 2, **opus, "usd": 0.30},
+                    "anthropic:claude-haiku-5-5:low": {"calls": 3, **opus, "usd": 0.006},
+                    "ollama:qwen3:-": {"calls": 1, **opus, "usd": None},
+                },
+            ),
+            "user": _BOT,
+        }
+    ]
+
+    main(["stats", "--repo", "acme/widgets", "--format", "json"])
+    # A PR with an unpriced call has no cost of its own, as in `review --format json`.
+    assert [pr["cost_usd"] for pr in json.loads(capsys.readouterr().out)["prs"]] == [None, None]
+
+    main(["stats", "--repo", "acme/widgets"])
+
+    lines = capsys.readouterr().out.splitlines()
+    # PRs 1 and 2 both report it; each has an unpriced call, so no per-PR average.
+    assert lines[2:6] == [
+        "Cost: $0.61 over 2 PRs · 2 calls not priced",
+        "  anthropic / claude-opus-5-5, high effort: $0.60 · 4 calls",
+        "  anthropic / claude-haiku-5-5, low effort: $0.0120 · 6 calls",
+        "  ollama / qwen3: price unknown · 2 calls",
     ]
 
 
@@ -187,3 +223,17 @@ def test_stats_rejects_a_window_under_one_day(days, capsys):
         main(["stats", "--repo", "acme/widgets", "--days", days])
 
     assert "must be at least 1" in capsys.readouterr().err
+
+
+def test_the_cost_per_pr_averages_only_prs_whose_calls_all_have_a_price():
+    priced = {"anthropic:claude-opus-5-5:-": {"calls": 1, "usd": 0.40}}
+    local = {"ollama:qwen3:-": {"calls": 1, "usd": None}}
+
+    cost = _cost([{"usage": priced}, {"usage": local}, {"usage": {}}])
+
+    assert (cost["usd"], cost["prs"], cost["usd_per_pr"], cost["unpriced_calls"]) == (
+        0.40,
+        2,
+        0.40,
+        1,
+    )

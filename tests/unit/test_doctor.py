@@ -247,7 +247,10 @@ def test_a_model_marginal_doesnt_know_is_noted(repo, tmp_path, capsys):
     assert main(["doctor"]) == 0
 
     out = capsys.readouterr().out
-    assert "- models.reviewer: 'claude-opsu-5-5' isn't a anthropic model marginal knows" in out
+    assert (
+        "- models.reviewer: 'claude-opsu-5-5' isn't a anthropic model marginal has a price for"
+        in out
+    )
     assert "→ check the spelling" in out
 
 

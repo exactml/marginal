@@ -50,9 +50,9 @@ class ModelProvider(ABC):
         """Stream a text completion for `prompt` as it's generated."""
 
     @abstractmethod
-    def _usage(self, response: object) -> tuple[int | None, int | None]:
-        """`(input_tokens, output_tokens)` from an SDK response, None where it
-        doesn't say."""
+    def _usage(self, response: object) -> dict[str, int | None]:
+        """The tokens an SDK response used, keyed as in `USAGE_KEYS`; None
+        where it doesn't say."""
 
     @contextmanager
     def _api_errors(self) -> Iterator[None]:
@@ -66,7 +66,7 @@ class ModelProvider(ABC):
         """Await one SDK call and record the tokens its response used."""
         with self._api_errors():
             response = await request
-        record_usage(*self._usage(response))
+        record_usage(self._usage(response))
         return response
 
 
@@ -90,6 +90,19 @@ async def retry_once_on_validation_error(
     ) from validation_error
 
 
+# The tokens a model call used, keyed as Pydantic's genai-prices counts them:
+# `input_tokens` is the whole prompt, cache reads and writes included; the
+# cache counts say how much of it was priced at a cache rate, and
+# `cache_write_1h_tokens` how much of `cache_write_tokens` is kept for an hour.
+# `output_tokens` includes thinking.
+USAGE_KEYS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "cache_write_1h_tokens",
+)
+
 # Tokens summed over every model call since the last `reset_usage()`. A count
 # stays None once any call didn't report it (e.g. an Ollama server that omits
 # usage), since a partial sum would understate the cost. Held in a context
@@ -98,25 +111,51 @@ async def retry_once_on_validation_error(
 _usage: ContextVar[dict[str, int | None]] = ContextVar("marginal_usage")
 
 
+def _zero() -> dict[str, int | None]:
+    return dict.fromkeys(USAGE_KEYS, 0)
+
+
 def _totals() -> dict[str, int | None]:
     totals = _usage.get(None)
     if totals is None:
-        totals = {"input_tokens": 0, "output_tokens": 0}
+        totals = _zero()
         _usage.set(totals)
     return totals
 
 
 def reset_usage() -> None:
-    _usage.set({"input_tokens": 0, "output_tokens": 0})
+    _usage.set(_zero())
 
 
-def record_usage(input_tokens: int | None, output_tokens: int | None) -> None:
+def record_usage(call: dict[str, int | None]) -> None:
+    """Add one call's tokens to the totals. A cache count the provider
+    doesn't report is 0, but a missing input or output count makes that
+    total unknown."""
     totals = _totals()
-    for key, value in (("input_tokens", input_tokens), ("output_tokens", output_tokens)):
+    for key in USAGE_KEYS:
+        value = call.get(key, None if key in ("input_tokens", "output_tokens") else 0)
         total = totals[key]
         totals[key] = None if value is None or total is None else total + value
 
 
+def anthropic_usage(fields: dict[str, object]) -> dict[str, int | None]:
+    """The Messages API's `usage`, as a dict, keyed as in `USAGE_KEYS`. Its
+    `input_tokens` leaves out cache reads and writes, so they're added back."""
+    uncached = fields.get("input_tokens")
+    read = fields.get("cache_read_input_tokens") or 0
+    write = fields.get("cache_creation_input_tokens") or 0
+    by_span = fields.get("cache_creation") or {}
+    if not isinstance(by_span, dict):
+        by_span = vars(by_span)
+    return {
+        "input_tokens": None if uncached is None else uncached + read + write,
+        "output_tokens": fields.get("output_tokens"),
+        "cache_read_tokens": read,
+        "cache_write_tokens": write,
+        "cache_write_1h_tokens": by_span.get("ephemeral_1h_input_tokens") or 0,
+    }
+
+
 def usage() -> dict[str, int | None]:
-    """`{"input_tokens": ..., "output_tokens": ...}` since the last `reset_usage()`."""
+    """The tokens used since the last `reset_usage()`, keyed as in `USAGE_KEYS`."""
     return dict(_totals())

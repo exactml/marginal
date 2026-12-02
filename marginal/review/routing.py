@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 
 from marginal.config.schema import LevelRule, ModelSpec, ReviewLevels
 from marginal.graph import ChangedDefinition, SymbolGraph
+from marginal.providers.base import USAGE_KEYS
+from marginal.providers.pricing import call_cost
 from marginal.review.render import is_ignored
 
 LIGHT, STANDARD, DEEP = "light", "standard", "deep"
@@ -129,6 +131,10 @@ class LevelCall:
     # The level whose files this call reviewed after that level's call failed.
     fallback_for: str | None = None
 
+    def cost(self) -> float | None:
+        """USD this call cost, None before it ran or when the price is unknown."""
+        return None if self.usage is None else call_cost(self.model, self.usage)
+
     def as_dict(self) -> dict[str, object]:
         return {
             "level": self.level,
@@ -136,8 +142,8 @@ class LevelCall:
             "model": self.model.model,
             "effort": self.effort,
             "files": [str(f["filename"]) for f in self.files],
-            "input_tokens": (self.usage or {}).get("input_tokens"),
-            "output_tokens": (self.usage or {}).get("output_tokens"),
+            **{key: (self.usage or {}).get(key) for key in USAGE_KEYS},
+            "cost_usd": self.cost(),
             # Why each file got this level; empty when no levels are set.
             **({"why": {r.filename: r.reason for r in self.routes}} if self.routes else {}),
             **({"error": self.error} if self.error else {}),

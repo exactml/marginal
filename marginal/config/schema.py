@@ -197,6 +197,19 @@ class DependenciesConfig(BaseModel):
     internal: list[str] = Field(default_factory=list)
 
 
+class ModelPriceOverride(BaseModel):
+    """USD per million tokens, for a model whose list price doesn't apply: a
+    negotiated rate, a model newer than marginal's price data, or one the
+    team hosts. A cache price left out is charged at `input`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input: float = Field(ge=0)
+    output: float = Field(ge=0)
+    cache_read: float | None = Field(default=None, ge=0)
+    cache_write: float | None = Field(default=None, ge=0)
+
+
 class ModelSpec(BaseModel):
     """A single model role assignment, parsed structurally only."""
 
@@ -205,6 +218,7 @@ class ModelSpec(BaseModel):
     provider: str = Field(min_length=1)
     model: str = Field(min_length=1)
     base_url: str | None = None
+    price: ModelPriceOverride | None = None
 
 
 class PermissionsRead(BaseModel):

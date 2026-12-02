@@ -46,6 +46,8 @@ from marginal.providers.base import record_usage, reset_usage, usage
 from marginal.providers.errors import MissingCredentialsError, ProviderError, ProviderResponseError
 from marginal.providers.factory import get_provider
 from marginal.review import Finding
+from marginal.review.cost import Totals, run_totals, total_usd, usage_in, with_cost
+from marginal.review.cost import add as add_cost
 from marginal.review.dedup import (
     current_fingerprints,
     fingerprint_marker,
@@ -477,6 +479,12 @@ def run_review(
             recheck = LevelCall(
                 "recheck", reviewer_model, "low", [], usage=_usage_since(before, usage())
             )
+        # The PR's cost so far is in the summary with the highest model-call
+        # count: the count is a running total (each run writes the highest
+        # count + 1), always written in the same edit as the cost.
+        latest = max(reversed([r.get("body") for r in summaries]), key=calls_in, default=None)
+        this_run = run_totals(calls_by_level + ([recheck] if recheck else []))
+        cost_so_far = add_cost(usage_in(latest), this_run)
         try:
             comment_posted, already_reviewed, in_body = _post_review(
                 client,
@@ -494,6 +502,8 @@ def run_review(
                 knowledge=knowledge,
                 prompt_hash=reviewed_hash,
                 fixed_ids=fixed_ids,
+                cost_so_far=cost_so_far,
+                this_run=this_run,
             )
         except GitHubError as exc:
             print(f"marginal review: {exc}", file=sys.stderr)
@@ -530,6 +540,9 @@ def run_review(
         # Summed over every model call above: findings, its retry, the re-check.
         model = f"{reviewer_model.provider}:{reviewer_model.model}" if reviewer_model else None
         result["usage"] = {"model": model, **usage()}
+        # None when a call has no price: a partial sum would understate it.
+        spent, unpriced = total_usd(run_totals(calls_by_level + ([recheck] if recheck else [])))
+        result["cost_usd"] = None if unpriced else spent
         # The same calls by model and effort, so a cost can be broken down.
         result["levels"] = [call.as_dict() for call in calls_by_level] + (
             [recheck.as_dict()] if recheck is not None else []
@@ -750,6 +763,8 @@ def _post_review(
     knowledge: list[Knowledge] | None = None,
     prompt_hash: str | None = None,
     fixed_ids: set[object] | None = None,
+    cost_so_far: Totals | None = None,
+    this_run: Totals | None = None,
 ) -> tuple[bool, bool, list[OpenFinding]]:
     """Post the review, leaving out findings already posted on this PR.
 
@@ -759,7 +774,9 @@ def _post_review(
     thread (posted in the summary body, now or earlier), which the summary
     records for the verdict. A finding resolved as fixed (`fixed_ids`, by
     this run's re-check, or by an earlier one) no longer counts as posted; a
-    dismissed one still does. Raises `GitHubError`.
+    dismissed one still does. `cost_so_far`, the PR's model calls with this
+    run's, goes in the summary's cost footer,
+    with `this_run`'s share. Raises `GitHubError`.
     """
     # Read just before posting: the model call can take a while, and a run
     # that overlapped this one may have posted since.
@@ -806,7 +823,16 @@ def _post_review(
             file=sys.stderr,
         )
         if calls:
-            _record_calls(client, pr_number, summaries, calls, prompt_hash, in_body)
+            _record_calls(
+                client,
+                pr_number,
+                summaries,
+                calls,
+                prompt_hash,
+                in_body,
+                cost_so_far or {},
+                this_run,
+            )
         return False, already_reviewed, in_body
     verdict = verdict_line(new_findings, already_posted=len(findings) - len(new_findings))
     body = "\n".join(
@@ -826,6 +852,7 @@ def _post_review(
     )
     if calls:
         body = with_body_marker(body, in_body)
+    body = with_cost(body, cost_so_far or {}, this_run)
     client.create_review(
         pr_number,
         body,
@@ -844,10 +871,12 @@ def _record_calls(
     calls: int,
     digest: str | None,
     in_body: list[OpenFinding],
+    cost_so_far: Totals,
+    this_run: Totals | None = None,
 ) -> None:
-    """Write the model-review count, and the reviewed prompt's hash, into
-    marginal's newest summary this token can edit, for a run that posted
-    nothing; one a writer posted with their own token can't be. Best-effort:
+    """Write the model-review count, the reviewed prompt's hash and the PR's
+    cost so far into marginal's newest summary this token can edit, for a run
+    that posted nothing; one a writer posted with their own token can't be. Best-effort:
     if none can, the limit only counts low and the next same push reviews again."""
     error: GitHubError | None = None
     for review in reversed(summaries):
@@ -857,11 +886,15 @@ def _record_calls(
             client.update_review(
                 pr_number,
                 int(review["id"]),
-                with_body_marker(
-                    with_prompt_marker(
-                        with_calls_marker(str(review.get("body") or ""), calls), digest
+                with_cost(
+                    with_body_marker(
+                        with_prompt_marker(
+                            with_calls_marker(str(review.get("body") or ""), calls), digest
+                        ),
+                        in_body,
                     ),
-                    in_body,
+                    cost_so_far,
+                    this_run,
                 ),
             )
             return
@@ -1171,7 +1204,7 @@ async def _generate_findings(
         await asyncio.gather(*(_call_level(c, p) for c, p in zip(calls, prompts, strict=True)))
     )
     for call in calls:
-        record_usage(call.usage["input_tokens"], call.usage["output_tokens"])
+        record_usage(call.usage)
     # A failed standard call fails the review: don't pay for fallbacks first.
     for call, outcome in zip(calls, outcomes, strict=True):
         if call.level == STANDARD and isinstance(outcome, ProviderError):
@@ -1191,7 +1224,7 @@ async def _generate_findings(
         *(_call_level(f, p) for f, (_, p) in zip(fallbacks, failed, strict=True))
     )
     for call in fallbacks:
-        record_usage(call.usage["input_tokens"], call.usage["output_tokens"])
+        record_usage(call.usage)
     calls.extend(fallbacks)
     findings: list[Finding] = []
     found_knowledge: list[Knowledge] = []

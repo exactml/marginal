@@ -17,6 +17,7 @@ from marginal.cli.propose import trusted_author
 from marginal.config.schema import PermissionsConfig
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
+from marginal.review.cost import Totals, add, label, money, total_usd, usage_in
 from marginal.review.render import SEVERITY_EMOJI, calls_in, is_review_summary
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 
@@ -106,7 +107,38 @@ def summarize(repo: str, days: int, prs: list[dict[str, object]]) -> dict[str, o
             **{o: outcomes[o] for o in OUTCOMES},
             **{f"{o}_rate": round(outcomes[o] / posted, 2) if posted else None for o in OUTCOMES},
         },
-        "prs": [{k: v for k, v in pr.items() if k != "severities"} for pr in prs],
+        "cost": _cost(prs),
+        "prs": [
+            {k: v for k, v in pr.items() if k not in ("severities", "usage")}
+            | {"cost_usd": _pr_cost(pr["usage"])}
+            for pr in prs
+        ],
+    }
+
+
+def _pr_cost(totals: Totals) -> float | None:
+    """A PR's cost, or None when it has no totals or a call has no price,
+    as in `review --format json`: a partial sum would understate it."""
+    usd, unpriced = total_usd(totals)
+    return None if not totals or unpriced else usd
+
+
+def _cost(prs: list[dict[str, object]]) -> dict[str, object]:
+    """What the reviews cost, by provider, model and effort. PRs reviewed
+    before marginal recorded cost have no totals and are left out."""
+    totals: Totals = {}
+    for pr in prs:
+        totals = add(totals, pr["usage"])
+    usd, unpriced = total_usd(totals)
+    # Averaged over the PRs whose every call has a price, so a PR reviewed on
+    # an unpriced model doesn't pull the average down.
+    known = [c for c in (_pr_cost(pr["usage"]) for pr in prs) if c is not None]
+    return {
+        "usd": round(usd, 4),
+        "prs": sum(1 for pr in prs if pr["usage"]),
+        "usd_per_pr": round(sum(known) / len(known), 4) if known else None,
+        "unpriced_calls": unpriced,
+        "by_model": totals,
     }
 
 
@@ -126,6 +158,8 @@ def _pr_stats(
         client.list_review_comments(number), client.list_review_threads(number), trusted
     )
     counts = Counter(outcome for _, outcome in outcomes)
+    # The highest running count marks the summary with the newest cost.
+    latest = max(reversed(summaries), key=calls_in)
     return {
         "number": number,
         "title": pr.get("title"),
@@ -135,6 +169,7 @@ def _pr_stats(
         "findings": len(outcomes),
         **{o: counts[o] for o in OUTCOMES},
         "severities": [s for s, _ in outcomes],
+        "usage": usage_in(latest),
     }
 
 
@@ -156,6 +191,7 @@ def _text(result: dict[str, object]) -> list[str]:
         f"PRs reviewed: {result['prs_reviewed']} · model reviews: {result['model_reviews']}"
         + (f" ({result['reviews_per_pr']} per PR)" if result["reviews_per_pr"] else ""),
     ]
+    lines += _cost_text(result["cost"])
     if not findings["posted"]:
         return [*lines, "Findings: none posted"]
     by_severity = " ".join(
@@ -163,6 +199,22 @@ def _text(result: dict[str, object]) -> list[str]:
     ) + (f" · 🟣 {findings['pre_existing']} pre-existing" if findings["pre_existing"] else "")
     outcome = " · ".join(f"{findings[o]} {o} ({findings[f'{o}_rate']:.0%})" for o in OUTCOMES)
     return [*lines, f"Findings: {findings['posted']} posted · {by_severity}", f"Outcome: {outcome}"]
+
+
+def _cost_text(cost: dict[str, object]) -> list[str]:
+    if not cost["prs"]:
+        return []
+    per_pr = cost["usd_per_pr"]
+    lines = [
+        f"Cost: {money(cost['usd'])} over {cost['prs']} PRs"
+        + (f" ({money(per_pr)} per PR)" if per_pr is not None else "")
+        + (f" · {cost['unpriced_calls']} calls not priced" if cost["unpriced_calls"] else "")
+    ]
+    by_model = sorted(cost["by_model"].items(), key=lambda kv: -(kv[1].get("usd") or 0))
+    for key, entry in by_model:
+        price = "price unknown" if entry.get("usd") is None else money(entry["usd"])
+        lines.append(f"  {label(key)}: {price} · {entry.get('calls') or 0} calls")
+    return lines
 
 
 def _parse_time(value: object) -> datetime:

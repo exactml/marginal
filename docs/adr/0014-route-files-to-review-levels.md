@@ -132,9 +132,9 @@ it. It adds, still with no model call:
   that a `light` level on a cheaper model cuts the cost of small non-code
   changes.
 - **A model name marginal doesn't know:** an Anthropic or OpenAI model that
-  isn't in marginal's price list is flagged, since it's most often a typo.
-  A model newer than the list also shows up here; the review still runs, but
-  its cost can't be shown.
+  genai-prices has no price for is flagged, since it's most often a typo.
+  A model newer than that data also shows up here; the review still runs,
+  and its cost shows once `models.<role>.price` is set.
 - **Levels the wrong way round:** `light` on a model that costs more than
   `models.reviewer` (say Fable for `light`, Opus for `standard`), `deep` on
   one that costs less (Haiku for `deep`), or `light` at a higher effort than
@@ -146,12 +146,11 @@ it. It adds, still with no model call:
 
 ### Cost, broken down by model and effort
 
-Today marginal doesn't post a review's cost on the PR or in `marginal stats`;
-only `--format json` reports usage, as one total for one model. With levels,
-one total would hide what each level costs. So `--format json` reports usage
-**per level**: level, provider, model, effort, files, input and output tokens.
-When cost is shown on the PR or in `marginal stats` (#164), it breaks down
-the same way, by model and effort, never as one number.
+With levels, one total would hide what each level costs. So `--format json`
+reports usage **per level**: level, provider, model, effort, files, tokens
+and cost. The PR's summary footer and `marginal stats` (#164) break the
+cost down the same way, by provider, model and effort, never as one number.
+Prices come from Pydantic's genai-prices data, or `models.<role>.price`.
 
 ## Per-review cost
 

@@ -159,6 +159,8 @@ MODELS_HELP = """\
 # e.g.:
 #   reviewer: {provider: anthropic, model: <model id>}  # or: openai, ollama, claude-code
 #   light_reviewer: {provider: anthropic, model: <a cheaper model id>}
+# A model's cost uses its list price; to override it (USD per million tokens):
+#   reviewer: {provider: ollama, model: <model id>, price: {input: 0, output: 0}}
 """
 
 

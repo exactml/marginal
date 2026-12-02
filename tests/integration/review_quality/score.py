@@ -22,7 +22,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from marginal.providers.pricing import price_for
+from marginal.config.schema import ModelSpec
+from marginal.providers.pricing import call_cost
 from marginal.review import Severity
 
 HERE = Path(__file__).parent
@@ -216,11 +217,10 @@ def review_cost(usage: dict | None) -> float | None:
     """The review's cost in USD, or None when the model or a token count is
     unknown -- a missing price is never guessed."""
     usage = usage or {}
-    price = price_for(usage.get("model") or "")
-    tokens_in, tokens_out = usage.get("input_tokens"), usage.get("output_tokens")
-    if price is None or tokens_in is None or tokens_out is None:
+    provider, _, model = (usage.get("model") or "").partition(":")
+    if not model:
         return None
-    return (tokens_in * price.input + tokens_out * price.output) / 1_000_000
+    return call_cost(ModelSpec(provider=provider, model=model), usage)
 
 
 def _first_line(finding: dict) -> int | None:
@@ -308,7 +308,11 @@ def score_review(case: Case, review: dict) -> dict:
         else 0,
         **_score_knowledge(case, review.get("knowledge")),
         "seconds": review["seconds"],
-        "cost_usd": review_cost(review.get("usage")),
+        # marginal reports its own cost, every level and re-check included;
+        # other tools and older runs report tokens for one model.
+        "cost_usd": review["cost_usd"]
+        if "cost_usd" in review
+        else review_cost(review.get("usage")),
     }
 
 

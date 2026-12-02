@@ -25,12 +25,14 @@ from marginal.github.errors import (
     PermissionDeniedError,
 )
 from marginal.graph import CallSite, ChangedDefinition, Definition
+from marginal.providers.base import record_usage
 from marginal.providers.errors import (
     MissingCredentialsError,
     ProviderAPIError,
     ProviderResponseError,
 )
 from marginal.review import Checks, Evidence, Finding, Severity
+from marginal.review.cost import usage_in, with_cost
 from marginal.review.dedup import (
     finding_fingerprint,
     fingerprint_marker,
@@ -1403,6 +1405,57 @@ def test_review_that_posts_nothing_still_counts_toward_the_review_limit(
     )
 
 
+def test_a_review_adds_its_cost_to_the_prs_cost_so_far(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    """Each run adds its calls to the totals in marginal's newest summary, so
+    the footer shows what the PR's reviews cost so far, by model and effort."""
+    earlier = {"anthropic:claude-3-5-sonnet:-": {"calls": 1, **_USAGE, "usd": 0.10}}
+    reviews = [
+        {
+            "id": 7,
+            "body": with_cost(f"{REVIEW_HEADING}\n\nfirst\n{calls_marker(1)}", earlier),
+            "user": _BOT,
+        }
+    ]
+
+    async def review(*args, **kwargs):
+        # Claude 3.5 Sonnet: $3 in, $15 out per million tokens, so $4.50.
+        record_usage({"input_tokens": 1_000_000, "output_tokens": 100_000})
+        return FindingsResponse(findings=[])
+
+    monkeypatch.chdir(tmp_path)
+    _write_reviewer_config(tmp_path)
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = [{"filename": "a.py", "patch": "+x"}]
+    client.list_review_comments.return_value = []
+    client.list_reviews.return_value = reviews
+    mock_provider.return_value.generate_structured = AsyncMock(side_effect=review)
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
+
+    body = client.update_review.call_args.args[2]
+    totals = usage_in(body)["anthropic:claude-3-5-sonnet:-"]
+    assert totals["calls"] == 2
+    assert totals["input_tokens"] == 1_000_000
+    assert totals["usd"] == pytest.approx(4.60)
+    assert body.count("Cost so far") == 1
+    # A run that posted nothing still shows what it cost, beside the PR's total.
+    summary = "Cost so far: $4.60 over 2 model calls · latest review: $4.50 over 1 model call"
+    assert f"<summary>{summary}</summary>" in body
+    assert "- anthropic / claude-3-5-sonnet: $4.60 (2 calls)" in body
+
+
+_USAGE = {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "cache_write_1h_tokens": 0,
+}
+
+
 def test_review_limit_counts_model_reviews_that_posted_nothing(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
@@ -2394,7 +2447,15 @@ def test_review_format_json_prints_parseable_json_with_pr_metadata(
         "comment_posted": False,
         "prompt_over_budget": False,
         # No reviewer configured, so no model call.
-        "usage": {"model": None, "input_tokens": 0, "output_tokens": 0},
+        "usage": {
+            "model": None,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "cache_write_1h_tokens": 0,
+        },
+        "cost_usd": 0.0,
         "levels": [],
     }
     # The markdown summary is replaced, not appended to, under --format json.
@@ -2980,7 +3041,15 @@ def test_review_of_two_commits_reviews_the_compare_diff_with_base_config(
         "redacted_files": [],
         "comment_posted": False,
         "prompt_over_budget": False,
-        "usage": {"model": "anthropic:claude-3-5-sonnet", "input_tokens": 0, "output_tokens": 0},
+        "usage": {
+            "model": "anthropic:claude-3-5-sonnet",
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "cache_write_1h_tokens": 0,
+        },
+        "cost_usd": 0.0,
         "levels": [
             {
                 "level": "standard",
@@ -2990,6 +3059,10 @@ def test_review_of_two_commits_reviews_the_compare_diff_with_base_config(
                 "files": ["marginal/retry.py"],
                 "input_tokens": 0,
                 "output_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "cache_write_1h_tokens": 0,
+                "cost_usd": 0.0,
             }
         ],
     }
