@@ -1,103 +1,80 @@
-"""Model list prices, for working out what a review cost.
+"""What a model call costs: from Pydantic's genai-prices data, or from a
+price the team sets on the model in `models.<role>.price`.
 
-USD per million tokens, standard (non-batch) API rates, copied from each
-provider's pricing page. Update `LAST_UPDATED` with every change.
+genai-prices bundles its price data in the package, and marginal never asks
+it to download newer data, so a review makes no network call for prices and
+the same version always prices a call the same way. New prices arrive with a
+new genai-prices version.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from importlib.metadata import version
 
-LAST_UPDATED = "2026-10-28"
+from genai_prices import Usage, calc_price
 
-SOURCES = {
-    "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
-    "openai": "https://developers.openai.com/api/docs/pricing",
-}
+from marginal.config.schema import ModelSpec
+from marginal.providers.base import USAGE_KEYS
+
+PRICES_VERSION = version("genai-prices")
+
+# Providers whose models genai-prices lists, so an unknown model ID there is
+# most often a typo. `claude-code` uses short aliases, and Ollama serves
+# whatever the team pulls.
+LISTED_PROVIDERS = ("anthropic", "openai")
 
 
 @dataclass(frozen=True)
 class ModelPrice:
-    """USD per million tokens.
-
-    `cache_read` is a cache hit. `cache_write` maps how long a write stays
-    cached to its price; it's empty when writing to the cache costs nothing
-    beyond `input`.
-    """
+    """USD per million tokens at the short-prompt rate, enough to compare models."""
 
     input: float
     output: float
-    cache_read: float
-    cache_write: dict[str, float] = field(default_factory=dict)
 
 
-def _anthropic(
-    input: float, output: float, cache_read: float, write_5m: float, write_1h: float
-) -> ModelPrice:
-    """Anthropic keeps a cache write for 5 minutes or 1 hour."""
-    return ModelPrice(input, output, cache_read, {"5m": write_5m, "1h": write_1h})
+def price_for(spec: ModelSpec) -> ModelPrice | None:
+    """`spec`'s price, or None when neither the config nor genai-prices has one."""
+    if spec.price is not None:
+        return ModelPrice(spec.price.input, spec.price.output)
+    try:
+        listed = calc_price(
+            Usage(input_tokens=0), model_ref=spec.model, provider_id=spec.provider
+        ).model_price
+    except LookupError:
+        return None
+    return ModelPrice(_base(listed.input_mtok), _base(listed.output_mtok))
 
 
-def _openai(
-    input: float,
-    output: float,
-    cache_read: float,
-    write_30m: float | None = None,
-    write_12h: float | None = None,
-) -> ModelPrice:
-    """OpenAI lists cache write prices (30 minutes, 12 hours) for some models only."""
-    writes = {"30m": write_30m, "12h": write_12h}
-    return ModelPrice(
-        input, output, cache_read, {span: price for span, price in writes.items() if price}
-    )
+def call_cost(spec: ModelSpec, tokens: dict[str, int | None]) -> float | None:
+    """USD for `tokens` (keyed as `marginal.providers.base.USAGE_KEYS`) on
+    `spec`, or None when a token count or the price is unknown: a missing
+    price is never guessed. Long prompts are priced at their own rate."""
+    if tokens.get("input_tokens") is None or tokens.get("output_tokens") is None:
+        return None
+    counts = {key: tokens[key] for key in USAGE_KEYS if tokens.get(key)}
+    if spec.price is not None:
+        price = spec.price
+        read, write = counts.get("cache_read_tokens", 0), counts.get("cache_write_tokens", 0)
+        uncached = counts.get("input_tokens", 0) - read - write
+        return (
+            uncached * price.input
+            + read * (price.input if price.cache_read is None else price.cache_read)
+            + write * (price.input if price.cache_write is None else price.cache_write)
+            + counts.get("output_tokens", 0) * price.output
+        ) / 1_000_000
+    try:
+        return float(
+            calc_price(Usage(**counts), model_ref=spec.model, provider_id=spec.provider).total_price
+        )
+    except (LookupError, ValueError):
+        # ValueError: counts genai-prices won't price, such as more cached
+        # tokens than input. The review still runs; only its cost is unknown.
+        return None
 
 
-# shortcut: short-context rates only (Claude Haiku 5.5 prompts up to 100K
-# tokens, OpenAI prompts under 272K); add the long-context tiers when a
-# review's prompt can reach them.
-PRICES: dict[str, dict[str, ModelPrice]] = {
-    # input, output, cache read, 5m cache write, 1h cache write
-    "anthropic": {
-        "claude-fable-5-1": _anthropic(10.0, 50.0, 0.25, 12.50, 20.0),
-        "claude-fable-5": _anthropic(10.0, 50.0, 1.0, 12.50, 20.0),
-        "claude-opus-5-5": _anthropic(4.0, 20.0, 0.20, 5.0, 8.0),
-        "claude-opus-5": _anthropic(5.0, 25.0, 0.50, 6.25, 10.0),
-        "claude-opus-4-8": _anthropic(5.0, 25.0, 0.50, 6.25, 10.0),
-        "claude-opus-4-7": _anthropic(5.0, 25.0, 0.50, 6.25, 10.0),
-        "claude-opus-4-6": _anthropic(5.0, 25.0, 0.50, 6.25, 10.0),
-        "claude-opus-4-5": _anthropic(5.0, 25.0, 0.50, 6.25, 10.0),
-        "claude-sonnet-5-5": _anthropic(2.0, 10.0, 0.10, 2.50, 4.0),
-        "claude-sonnet-5": _anthropic(2.0, 10.0, 0.20, 2.50, 4.0),
-        "claude-sonnet-4-6": _anthropic(3.0, 15.0, 0.30, 3.75, 6.0),
-        "claude-sonnet-4-5": _anthropic(3.0, 15.0, 0.30, 3.75, 6.0),
-        "claude-haiku-5-5": _anthropic(0.10, 0.50, 0.01, 0.125, 0.20),
-        "claude-haiku-4-5": _anthropic(1.0, 5.0, 0.10, 1.25, 2.0),
-    },
-    # input, output, cached input, 30m cache write, 12h cache write
-    "openai": {
-        "gpt-5.6-sol": _openai(4.0, 20.0, 0.40, 5.0, 10.0),
-        "gpt-5.6-terra": _openai(2.0, 12.0, 0.20, 2.50, 5.0),
-        "gpt-5.6-luna": _openai(0.20, 1.20, 0.02, 0.25, 0.50),
-        "gpt-5.5": _openai(5.0, 30.0, 0.50),
-        "gpt-5.4": _openai(2.50, 15.0, 0.25),
-        "gpt-5.4-mini": _openai(0.75, 4.50, 0.075),
-        "gpt-5.4-nano": _openai(0.20, 1.25, 0.02),
-        "gpt-5.2": _openai(1.75, 14.0, 0.175),
-        "gpt-5.1": _openai(1.25, 10.0, 0.125),
-        "gpt-5": _openai(1.25, 10.0, 0.125),
-        "gpt-5-mini": _openai(0.25, 2.0, 0.025),
-        "gpt-5-nano": _openai(0.05, 0.40, 0.005),
-        "gpt-4.1": _openai(2.0, 8.0, 0.50),
-        "gpt-4.1-mini": _openai(0.40, 1.60, 0.10),
-        "gpt-4.1-nano": _openai(0.10, 0.40, 0.025),
-        "gpt-4o": _openai(2.50, 10.0, 1.25),
-        "gpt-4o-mini": _openai(0.15, 0.60, 0.075),
-    },
-}
-
-
-def price_for(model: str) -> ModelPrice | None:
-    """The price of `"<provider>:<model id>"`, the form a review's `usage`
-    reports, or None when it isn't listed (e.g. a local Ollama model)."""
-    provider, _, model_id = model.partition(":")
-    return PRICES.get(provider, {}).get(model_id)
+def _base(price: object) -> float:
+    """The short-prompt rate of a price that may have long-prompt tiers."""
+    if price is None:
+        return 0.0
+    return float(getattr(price, "base", price))

@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 import anthropic
 from pydantic import BaseModel
 
-from marginal.providers.base import ModelProvider, retry_once_on_validation_error
+from marginal.providers.base import ModelProvider, anthropic_usage, retry_once_on_validation_error
 from marginal.providers.credentials import require_env
 
 DEFAULT_MAX_TOKENS = 4096
@@ -153,9 +153,9 @@ class AnthropicProvider(ModelProvider):
             api_key=require_env("ANTHROPIC_API_KEY", provider="anthropic"), base_url=base_url
         )
 
-    def _usage(self, response: object) -> tuple[int | None, int | None]:
+    def _usage(self, response: object) -> dict[str, int | None]:
         usage = getattr(response, "usage", None)
-        return getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None)
+        return anthropic_usage(vars(usage) if usage is not None else {})
 
     async def generate(self, prompt: str, **kwargs: object) -> str:
         response = await self._send(

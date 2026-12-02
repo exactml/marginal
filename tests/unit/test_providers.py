@@ -713,6 +713,54 @@ async def test_ollama_errors_name_the_ollama_provider():
 # -- token usage --------------------------------------------------------
 
 
+def _tokens(input_tokens, output_tokens, **cache):
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "cache_write_1h_tokens": 0,
+    } | cache
+
+
+async def test_anthropic_usage_adds_cache_reads_and_writes_to_the_prompt():
+    client = SimpleNamespace(messages=SimpleNamespace(create=AsyncMock()))
+    response = _anthropic_tool_response({"approved": True, "reason": "ok"})
+    # The Messages API's `input_tokens` leaves out the cached part of the prompt.
+    response.usage = SimpleNamespace(
+        input_tokens=100,
+        output_tokens=10,
+        cache_read_input_tokens=2_000,
+        cache_creation_input_tokens=300,
+        cache_creation=SimpleNamespace(ephemeral_5m_input_tokens=0, ephemeral_1h_input_tokens=300),
+    )
+    client.messages.create.return_value = response
+    reset_usage()
+
+    await _anthropic_provider(client).generate_structured("review this", Verdict)
+
+    assert usage() == _tokens(
+        2_400, 10, cache_read_tokens=2_000, cache_write_tokens=300, cache_write_1h_tokens=300
+    )
+
+
+async def test_openai_usage_reads_the_cached_part_of_the_prompt():
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
+    client.chat.completions.create.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="hi"))],
+        usage=SimpleNamespace(
+            prompt_tokens=5_000,
+            completion_tokens=3,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=4_096),
+        ),
+    )
+    reset_usage()
+
+    await _openai_provider(client).generate("say hi")
+
+    assert usage() == _tokens(5_000, 3, cache_read_tokens=4_096)
+
+
 async def test_anthropic_usage_is_summed_across_a_validation_retry():
     client = SimpleNamespace(messages=SimpleNamespace(create=AsyncMock()))
     invalid = _anthropic_tool_response({"approved": "not-a-bool"})
@@ -724,7 +772,7 @@ async def test_anthropic_usage_is_summed_across_a_validation_retry():
 
     await _anthropic_provider(client).generate_structured("review this", Verdict)
 
-    assert usage() == {"input_tokens": 220, "output_tokens": 25}
+    assert usage() == _tokens(220, 25)
 
 
 async def test_openai_usage_reads_prompt_and_completion_tokens():
@@ -738,7 +786,7 @@ async def test_openai_usage_reads_prompt_and_completion_tokens():
     await _openai_provider(client).generate("say hi")
     await _openai_provider(client).generate("say hi")
 
-    assert usage() == {"input_tokens": 14, "output_tokens": 6}
+    assert usage() == _tokens(14, 6)
 
 
 async def test_usage_is_null_once_a_call_reports_none():
@@ -759,28 +807,28 @@ async def test_usage_is_null_once_a_call_reports_none():
     await provider.generate("say hi")
     await provider.generate("say hi")
 
-    assert usage() == {"input_tokens": None, "output_tokens": None}
+    assert usage() == _tokens(None, None)
 
 
 async def test_concurrent_reviews_keep_their_own_usage():
     async def review(tokens: int) -> dict[str, int | None]:
         reset_usage()
         await asyncio.sleep(0)  # let the other review record in between
-        record_usage(tokens, tokens)
+        record_usage({"input_tokens": tokens, "output_tokens": tokens})
         await asyncio.sleep(0)
         return usage()
 
     first, second = await asyncio.gather(review(5), review(7))
 
-    assert first == {"input_tokens": 5, "output_tokens": 5}
-    assert second == {"input_tokens": 7, "output_tokens": 7}
+    assert first == _tokens(5, 5)
+    assert second == _tokens(7, 7)
 
 
 def test_usage_recorded_inside_asyncio_run_reaches_the_caller():
     async def call_model() -> None:
-        record_usage(3, 2)
+        record_usage({"input_tokens": 3, "output_tokens": 2})
 
     reset_usage()
     asyncio.run(call_model())
 
-    assert usage() == {"input_tokens": 3, "output_tokens": 2}
+    assert usage() == _tokens(3, 2)

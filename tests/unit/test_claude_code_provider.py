@@ -87,7 +87,13 @@ def test_structured_review_runs_isolated_claude_on_the_subscription(tmp_path, mo
         FindingsResponse.model_json_schema()
     )
     # Cached prompt tokens count as prompt tokens.
-    assert usage() == {"input_tokens": 1003, "output_tokens": 50}
+    assert usage() == {
+        "input_tokens": 1003,
+        "output_tokens": 50,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 1000,
+        "cache_write_1h_tokens": 0,
+    }
 
 
 def test_an_invalid_answer_is_retried_once_then_fails(tmp_path):

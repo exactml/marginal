@@ -30,9 +30,15 @@ class OpenAIProvider(ModelProvider):
             api_key=require_env("OPENAI_API_KEY", provider="openai"), base_url=base_url
         )
 
-    def _usage(self, response: object) -> tuple[int | None, int | None]:
+    def _usage(self, response: object) -> dict[str, int | None]:
+        # `prompt_tokens` includes the cached ones, which OpenAI caches on its own.
         usage = getattr(response, "usage", None)
-        return getattr(usage, "prompt_tokens", None), getattr(usage, "completion_tokens", None)
+        details = getattr(usage, "prompt_tokens_details", None)
+        return {
+            "input_tokens": getattr(usage, "prompt_tokens", None),
+            "output_tokens": getattr(usage, "completion_tokens", None),
+            "cache_read_tokens": getattr(details, "cached_tokens", None) or 0,
+        }
 
     async def generate(self, prompt: str, **kwargs: object) -> str:
         response = await self._send(
