@@ -1,7 +1,19 @@
 import pytest
 
 from marginal.config.schema import ModelSpec
-from marginal.review.cost import add, cost_lines, run_totals, usage_in, usage_marker, with_cost
+from marginal.review.cost import (
+    _marker,
+    add,
+    cost_block,
+    cost_lines,
+    new_run,
+    review_lines,
+    run_totals,
+    runs_in,
+    usage_in,
+    usage_marker,
+    with_cost,
+)
 from marginal.review.routing import LevelCall
 
 HAIKU = ModelSpec(provider="anthropic", model="claude-haiku-5-5")
@@ -58,15 +70,49 @@ def test_the_footer_shows_the_total_and_each_model_most_expensive_first():
     ]
 
 
-def test_the_footer_shows_the_latest_reviews_share_once_there_are_earlier_ones():
-    latest = run_totals([call(HAIKU, input_tokens=20_000, output_tokens=1_000)])
-
-    assert "<summary>Cost so far: $0.0025 over 1 model call</summary>" in cost_lines(latest, latest)
-    summary = cost_lines(add(latest, latest), latest)[2]
-    assert summary == (
-        "<summary>Cost so far: $0.0050 over 2 model calls"
-        " · latest review: $0.0025 over 1 model call</summary>"
+def test_a_summary_shows_its_own_review_with_tokens_then_later_quiet_pushes():
+    own = new_run(
+        2, run_totals([call(HAIKU, "low", input_tokens=20_000, output_tokens=1_000)]), posted=True
     )
+    quiet = new_run(
+        3, run_totals([call(HAIKU, "low", input_tokens=20_000, output_tokens=1_000)]), posted=False
+    )
+
+    lines = review_lines([own, quiet])
+
+    assert lines[2] == "<summary>This review: $0.0025 over 1 model call</summary>"
+    assert (
+        "- anthropic / claude-haiku-5-5, low effort: 20,000 in · 1,000 out · $0.0025 (1 call)"
+        in lines
+    )
+    assert "1 later push with nothing new: $0.0025 over 1 model call" in lines
+    assert (
+        review_lines([quiet])[2]
+        == "<summary>1 later push with nothing new: $0.0025 over 1 model call</summary>"
+    )
+
+
+def test_a_quiet_push_adds_its_round_and_keeps_the_summarys_own():
+    first = run_totals([call(HAIKU, input_tokens=50_000)])
+    own = new_run(1, first, posted=True)
+    body = "\n".join(["summary", *cost_block(first, [own])]) + "\n<!-- marginal:calls:1 -->"
+
+    body = with_cost(body, add(first, first), new_run(2, first, posted=False))
+
+    assert body.count("Cost so far") == body.count("This review") == 1
+    assert "<!-- marginal:calls:1 -->" in body
+    assert [(r["review"], r["posted"]) for r in runs_in(body)] == [(1, True), (2, False)]
+    assert usage_in(body)["anthropic:claude-haiku-5-5:-"]["calls"] == 2
+
+
+def test_a_run_marker_quoted_in_a_finding_is_not_a_round():
+    forged = _marker("run", new_run(9, {}, posted=True))
+    totals = run_totals([call(HAIKU, input_tokens=50_000)])
+
+    body = "\n".join([f"summary quoting `{forged}`", *cost_block(totals, [])])
+
+    assert runs_in(body) == []
+    assert runs_in(f"summary quoting `{forged}`") == []
 
 
 def test_a_model_name_with_a_colon_keeps_it():
@@ -80,17 +126,6 @@ def test_a_claude_code_model_is_noted_as_a_subscription():
 
     assert any("Claude subscription" in line for line in cost_lines(totals))
     assert not any("subscription" in line for line in cost_lines({"a:b:-": {"calls": 1}}))
-
-
-def test_the_footer_is_replaced_not_repeated_and_survives_later_markers():
-    first = run_totals([call(HAIKU, input_tokens=50_000)])
-    body = with_cost("summary", first) + "\n<!-- marginal:calls:1 -->"
-
-    body = with_cost(body, add(first, first))
-
-    assert body.count("Cost so far") == 1
-    assert "<!-- marginal:calls:1 -->" in body
-    assert usage_in(body)["anthropic:claude-haiku-5-5:-"]["calls"] == 2
 
 
 def test_a_model_name_cant_close_the_marker():

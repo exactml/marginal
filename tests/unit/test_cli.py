@@ -1,6 +1,7 @@
 import json
 import re
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
@@ -32,7 +33,7 @@ from marginal.providers.errors import (
     ProviderResponseError,
 )
 from marginal.review import Checks, Evidence, Finding, Severity
-from marginal.review.cost import usage_in, with_cost
+from marginal.review.cost import runs_in, usage_in, with_cost
 from marginal.review.dedup import (
     finding_fingerprint,
     fingerprint_marker,
@@ -1441,10 +1442,40 @@ def test_a_review_adds_its_cost_to_the_prs_cost_so_far(
     assert totals["input_tokens"] == 1_000_000
     assert totals["usd"] == pytest.approx(4.60)
     assert body.count("Cost so far") == 1
-    # A run that posted nothing still shows what it cost, beside the PR's total.
-    summary = "Cost so far: $4.60 over 2 model calls · latest review: $4.50 over 1 model call"
-    assert f"<summary>{summary}</summary>" in body
+    assert "<summary>Cost so far: $4.60 over 2 model calls</summary>" in body
+    # A run that posted nothing records its own round in the newest summary.
+    assert "<summary>1 later push with nothing new: $4.50 over 1 model call</summary>" in body
+    [run] = runs_in(body)
+    assert run["review"] == 2 and run["posted"] is False
+    assert run["date"] == datetime.now(UTC).date().isoformat()
+    assert run["models"]["anthropic:claude-3-5-sonnet:-"]["output_tokens"] == 100_000
     assert "- anthropic / claude-3-5-sonnet: $4.60 (2 calls)" in body
+
+
+def test_a_posted_review_shows_its_own_cost_with_tokens(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    async def review(*args, **kwargs):
+        record_usage({"input_tokens": 1_000_000, "output_tokens": 100_000})
+        return FindingsResponse(findings=[])
+
+    monkeypatch.chdir(tmp_path)
+    _write_reviewer_config(tmp_path)
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = [{"filename": "a.py", "patch": "+x"}]
+    client.list_review_comments.return_value = []
+    client.list_reviews.return_value = []
+    mock_provider.return_value.generate_structured = AsyncMock(side_effect=review)
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
+
+    body = client.create_review.call_args.args[1]
+    assert "<summary>This review: $4.50 over 1 model call</summary>" in body
+    assert "- anthropic / claude-3-5-sonnet: 1,000,000 in · 100,000 out · $4.50 (1 call)" in body
+    assert "<summary>Cost so far: $4.50 over 1 model call</summary>" in body
+    [run] = runs_in(body)
+    assert run["review"] == 1 and run["posted"] is True
 
 
 _USAGE = {
