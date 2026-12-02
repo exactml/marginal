@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: Prices come from genai-prices data bundled with the package and are never
+  downloaded, so a review makes no network call for prices and the same version always
+  prices a call the same way.
+about: marginal/providers/pricing.py
+source: marginal/providers/pricing.py:6
+pr: 328
+author: exactml
