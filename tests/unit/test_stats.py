@@ -224,6 +224,23 @@ def test_stats_for_one_pr_lists_each_review_round(client, capsys):
     ]
 
 
+def test_stats_for_one_pr_marks_a_marginal_compact_re_check(client, capsys):
+    opus = {"anthropic:claude-opus-5-5:-": {"calls": 1, "usd": 0.02}}
+    first = new_run(1, opus, posted=True)
+    recheck = new_run(1, opus, posted=False) | {"kind": "compact"}
+    totals = {"anthropic:claude-opus-5-5:-": {"calls": 2, "usd": 0.04}}
+    body = with_cost("\n".join([_SUMMARY, *cost_block(opus, [first])]), totals, recheck)
+    client.get_pull_request.return_value = {"number": 7, "title": "PR 7", "created_at": None}
+    client.list_reviews.return_value = [{"body": body, "user": _BOT}]
+
+    main(["stats", "--repo", "acme/widgets", "--pr", "7"])
+
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        f"  #1 · {first['date']} · $0.0200",
+        f"  #1 · {first['date']} · $0.0200 · marginal compact",
+    ]
+
+
 def test_stats_with_nothing_reviewed(client, capsys):
     client.list_recent_pull_requests.return_value = []
 

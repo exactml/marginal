@@ -170,3 +170,16 @@ def test_a_body_without_a_readable_marker_has_no_totals():
     assert usage_in(None) == {}
     assert usage_in("<!-- marginal:usage:{not json} -->") == {}
     assert usage_in('<!-- marginal:usage:{"v":1,"models":[]} -->') == {}
+
+
+def test_marginal_compact_re_checks_get_their_own_line():
+    models = run_totals([call(HAIKU, "low", input_tokens=20_000, output_tokens=1_000)])
+    own = new_run(2, models, posted=True)
+    quiet = new_run(3, models, posted=False)
+    recheck = new_run(3, models, posted=False) | {"kind": "compact"}
+
+    lines = cost_lines(add(add(models, models), models), [own, quiet, recheck])
+
+    assert "1 later push with nothing new: $0.0025 over 1 model call" in lines
+    assert "1 later re-check (marginal compact): $0.0025 over 1 model call" in lines
+    assert lines[2].startswith("<summary>This review: $0.0025 over 1 model call")

@@ -6,8 +6,11 @@ from conftest import working_tree_file
 from marginal.cli import main
 from marginal.cli.compact import COMPACT_HEADING
 from marginal.github.errors import GitHubAPIError
+from marginal.providers.base import record_usage
 from marginal.providers.errors import MissingCredentialsError, ProviderAPIError
+from marginal.review.cost import cost_block, new_run, runs_in, usage_in
 from marginal.review.dedup import fingerprint_marker
+from marginal.review.render import calls_in, calls_marker
 from marginal.review.replies import RESOLVED_MARKER, maintainer_replies
 from marginal.review.schema import Recheck, RecheckResponse
 
@@ -471,3 +474,65 @@ def test_a_failed_resolve_names_the_missing_permission(client, provider, capsys)
     assert _compact("--comment") == 0
 
     assert "needs `permissions: contents: write`" in capsys.readouterr().err
+
+
+def _summary(calls=2):
+    models = {"anthropic:claude-sonnet-5:-": {"calls": 1, "usd": 0.5}}
+    body = "\n".join(
+        [
+            "### 👾 marginal review\n\n**1 finding**",
+            calls_marker(calls),
+            *cost_block(models, [new_run(calls, models, posted=True)]),
+        ]
+    )
+    return {"id": 8 + calls, "body": body, "user": {"login": "github-actions[bot]", "type": "Bot"}}
+
+
+def _billed(*results):
+    async def recheck(*args, **kwargs):
+        record_usage({"input_tokens": 10_000, "output_tokens": 500})
+        return RecheckResponse(
+            results=[Recheck(id=r[0], still_applies=r[1], reason=r[2]) for r in results]
+        )
+
+    return AsyncMock(side_effect=recheck)
+
+
+def test_comment_adds_the_re_check_to_the_newest_summarys_cost(client, provider):
+    client.list_review_comments.return_value = [_finding(1)]
+    client.list_reviews.return_value = [_summary(1), _summary(2)]
+    provider.generate_structured = _billed((1, True, "still sleeps"))
+
+    assert _compact("--comment") == 0
+
+    [(args, _)] = client.update_review.call_args_list
+    assert args[:2] == (42, 10)
+    body = args[2]
+    *_, run = runs_in(body)
+    assert run["kind"] == "compact" and run["review"] == 2 and run["posted"] is False
+    # Not a review: the count that limits reviews stays.
+    assert calls_in(body) == 2
+    assert usage_in(body)["anthropic:claude-sonnet-5:low"]["calls"] == 1
+    assert "1 later re-check (marginal compact): " in body
+
+
+def test_without_comment_or_tokens_no_cost_is_recorded(client, provider):
+    client.list_review_comments.return_value = [_finding(1)]
+    client.list_reviews.return_value = [_summary()]
+    provider.generate_structured = _billed((1, True, "still sleeps"))
+    assert _compact() == 0
+    # A call that reported no tokens wasn't billed.
+    provider.generate_structured = _answers((1, True, "still sleeps"))
+    assert _compact("--comment") == 0
+
+    client.update_review.assert_not_called()
+
+
+def test_a_failed_cost_edit_does_not_fail_compact(client, provider, capsys):
+    client.list_review_comments.return_value = [_finding(1)]
+    client.list_reviews.return_value = [_summary()]
+    client.update_review.side_effect = GitHubAPIError(403, "no write access")
+    provider.generate_structured = _billed((1, True, "still sleeps"))
+
+    assert _compact("--comment") == 0
+    assert "couldn't record the re-check's cost" in capsys.readouterr().err
