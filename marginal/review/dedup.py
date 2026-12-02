@@ -18,6 +18,7 @@ _MARKER = re.compile(r"<!-- marginal:finding:([0-9a-f]{16}) -->")
 _HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _SEVERITY = re.compile(r"^\S+ \*\*(Critical|High|Medium|Low)\*\*")
 _PROMPT_MARKER = re.compile(r"<!-- marginal:prompt:([0-9a-f]{16}) -->")
+_BY_MARKER = re.compile(r"<!-- marginal:by:(.+?) -->")
 
 
 def finding_fingerprint(
@@ -64,6 +65,20 @@ def nearby_fingerprints(
 def fingerprint_marker(fingerprint: str) -> str:
     """The hidden HTML comment embedded in a posted finding's body."""
     return f"<!-- marginal:finding:{fingerprint} -->"
+
+
+def by_marker(key: str) -> str:
+    """The hidden HTML comment naming the level, provider, model and effort
+    (`LevelCall.key()`) that produced a posted finding. `>` is escaped so a
+    model name can't close the comment."""
+    return f"<!-- marginal:by:{key.replace('>', chr(92) + 'u003e')} -->"
+
+
+def by_in(body: str | None) -> str | None:
+    """The `level:provider:model:effort` key `by_marker` left in `body`, or
+    None on a finding posted before marginal recorded it."""
+    match = _BY_MARKER.search(body or "")
+    return match.group(1).replace(chr(92) + "u003e", ">") if match else None
 
 
 def posted_fingerprints(bodies: Iterable[str | None]) -> set[str]:

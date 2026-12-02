@@ -131,6 +131,11 @@ class LevelCall:
     # The level whose files this call reviewed after that level's call failed.
     fallback_for: str | None = None
 
+    def key(self) -> str:
+        """`level:provider:model:effort`, `-` for no effort: what a finding
+        it produced records about where it came from."""
+        return f"{self.level}:{self.model.provider}:{self.model.model}:{self.effort or '-'}"
+
     def cost(self) -> float | None:
         """USD this call cost, None before it ran or when the price is unknown."""
         return None if self.usage is None else call_cost(self.model, self.usage)
