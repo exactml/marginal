@@ -1,6 +1,6 @@
 import json
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import requests
@@ -17,7 +17,7 @@ from marginal.context.dependencies import (
 )
 from marginal.review import Severity
 
-NOW = datetime(2026, 11, 24, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 24, tzinfo=UTC)
 OLD = Package(exists=True, created=NOW - timedelta(days=3000))
 
 
@@ -255,9 +255,7 @@ def test_lookup_reads_pypi_age_and_repository(monkeypatch):
         requests, "get", lambda url, **kw: calls.append(url) or _Response(200, data)
     )
     package = lookup("pypi", "zz-made-up")
-    assert package == Package(
-        True, datetime(2011, 2, 14, 8, 49, 42, tzinfo=timezone.utc), "psf/requests"
-    )
+    assert package == Package(True, datetime(2011, 2, 14, 8, 49, 42, tzinfo=UTC), "psf/requests")
     assert calls == ["https://pypi.org/pypi/zz-made-up/json"]
 
 
@@ -880,9 +878,7 @@ def test_a_quoted_name_in_a_trailing_comment_is_not_a_package(tmp_path):
 
 
 def test_a_timestamp_without_an_offset_is_read_as_utc():
-    assert deps._parse_time("2026-11-20T10:00:00") == datetime(
-        2026, 11, 20, 10, tzinfo=timezone.utc
-    )
+    assert deps._parse_time("2026-11-20T10:00:00") == datetime(2026, 11, 20, 10, tzinfo=UTC)
     young = Package(exists=True, created=deps._parse_time("2026-11-20T10:00:00"))
     assert _findings(_new("left-pad-ng"), young)[0].severity is Severity.MEDIUM
 

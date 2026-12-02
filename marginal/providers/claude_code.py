@@ -131,7 +131,7 @@ class ClaudeCodeProvider(ModelProvider):
             stdout, stderr = await asyncio.wait_for(
                 process.communicate(prompt.encode()), TIMEOUT_SECONDS
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise ProviderAPIError(self._name, f"no answer within {TIMEOUT_SECONDS}s") from None
         finally:
             # Timed out or cancelled: don't leave it running on the user's quota.

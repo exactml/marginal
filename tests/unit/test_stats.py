@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -61,7 +61,7 @@ def client():
 
 
 def _pr(number, days_ago, merged=True):
-    updated = datetime.now(timezone.utc) - timedelta(days=days_ago)
+    updated = datetime.now(UTC) - timedelta(days=days_ago)
     return {
         "number": number,
         "title": f"PR {number}",

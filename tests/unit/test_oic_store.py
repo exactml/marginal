@@ -7,7 +7,7 @@ CI runs SQLite only (ADR 0010). To check Postgres locally:
 """
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from alembic import command
@@ -50,13 +50,13 @@ from marginal.oic.store.database import alembic_config, open_engine, upgrade
 from marginal.oic.store.repositories import InvestigationRepository, KnowledgeRepository
 from marginal.oic.store.tables import metadata, scopes
 
-JAN_1 = datetime(2026, 1, 1, tzinfo=timezone.utc)
-JAN_10 = datetime(2026, 1, 10, tzinfo=timezone.utc)
-JAN_15 = datetime(2026, 1, 15, tzinfo=timezone.utc)
-FEB_1 = datetime(2026, 2, 1, tzinfo=timezone.utc)
-FEB_3 = datetime(2026, 2, 3, tzinfo=timezone.utc)
-FEB_5 = datetime(2026, 2, 5, tzinfo=timezone.utc)
-FEB_10 = datetime(2026, 2, 10, tzinfo=timezone.utc)
+JAN_1 = datetime(2026, 1, 1, tzinfo=UTC)
+JAN_10 = datetime(2026, 1, 10, tzinfo=UTC)
+JAN_15 = datetime(2026, 1, 15, tzinfo=UTC)
+FEB_1 = datetime(2026, 2, 1, tzinfo=UTC)
+FEB_3 = datetime(2026, 2, 3, tzinfo=UTC)
+FEB_5 = datetime(2026, 2, 5, tzinfo=UTC)
+FEB_10 = datetime(2026, 2, 10, tzinfo=UTC)
 
 ENGINES = ["sqlite"]
 if os.environ.get("OIC_TEST_POSTGRES_URL"):

@@ -7,7 +7,7 @@ the transaction: `with engine.begin() as conn: KnowledgeRepository(conn)...`.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import TypeVar
 
@@ -67,7 +67,7 @@ def _model(cls: type[M], row) -> M:
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class _Repository:

@@ -10,7 +10,7 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from marginal.cli.compact import DISMISSAL_REPLY
 from marginal.cli.propose import trusted_author
@@ -34,7 +34,7 @@ def run_stats(repo: str, *, days: int = 30, output_format: str = "text") -> int:
     """Print what happened to marginal's findings on the PRs it reviewed that
     were updated in the last `days`. Errors print one stderr line and exit 1."""
     client = GitHubClient(repo, PermissionsConfig())
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    since = datetime.now(UTC) - timedelta(days=days)
     try:
         trusted = trusted_author(client)
         prs = []
