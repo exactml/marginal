@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: Enums stay as `class X(str, Enum)` rather than `StrEnum` (ruff UP042 ignored)
+  because str() output differs and enum values are written to PR comments and the
+  knowledge store.
+about: pyproject.toml
+source: pyproject.toml:94
+pr: 327
+author: exactml
