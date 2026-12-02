@@ -8,7 +8,7 @@ from marginal.cli import main
 from marginal.cli.compact import DISMISSED_SUFFIX, _resolution
 from marginal.cli.stats import _cost, finding_outcomes
 from marginal.review.cost import cost_block, new_run, with_cost
-from marginal.review.dedup import fingerprint_marker
+from marginal.review.dedup import by_marker, fingerprint_marker
 from marginal.review.render import calls_marker
 from marginal.review.replies import RESOLVED_MARKER
 from marginal.review.schema import Recheck
@@ -20,10 +20,12 @@ _SUMMARY = "### 👾 marginal review\n\n**1 finding**"
 _EMOJI = {"Critical": "🔴", "High": "🟠", "Medium": "🟡", "Low": "⚪"}
 
 
-def _finding(id, severity="High", pre_existing=False):
+def _finding(id, severity="High", pre_existing=False, by=None):
     marker = fingerprint_marker("0123456789abcdef")
     tag = " · 🟣 pre-existing" if pre_existing else ""
     body = f"{_EMOJI[severity]} **{severity}**{tag}\n\nx\n{marker}"
+    if by:
+        body += f"\n{by_marker(by)}"
     return {"id": id, "body": body, "user": _BOT}
 
 
@@ -47,11 +49,11 @@ def test_finding_outcomes_tell_fixed_dismissed_and_open_apart():
     threads = [{"id": "T5", "is_resolved": True, "comment_id": 5}]
 
     assert finding_outcomes(comments, threads) == [
-        ("high", "fixed"),
-        ("medium", "dismissed"),
-        ("low", "dismissed"),
-        ("critical", "open"),
-        ("pre_existing", "open"),
+        ("high", "fixed", None),
+        ("medium", "dismissed", None),
+        ("low", "dismissed", None),
+        ("critical", "open", None),
+        ("pre_existing", "open", None),
     ]
 
 
@@ -112,6 +114,16 @@ def test_stats_sums_up_the_prs_marginal_reviewed_in_the_window(client, capsys):
         "fixed_rate": 0.33,
         "dismissed_rate": 0.0,
         "open_rate": 0.67,
+        "by_level": {
+            "unknown": {
+                "posted": 3,
+                "fixed": 1,
+                "dismissed": 0,
+                "open": 2,
+                "fixed_rate": 0.33,
+                "dismissed_rate": 0.0,
+            }
+        },
     }
     assert result["prs"] == [
         {
@@ -261,7 +273,7 @@ def test_a_pasted_marker_or_look_alike_doesnt_change_the_numbers():
 
     outcomes = finding_outcomes(comments, [], lambda c: c.get("user") == _BOT)
 
-    assert outcomes == [("high", "open")]
+    assert outcomes == [("high", "open", None)]
 
 
 def test_dismissal_is_read_from_marginals_own_reply_not_from_a_quoted_sentence():
@@ -277,7 +289,10 @@ def test_dismissal_is_read_from_marginals_own_reply_not_from_a_quoted_sentence()
         _resolved(4, 3, fixed_reason),
     ]
 
-    assert finding_outcomes(comments, []) == [("high", "dismissed"), ("high", "fixed")]
+    assert finding_outcomes(comments, []) == [
+        ("high", "dismissed", None),
+        ("high", "fixed", None),
+    ]
 
 
 @pytest.mark.parametrize("days", ["0", "-3"])
@@ -292,7 +307,9 @@ def test_the_cost_per_pr_averages_only_prs_whose_calls_all_have_a_price():
     priced = {"anthropic:claude-opus-5-5:-": {"calls": 1, "usd": 0.40}}
     local = {"ollama:qwen3:-": {"calls": 1, "usd": None}}
 
-    cost = _cost([{"usage": priced}, {"usage": local}, {"usage": {}}])
+    cost = _cost(
+        [{"usage": priced, "fixed": 1}, {"usage": local, "fixed": 0}, {"usage": {}, "fixed": 0}]
+    )
 
     assert (cost["usd"], cost["prs"], cost["usd_per_pr"], cost["unpriced_calls"]) == (
         0.40,
@@ -300,3 +317,65 @@ def test_the_cost_per_pr_averages_only_prs_whose_calls_all_have_a_price():
         0.40,
         1,
     )
+
+
+_LIGHT = "light:anthropic:claude-haiku-5-5:low"
+_DEEP = "deep:ollama:qwen3:8b:-"
+
+
+def test_stats_breaks_finding_outcomes_down_by_level(client, capsys):
+    _github(client)
+    client.list_review_comments.return_value = [
+        _finding(1, by=_LIGHT),
+        _resolved(2, 1),
+        _finding(3, by=_LIGHT),
+        _finding(5, by=_LIGHT),
+        _finding(6, by=_DEEP),
+        _resolved(7, 6),
+        _finding(8),  # posted before marginal recorded the level
+        # A look-alike from someone else doesn't count toward any level.
+        _finding(9, by=_DEEP) | {"user": {"login": "agent", "type": "User"}},
+    ]
+    # Resolved by hand: dismissed.
+    client.list_review_threads.return_value = [{"is_resolved": True, "comment_id": 3}]
+
+    main(["stats", "--repo", "acme/widgets", "--format", "json"])
+
+    by_level = json.loads(capsys.readouterr().out)["findings"]["by_level"]
+    assert by_level == {
+        _LIGHT: {
+            "posted": 3,
+            "fixed": 1,
+            "dismissed": 1,
+            "open": 1,
+            "fixed_rate": 0.33,
+            "dismissed_rate": 0.33,
+        },
+        _DEEP: {
+            "posted": 1,
+            "fixed": 1,
+            "dismissed": 0,
+            "open": 0,
+            "fixed_rate": 1.0,
+            "dismissed_rate": 0.0,
+        },
+        "unknown": {
+            "posted": 1,
+            "fixed": 0,
+            "dismissed": 0,
+            "open": 1,
+            "fixed_rate": 0.0,
+            "dismissed_rate": 0.0,
+        },
+    }
+
+    main(["stats", "--repo", "acme/widgets"])
+
+    assert capsys.readouterr().out.splitlines()[-4:] == [
+        "By level:",
+        "  light · anthropic / claude-haiku-5-5, low effort: 3 posted · 1 fixed (33%)"
+        " · 1 dismissed (33%)",
+        "  deep · ollama / qwen3:8b: 1 posted · 1 fixed (100%) · 0 dismissed (0%)",
+        "  unknown (posted before marginal recorded it): 1 posted · 0 fixed (0%)"
+        " · 0 dismissed (0%)",
+    ]

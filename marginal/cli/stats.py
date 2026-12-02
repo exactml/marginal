@@ -18,6 +18,7 @@ from marginal.config.schema import PermissionsConfig
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
 from marginal.review.cost import Totals, add, label, money, runs_in, total_usd, usage_in
+from marginal.review.dedup import by_in
 from marginal.review.render import SEVERITY_EMOJI, calls_in, is_review_summary
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 
@@ -29,6 +30,8 @@ _BADGE = re.compile(
 # Counted apart from the severities, like the verdict and labels do.
 PRE_EXISTING = "pre_existing"
 OUTCOMES = ("fixed", "dismissed", "open")
+# The `by_level` bucket of findings posted before marginal recorded their level.
+UNKNOWN = "unknown"
 
 
 def run_stats(
@@ -65,9 +68,11 @@ def finding_outcomes(
     comments: list[dict[str, object]],
     threads: list[dict[str, object]],
     trusted: Callable[[dict[str, object]], bool] = lambda _: True,
-) -> list[tuple[str, str]]:
-    """`(severity, outcome)` of each marginal finding in `comments`, with
-    `PRE_EXISTING` for the severity of one tagged pre-existing: fixed
+) -> list[tuple[str, str, str | None]]:
+    """`(severity, outcome, by)` of each marginal finding in `comments`, with
+    `PRE_EXISTING` for the severity of one tagged pre-existing and `by` the
+    `level:provider:model:effort` that found it (None before marginal
+    recorded it): fixed
     when marginal's re-check resolved it, dismissed when marginal closed it on
     a person's reply or someone resolved the thread by hand, open otherwise.
     Only a `trusted` author's findings and resolution replies count, so a
@@ -91,7 +96,7 @@ def finding_outcomes(
         else:
             outcome = "dismissed" if comment["id"] in resolved else "open"
         severity = PRE_EXISTING if match.group("pre") else match.group(1).lower()
-        outcomes.append((severity, outcome))
+        outcomes.append((severity, outcome, by_in(body)))
     return outcomes
 
 
@@ -113,13 +118,30 @@ def summarize(repo: str, days: int, prs: list[dict[str, object]]) -> dict[str, o
             "pre_existing": severities[PRE_EXISTING],
             **{o: outcomes[o] for o in OUTCOMES},
             **{f"{o}_rate": round(outcomes[o] / posted, 2) if posted else None for o in OUTCOMES},
+            "by_level": _by_level(prs),
         },
         "cost": _cost(prs),
         "prs": [
-            {k: v for k, v in pr.items() if k not in ("severities", "usage")}
+            {k: v for k, v in pr.items() if k not in ("severities", "by", "usage")}
             | {"cost_usd": _pr_cost(pr["usage"]), "by_model": pr["usage"]}
             for pr in prs
         ],
+    }
+
+
+def _by_level(prs: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    """Finding outcomes by the level, provider, model and effort that found
+    them, most posted first, so a team sees what a cheaper level costs in
+    quality. Findings posted before marginal recorded it go under `UNKNOWN`."""
+    counts = Counter((by or UNKNOWN, outcome) for pr in prs for by, outcome in pr["by"])
+    posted = Counter(by or UNKNOWN for pr in prs for by, _ in pr["by"])
+    return {
+        key: {
+            "posted": n,
+            **{o: counts[key, o] for o in OUTCOMES},
+            **{f"{o}_rate": round(counts[key, o] / n, 2) for o in ("fixed", "dismissed")},
+        }
+        for key, n in posted.most_common()
     }
 
 
@@ -164,7 +186,7 @@ def _pr_stats(
     outcomes = finding_outcomes(
         client.list_review_comments(number), client.list_review_threads(number), trusted
     )
-    counts = Counter(outcome for _, outcome in outcomes)
+    counts = Counter(outcome for _, outcome, _ in outcomes)
     # The highest running count marks the summary with the newest cost.
     latest = max(reversed(summaries), key=calls_in)
     return {
@@ -177,7 +199,8 @@ def _pr_stats(
         "reviews": max(map(calls_in, summaries)) or len(summaries),
         "findings": len(outcomes),
         **{o: counts[o] for o in OUTCOMES},
-        "severities": [s for s, _ in outcomes],
+        "severities": [s for s, _, _ in outcomes],
+        "by": [(by, outcome) for _, outcome, by in outcomes],
         "usage": usage_in(latest),
         "runs": _runs(summaries),
     }
@@ -224,7 +247,29 @@ def _text(result: dict[str, object]) -> list[str]:
         f"{emoji} {findings['by_severity'][s.value]}" for s, emoji in SEVERITY_EMOJI.items()
     ) + (f" · 🟣 {findings['pre_existing']} pre-existing" if findings["pre_existing"] else "")
     outcome = " · ".join(f"{findings[o]} {o} ({findings[f'{o}_rate']:.0%})" for o in OUTCOMES)
-    return [*lines, f"Findings: {findings['posted']} posted · {by_severity}", f"Outcome: {outcome}"]
+    return [
+        *lines,
+        f"Findings: {findings['posted']} posted · {by_severity}",
+        f"Outcome: {outcome}",
+        *_by_level_text(findings["by_level"]),
+    ]
+
+
+def _by_level_text(by_level: dict[str, dict[str, object]]) -> list[str]:
+    # Only findings from before the marker: nothing to compare yet.
+    if set(by_level) <= {UNKNOWN}:
+        return []
+    lines = ["By level:"]
+    for key, entry in by_level.items():
+        level, _, model = key.partition(":")
+        name = "unknown (posted before marginal recorded it)" if key == UNKNOWN else level
+        lines.append(
+            f"  {name}{'' if key == UNKNOWN else ' · ' + label(model)}: {entry['posted']} posted"
+            + "".join(
+                f" · {entry[o]} {o} ({entry[f'{o}_rate']:.0%})" for o in ("fixed", "dismissed")
+            )
+        )
+    return lines
 
 
 def _rounds_text(runs: list[dict[str, object]]) -> list[str]:
