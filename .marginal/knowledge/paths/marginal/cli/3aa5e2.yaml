@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A failed light or deep level hands its files to `models.reviewer`, but
+  a failed standard call fails the whole review before any fallback is sent.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:1176
+pr: 324
+author: exactml
