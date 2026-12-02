@@ -479,7 +479,9 @@ def run_review(
             recheck = LevelCall(
                 "recheck", reviewer_model, "low", [], usage=_usage_since(before, usage())
             )
-        # The newest summary holds the PR's cost so far; this run adds its calls.
+        # The PR's cost so far is in the summary with the highest model-call
+        # count: the count is a running total (each run writes the highest
+        # count + 1), always written in the same edit as the cost.
         latest = max(reversed([r.get("body") for r in summaries]), key=calls_in, default=None)
         cost_so_far = add_cost(
             usage_in(latest), run_totals(calls_by_level + ([recheck] if recheck else []))

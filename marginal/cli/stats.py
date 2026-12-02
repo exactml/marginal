@@ -130,11 +130,13 @@ def _cost(prs: list[dict[str, object]]) -> dict[str, object]:
     for pr in prs:
         totals = add(totals, pr["usage"])
     usd, unpriced = total_usd(totals)
-    priced_prs = sum(1 for pr in prs if pr["usage"])
+    # Averaged over the PRs whose every call has a price, so a PR reviewed on
+    # an unpriced model doesn't pull the average down.
+    known = [c for c in (_pr_cost(pr["usage"]) for pr in prs) if c is not None]
     return {
         "usd": round(usd, 4),
-        "prs": priced_prs,
-        "usd_per_pr": round(usd / priced_prs, 4) if priced_prs else None,
+        "prs": sum(1 for pr in prs if pr["usage"]),
+        "usd_per_pr": round(sum(known) / len(known), 4) if known else None,
         "unpriced_calls": unpriced,
         "by_model": totals,
     }
@@ -156,7 +158,7 @@ def _pr_stats(
         client.list_review_comments(number), client.list_review_threads(number), trusted
     )
     counts = Counter(outcome for _, outcome in outcomes)
-    # The newest summary holds the PR's cost so far.
+    # The highest running count marks the summary with the newest cost.
     latest = max(reversed(summaries), key=calls_in)
     return {
         "number": number,
@@ -202,8 +204,10 @@ def _text(result: dict[str, object]) -> list[str]:
 def _cost_text(cost: dict[str, object]) -> list[str]:
     if not cost["prs"]:
         return []
+    per_pr = cost["usd_per_pr"]
     lines = [
-        f"Cost: {money(cost['usd'])} over {cost['prs']} PRs ({money(cost['usd_per_pr'])} per PR)"
+        f"Cost: {money(cost['usd'])} over {cost['prs']} PRs"
+        + (f" ({money(per_pr)} per PR)" if per_pr is not None else "")
         + (f" · {cost['unpriced_calls']} calls not priced" if cost["unpriced_calls"] else "")
     ]
     by_model = sorted(cost["by_model"].items(), key=lambda kv: -(kv[1].get("usd") or 0))
