@@ -17,7 +17,7 @@ from marginal.cli.propose import trusted_author
 from marginal.config.schema import PermissionsConfig
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
-from marginal.review.cost import Totals, add, label, money, total_usd, usage_in
+from marginal.review.cost import Totals, add, label, money, runs_in, total_usd, usage_in
 from marginal.review.render import SEVERITY_EMOJI, calls_in, is_review_summary
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 
@@ -31,15 +31,19 @@ PRE_EXISTING = "pre_existing"
 OUTCOMES = ("fixed", "dismissed", "open")
 
 
-def run_stats(repo: str, *, days: int = 30, output_format: str = "text") -> int:
+def run_stats(
+    repo: str, *, days: int = 30, output_format: str = "text", pr_number: int | None = None
+) -> int:
     """Print what happened to marginal's findings on the PRs it reviewed that
-    were updated in the last `days`. Errors print one stderr line and exit 1."""
+    were updated in the last `days`, or on PR `pr_number` alone, with each of
+    its review rounds. Errors print one stderr line and exit 1."""
     client = GitHubClient(repo, PermissionsConfig())
     since = datetime.now(UTC) - timedelta(days=days)
     try:
         trusted = trusted_author(client)
         prs = []
-        for pr in _updated_since(client, since):
+        found = [client.get_pull_request(pr_number)] if pr_number else _updated_since(client, since)
+        for pr in found:
             pr_stats = _pr_stats(client, pr, trusted)
             if pr_stats is not None:
                 prs.append(pr_stats)
@@ -50,7 +54,10 @@ def run_stats(repo: str, *, days: int = 30, output_format: str = "text") -> int:
     if output_format == "json":
         print(json.dumps(result, indent=2))
     else:
-        print("\n".join(_text(result)))
+        lines = _text(result)
+        if pr_number and result["prs"]:
+            lines += _rounds_text(result["prs"][0]["runs"])
+        print("\n".join(lines))
     return 0
 
 
@@ -110,7 +117,7 @@ def summarize(repo: str, days: int, prs: list[dict[str, object]]) -> dict[str, o
         "cost": _cost(prs),
         "prs": [
             {k: v for k, v in pr.items() if k not in ("severities", "usage")}
-            | {"cost_usd": _pr_cost(pr["usage"])}
+            | {"cost_usd": _pr_cost(pr["usage"]), "by_model": pr["usage"]}
             for pr in prs
         ],
     }
@@ -164,13 +171,31 @@ def _pr_stats(
         "number": number,
         "title": pr.get("title"),
         "merged": bool(pr.get("merged_at")),
+        "created_at": pr.get("created_at"),
+        "merged_at": pr.get("merged_at"),
         # Reviews before the count existed have no marker: each counts as one.
         "reviews": max(map(calls_in, summaries)) or len(summaries),
         "findings": len(outcomes),
         **{o: counts[o] for o in OUTCOMES},
         "severities": [s for s, _ in outcomes],
         "usage": usage_in(latest),
+        "runs": _runs(summaries),
     }
+
+
+def _runs(summaries: list[object]) -> list[dict[str, object]]:
+    """Each review round recorded on the PR, in order, with its cost (None
+    when a call has no price). A summary holds its own round and the pushes
+    after it that posted nothing."""
+    runs = sorted(
+        (run for body in summaries for run in runs_in(body)),
+        key=lambda run: run.get("review") or 0,
+    )
+    return [
+        {k: run.get(k) for k in ("review", "date", "posted")}
+        | {"cost_usd": _pr_cost(run["models"]), "by_model": run["models"]}
+        for run in runs
+    ]
 
 
 def _updated_since(client: GitHubClient, since: datetime) -> Iterator[dict[str, object]]:
@@ -199,6 +224,15 @@ def _text(result: dict[str, object]) -> list[str]:
     ) + (f" · 🟣 {findings['pre_existing']} pre-existing" if findings["pre_existing"] else "")
     outcome = " · ".join(f"{findings[o]} {o} ({findings[f'{o}_rate']:.0%})" for o in OUTCOMES)
     return [*lines, f"Findings: {findings['posted']} posted · {by_severity}", f"Outcome: {outcome}"]
+
+
+def _rounds_text(runs: list[dict[str, object]]) -> list[str]:
+    lines = ["Reviews:"] if runs else []
+    for run in runs:
+        cost = "price unknown" if run["cost_usd"] is None else money(run["cost_usd"])
+        quiet = "" if run["posted"] else " · nothing new posted"
+        lines.append(f"  #{run['review']} · {run['date']} · {cost}{quiet}")
+    return lines
 
 
 def _cost_text(cost: dict[str, object]) -> list[str]:

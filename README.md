@@ -263,7 +263,7 @@ _marginal is under active, in-the-open development. Jump into [Issues](https://g
 | `marginal review --local origin/main` | Reviews your unpushed work (local commits and uncommitted changes) with git alone, against the config a PR from this branch would get. Prints only. |
 | `marginal review ... --provider claude-code` | Runs the review on your Claude Code subscription instead of an API key, for this run only. |
 | `marginal compact --repo owner/name --pr 12 --comment` | Re-checks marginal's open findings against the latest code and resolves the ones that are fixed. `review --comment` already does this on every later push. |
-| `marginal stats --repo owner/name --days 30` | Sums up what happened to marginal's findings on the PRs it reviewed in the window: PRs and model reviews, findings by severity, how many were fixed (resolved by its re-check), dismissed (closed on a person's reply, or resolved by hand) or are still open, and what the reviews cost by model and effort. `--format json` adds a per-PR breakdown. Read-only, no model call. |
+| `marginal stats --repo owner/name --days 30` | Sums up what happened to marginal's findings on the PRs it reviewed in the window: PRs and model reviews, findings by severity, how many were fixed (resolved by its re-check), dismissed (closed on a person's reply, or resolved by hand) or are still open, and what the reviews cost by model and effort. `--format json` adds a per-PR breakdown with each review round's date and cost; `--pr N` covers one PR. Read-only, no model call. |
 | `marginal findings --repo owner/name --pr 12 --format json` | Lists marginal's findings still open on the PR, most serious first, with each comment's id, file, line, message, trigger and assumptions: the input a coding agent needs to fix or answer them. Read-only, no model call. |
 | `marginal propose --repo owner/name --pr 12 --comment` | With `proposals.enabled: true`, on a merged PR, posts one comment with the knowledge it proposes: dependencies, owners and releases, with each dependency's version range and the reason its line gives, plus business rules and decisions from maintainer replies and the review. These are candidates for the team to review, not knowledge yet. With `permissions.write.push: true`, it also adds each rule and decision as a file to one rolling knowledge PR (see [Accepted knowledge](#accepted-knowledge)). On an open PR it prints a preview. No model call. |
 | `marginal doctor` | Checks config, credentials, and GitHub access without calling a model. |
@@ -420,16 +420,22 @@ The summary names the model and effort that reviewed each group, and `--format j
 
 ### Review cost
 
-Each summary ends with what marginal's reviews of the PR have cost so far, and what the latest review cost, collapsed, with a line per provider, model and effort:
+Each summary ends with one collapsed footer: what its own review cost, with each model's tokens, and what marginal's reviews of the PR have cost so far:
 
 ```
-▶ Cost so far: $0.71 over 8 model calls · latest review: $0.09 over 2 model calls
+▶ This review: $0.09 over 2 model calls · Cost so far: $0.71 over 8 model calls
+
+  This review
+  - anthropic / claude-opus-5-5, high effort: 14,200 in · 2,100 out · $0.0840 (1 call)
+  - openai / gpt-5-mini: 9,000 in · 300 out · $0.0060 (1 call)
+
+  Cost so far
   - anthropic / claude-opus-5-5, high effort: $0.35 (2 calls)
   - anthropic / claude-opus-5-5: $0.36 (5 calls)
   - openai / gpt-5-mini: $0.0060 (1 call)
 ```
 
-Every model call counts: each level, and the re-check of earlier findings. A push that posts nothing still adds its calls: the newest summary's footer is updated in place, and its "latest review" is that push. Cache reads and writes are priced at their own rates, and a long prompt at its tier. Prices come from Pydantic's [genai-prices](https://github.com/pydantic/genai-prices) data, bundled with the package: a review makes no network call for them, and new prices arrive with a new genai-prices version. For a negotiated rate, a model newer than that data, or a model you host, set `models.<role>.price` (USD per million tokens; a cache price you leave out is charged at `input`). A model with no price shows as "price unknown", never as $0. The tokens are kept with the dollars, in a hidden marker in the summary, so the cost can be worked out again; `--format json` reports `cost_usd` per level and in total, and `marginal stats` sums it across PRs by model and effort.
+Every model call counts: each level, and the re-check of earlier findings. A push that posts nothing still adds its calls: the newest summary is updated in place, with a "later pushes with nothing new" line under its own review. Cache reads and writes are priced at their own rates, and a long prompt at its tier. Prices come from Pydantic's [genai-prices](https://github.com/pydantic/genai-prices) data, bundled with the package: a review makes no network call for them, and new prices arrive with a new genai-prices version. For a negotiated rate, a model newer than that data, or a model you host, set `models.<role>.price` (USD per million tokens; a cache price you leave out is charged at `input`). A model with no price shows as "price unknown", never as $0. The tokens are kept with the dollars, in hidden markers in the summary, so the cost can be worked out again: one per review round (its number, its date without a time, whether it posted, and its calls by model) and one for the PR's total. `--format json` reports `cost_usd` per level and in total. `marginal stats` sums it across PRs by model and effort, and its `--format json` lists each PR's dates, model breakdown and review rounds, enough to graph cost per day or per round; `marginal stats --pr N` shows one PR's rounds.
 
 ### Policies
 
