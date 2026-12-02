@@ -189,6 +189,9 @@ per extra call.
   `review.levels`. The release benchmark adds an attempt with `light` on a
   cheaper model and publishes recall and cost per case kind, so a team can
   see what a level costs it in quality before turning it on.
+- `marginal stats` breaks finding outcomes (posted, fixed, dismissed) down by
+  level and model, so a team can see what a cheaper level costs in quality
+  on its own PRs.
 - A `light` model on a local server (Ollama on the team's own machine) works
   through the existing `base_url`. A protected server needs a token, which
   is a separate provider change.
