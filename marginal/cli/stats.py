@@ -17,7 +17,7 @@ from marginal.cli.propose import trusted_author
 from marginal.config.schema import PermissionsConfig
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
-from marginal.review.cost import Totals, add, money, total_usd, usage_in
+from marginal.review.cost import Totals, add, label, money, total_usd, usage_in
 from marginal.review.render import SEVERITY_EMOJI, calls_in, is_review_summary
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 
@@ -208,12 +208,8 @@ def _cost_text(cost: dict[str, object]) -> list[str]:
     ]
     by_model = sorted(cost["by_model"].items(), key=lambda kv: -(kv[1].get("usd") or 0))
     for key, entry in by_model:
-        provider, model, effort = key.split(":", 2)
         price = "price unknown" if entry.get("usd") is None else money(entry["usd"])
-        lines.append(
-            f"  {provider} / {model}{'' if effort == '-' else f', {effort} effort'}: "
-            f"{price} · {entry.get('calls') or 0} calls"
-        )
+        lines.append(f"  {label(key)}: {price} · {entry.get('calls') or 0} calls")
     return lines
 
 

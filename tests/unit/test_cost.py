@@ -5,7 +5,7 @@ from marginal.review.cost import add, cost_lines, run_totals, usage_in, usage_ma
 from marginal.review.routing import LevelCall
 
 HAIKU = ModelSpec(provider="anthropic", model="claude-haiku-5-5")
-LOCAL = ModelSpec(provider="ollama", model="qwen3")
+LOCAL = ModelSpec(provider="ollama", model="qwen3:8b")
 
 
 def call(model, effort=None, **tokens):
@@ -34,7 +34,7 @@ def test_a_call_that_reported_no_tokens_is_left_out():
 def test_an_unknown_count_or_price_stays_unknown_when_added():
     totals = run_totals([call(LOCAL, input_tokens=10), call(LOCAL, input_tokens=None)])
 
-    entry = totals["ollama:qwen3:-"]
+    entry = totals["ollama:qwen3:8b:-"]
     assert entry["calls"] == 2
     assert entry["input_tokens"] is None
     assert entry["usd"] is None
@@ -56,6 +56,12 @@ def test_the_footer_shows_the_total_and_each_model_most_expensive_first():
         "- anthropic / claude-haiku-5-5, low effort: $0.0025 (1 call)",
         "- ollama / qwen3: price unknown (1 call)",
     ]
+
+
+def test_a_model_name_with_a_colon_keeps_it():
+    totals = run_totals([call(LOCAL, "low", input_tokens=10)])
+
+    assert "- ollama / qwen3:8b, low effort: price unknown (1 call)" in cost_lines(totals)
 
 
 def test_a_claude_code_model_is_noted_as_a_subscription():

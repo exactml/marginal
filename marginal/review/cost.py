@@ -92,13 +92,9 @@ def cost_lines(totals: Totals) -> list[str]:
         summary += f" ({unpriced} not priced)"
     lines = ["", "<details>", f"<summary>{summary}</summary>", ""]
     for key, entry in sorted(totals.items(), key=lambda kv: -(kv[1].get("usd") or 0)):
-        provider, model, effort = key.split(":", 2)
         n = entry.get("calls") or 0
         price = "price unknown" if entry.get("usd") is None else money(entry["usd"])
-        lines.append(
-            f"- {provider} / {model}{'' if effort == '-' else f', {effort} effort'}: "
-            f"{price} ({n} call{'s' if n != 1 else ''})"
-        )
+        lines.append(f"- {label(key)}: {price} ({n} call{'s' if n != 1 else ''})")
     note = f"List prices from genai-prices {PRICES_VERSION}, or `models.<role>.price`."
     if any(key.startswith("claude-code:") for key in totals):
         note += " A `claude-code` model runs on a Claude subscription, not billed per token."
@@ -120,6 +116,15 @@ def with_cost(body: str, totals: Totals) -> str:
     if not totals:
         return body
     return "\n".join([body, *cost_lines(totals), usage_marker(totals)])
+
+
+def label(key: str) -> str:
+    """`provider / model, effort effort` from a `provider:model:effort` key.
+    A model name can hold a colon (Ollama's `qwen3:8b`); a provider and an
+    effort can't, so they're split off the two ends."""
+    provider, _, rest = key.partition(":")
+    model, _, effort = rest.rpartition(":")
+    return f"{provider} / {model}" + ("" if effort == "-" else f", {effort} effort")
 
 
 def money(usd: float) -> str:
