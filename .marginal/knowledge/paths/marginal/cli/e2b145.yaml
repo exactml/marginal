@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: 'Not a bug: `MissingCredentialsError` subclasses `ProviderError` (`marginal/providers/errors.py:12`),
+  so `_call_level` returns it and the level falls back to `models.reviewer`.'
+about: marginal/cli/review.py
+source: marginal/cli/review.py:1239
+pr: 324
+author: exactml
