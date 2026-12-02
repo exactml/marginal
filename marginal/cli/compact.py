@@ -6,11 +6,13 @@ import asyncio
 import re
 import sys
 
+from marginal.cli.propose import trusted_author
 from marginal.config.errors import ConfigError
 from marginal.config.schema import ModelSpec, PermissionsConfig
 from marginal.context import load_base_config
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
+from marginal.providers.base import reset_usage, usage
 from marginal.providers.errors import (
     MissingCredentialsError,
     ProviderAPIError,
@@ -18,10 +20,13 @@ from marginal.providers.errors import (
     ProviderResponseError,
 )
 from marginal.providers.factory import get_provider
+from marginal.review.cost import add, new_run, run_totals, usage_in, with_cost
 from marginal.review.dedup import _MARKER
 from marginal.review.prompt import RECHECK_INSTRUCTIONS, estimate_tokens
 from marginal.review.redact import redact_patches, redact_secrets
+from marginal.review.render import calls_in, is_review_summary
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
+from marginal.review.routing import LevelCall
 from marginal.review.schema import Recheck, RecheckResponse
 
 COMPACT_HEADING = "### 🧹 marginal compact"
@@ -45,7 +50,8 @@ def run_compact(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
     `RESOLVED_MARKER`, so a later run skips it, and its thread is resolved
     (collapsed in GitHub's UI). A failure to resolve is reported but doesn't
     fail the run. A thread already resolved by hand counts as closed. Without
-    `comment`, nothing is posted.
+    `comment`, nothing is posted. With `comment`, the re-check's model call
+    is also added to the cost footer of marginal's newest summary on the PR.
     A PR with no open findings is a no-op that never calls the model.
 
     Errors follow `marginal review`'s contract: one stderr line and exit 1,
@@ -80,6 +86,7 @@ def run_compact(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
         print(f"marginal compact: {exc}", file=sys.stderr)
         return 1
 
+    reset_usage()
     try:
         findings, verdicts = close_resolved_findings(
             client,
@@ -102,12 +109,41 @@ def run_compact(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
     except (ProviderError, GitHubError) as exc:
         print(f"marginal compact: {exc}", file=sys.stderr)
         return 1
+    if comment:
+        _record_cost(client, pr_number, reviewer_model)
 
     if not findings:
         print(f"{COMPACT_HEADING}\n\nNo open marginal findings on PR #{pr_number}.")
     else:
         print("\n".join(_summary_lines(pr_number, findings, verdicts)))
     return 0
+
+
+def _record_cost(client: GitHubClient, pr_number: int, model_spec: ModelSpec) -> None:
+    """Add the re-check's call to the cost footer of marginal's newest trusted
+    summary, as a round that posted nothing. The review count stays: compact
+    isn't a review. Best-effort: a failed edit is one stderr line."""
+    this_run = run_totals([LevelCall("recheck", model_spec, "low", [], usage=usage())])
+    if not this_run:
+        return
+    try:
+        trusted = trusted_author(client)
+        summaries = [
+            r
+            for r in client.list_reviews(pr_number)
+            if is_review_summary(r.get("body")) and trusted(r) and r.get("id") is not None
+        ]
+        # The newest summary with the highest review count holds the PR's cost so far.
+        latest = max(reversed(summaries), key=lambda r: calls_in(r.get("body")), default=None)
+        if latest is None:
+            return
+        body = str(latest.get("body") or "")
+        run = new_run(calls_in(body), this_run, posted=False) | {"kind": "compact"}
+        client.update_review(
+            pr_number, int(latest["id"]), with_cost(body, add(usage_in(body), this_run), run)
+        )
+    except GitHubError as exc:
+        print(f"marginal compact: couldn't record the re-check's cost: {exc}", file=sys.stderr)
 
 
 class CompactSkipped(Exception):
