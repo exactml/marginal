@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: '`review.max_prompt_tokens` bounds the whole routed review: the prompts
+  of all levels together count toward one budget.'
+about: marginal/cli/review.py
+source: marginal/cli/review.py:1139
+pr: 324
+author: exactml
