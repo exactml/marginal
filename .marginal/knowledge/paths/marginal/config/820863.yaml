@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: In a configured `models.<role>.price`, a cache price left out is charged
+  at the input rate.
+about: marginal/config/schema.py
+source: marginal/config/schema.py:203
+pr: 328
+author: exactml
