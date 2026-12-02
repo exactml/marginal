@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: A review level's model must name a role in `models`, never a model ID,
+  so the team chooses every model and marginal never picks one.
+about: marginal/config/schema.py
+source: marginal/config/schema.py:139
+pr: 324
+author: exactml
