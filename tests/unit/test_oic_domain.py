@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
@@ -26,9 +26,9 @@ from marginal.oic.domain.status import (
     transition_investigation,
 )
 
-JAN_10 = datetime(2026, 1, 10, tzinfo=timezone.utc)
-FEB_1 = datetime(2026, 2, 1, tzinfo=timezone.utc)
-FEB_5 = datetime(2026, 2, 5, tzinfo=timezone.utc)
+JAN_10 = datetime(2026, 1, 10, tzinfo=UTC)
+FEB_1 = datetime(2026, 2, 1, tzinfo=UTC)
+FEB_5 = datetime(2026, 2, 5, tzinfo=UTC)
 
 
 def _claim(text="Service A is owned by Team X", **kw):

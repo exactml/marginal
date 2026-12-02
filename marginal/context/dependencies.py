@@ -17,7 +17,7 @@ import sys
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from fnmatch import fnmatch
 from functools import cache
 from importlib import resources
@@ -221,7 +221,7 @@ def dependency_findings(
     recently copied a popular package's name, or is days old. Popular
     packages are never looked up, so bumps of them cost nothing."""
     fetch = fetch or lookup
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     # In parallel, so a slow registry costs one wait, not one per package.
     with ThreadPoolExecutor(max_workers=8) as pool:
         packages = list(pool.map(lambda c: fetch(c.ecosystem, c.name), changes))
@@ -890,7 +890,7 @@ def _parse_time(value: str) -> datetime | None:
     except ValueError:
         return None
     # Registries report UTC; one without an offset must still compare with `now`.
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 _REGISTRY_NAMES = {"pypi": "PyPI", "npm": "npm"}

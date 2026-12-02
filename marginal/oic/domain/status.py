@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pydantic import AwareDatetime, TypeAdapter
 
@@ -77,7 +77,7 @@ def transition_investigation(
         raise IllegalTransitionError(
             f"investigation {investigation.id}: {investigation.status.value} -> {to.value}"
         )
-    at = at or datetime.now(timezone.utc)
+    at = at or datetime.now(UTC)
     update: dict = {"status": to}
     if to is InvestigationStatus.RUNNING and investigation.started_at is None:
         update["started_at"] = at
