@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A cost total is null when any call in it has no price, because a partial
+  sum would understate the cost.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:543
+pr: 328
+author: exactml
