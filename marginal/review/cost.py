@@ -1,7 +1,7 @@
 """What a PR's reviews cost, by provider, model and effort.
 
-Each summary ends with what its own review cost, by model with tokens, and
-what the PR's reviews have cost so far, both collapsed. Hidden with them: a
+Each summary ends with one collapsed footer: what its own review cost, by
+model with tokens, and what the PR's reviews have cost so far. Hidden with them: a
 record per review round (its date, its calls by model) and the PR's totals,
 which each run adds to. A push that posts nothing records its round in the
 newest summary. `marginal stats` reads the same markers. Tokens are kept, not just dollars, so
@@ -92,40 +92,40 @@ def total_usd(totals: Totals) -> tuple[float, int]:
     return usd, unpriced
 
 
-def cost_lines(totals: Totals) -> list[str]:
-    """The PR's total, collapsed, with a line per provider, model and effort."""
+def cost_lines(totals: Totals, runs: list[Run] | None = None) -> list[str]:
+    """One collapsed footer: what this summary's own review cost, with each
+    model's tokens, the pushes after it that posted nothing (they have no
+    summary of their own), then the PR's total by provider, model and effort."""
     if not totals:
         return []
-    lines = ["", "<details>", f"<summary>Cost so far: {_spend(totals)}</summary>", ""]
+    runs = runs or []
+    own = runs[:1] if runs and runs[0].get("posted") else []
+    later = runs[len(own) :]
+    titles = [f"This review: {_spend(own[0]['models'])}"] if own else []
+    titles.append(f"Cost so far: {_spend(totals)}")
+    lines = ["", "<details>", f"<summary>{' · '.join(titles)}</summary>", ""]
+    if own:
+        lines += ["**This review**", *_token_rows(own[0]["models"]), ""]
+    if later:
+        lines += [_later(later), ""]
+    lines.append("**Cost so far**")
     for key, entry in _by_cost(totals):
         lines.append(f"- {label(key)}: {_price(entry)} ({_n_calls(entry.get('calls') or 0)})")
     note = f"List prices from genai-prices {PRICES_VERSION}, or `models.<role>.price`."
     if any(key.startswith("claude-code:") for key in totals):
         note += " A `claude-code` model runs on a Claude subscription, not billed per token."
-    lines += ["", note, "", "</details>"]
-    return lines
+    return [*lines, "", note, "", "</details>"]
 
 
-def review_lines(runs: list[Run]) -> list[str]:
-    """What this summary's own review cost, collapsed, with each model's
-    tokens, and the pushes after it that posted nothing (their calls are
-    recorded here, since they have no summary of their own)."""
-    own = runs[:1] if runs and runs[0].get("posted") else []
-    later = runs[len(own) :]
-    if not runs:
-        return []
-    models = own[0]["models"] if own else _summed(later)
-    title = f"This review: {_spend(models)}" if own else _later(later)
-    lines = ["", "<details>", f"<summary>{title}</summary>", ""]
+def _token_rows(models: Totals) -> list[str]:
+    rows = []
     for key, entry in _by_cost(models):
         tokens = (
             f"{_count(entry.get('input_tokens'))} in · {_count(entry.get('output_tokens'))} out"
         )
         calls = _n_calls(entry.get("calls") or 0)
-        lines.append(f"- {label(key)}: {tokens} · {_price(entry)} ({calls})")
-    if own and later:
-        lines += ["", _later(later)]
-    return [*lines, "", "</details>"]
+        rows.append(f"- {label(key)}: {tokens} · {_price(entry)} ({calls})")
+    return rows
 
 
 def new_run(review: int, models: Totals, *, posted: bool) -> Run:
@@ -213,8 +213,7 @@ def cost_block(totals: Totals, runs: list[Run]) -> list[str]:
     return [
         "",
         _START,
-        *review_lines(runs),
-        *cost_lines(totals),
+        *cost_lines(totals, runs),
         *(_marker("run", run) for run in runs),
         usage_marker(totals),
         _END,

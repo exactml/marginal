@@ -420,13 +420,16 @@ The summary names the model and effort that reviewed each group, and `--format j
 
 ### Review cost
 
-Each summary ends with two collapsed lines: what its own review cost, with each model's tokens, and what marginal's reviews of the PR have cost so far:
+Each summary ends with one collapsed footer: what its own review cost, with each model's tokens, and what marginal's reviews of the PR have cost so far:
 
 ```
-▶ This review: $0.09 over 2 model calls
+▶ This review: $0.09 over 2 model calls · Cost so far: $0.71 over 8 model calls
+
+  This review
   - anthropic / claude-opus-5-5, high effort: 14,200 in · 2,100 out · $0.0840 (1 call)
   - openai / gpt-5-mini: 9,000 in · 300 out · $0.0060 (1 call)
-▶ Cost so far: $0.71 over 8 model calls
+
+  Cost so far
   - anthropic / claude-opus-5-5, high effort: $0.35 (2 calls)
   - anthropic / claude-opus-5-5: $0.36 (5 calls)
   - openai / gpt-5-mini: $0.0060 (1 call)

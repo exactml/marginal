@@ -7,7 +7,6 @@ from marginal.review.cost import (
     cost_block,
     cost_lines,
     new_run,
-    review_lines,
     run_totals,
     runs_in,
     usage_in,
@@ -78,17 +77,25 @@ def test_a_summary_shows_its_own_review_with_tokens_then_later_quiet_pushes():
         3, run_totals([call(HAIKU, "low", input_tokens=20_000, output_tokens=1_000)]), posted=False
     )
 
-    lines = review_lines([own, quiet])
+    totals = add(own["models"], quiet["models"])
+    lines = cost_lines(totals, [own, quiet])
 
-    assert lines[2] == "<summary>This review: $0.0025 over 1 model call</summary>"
+    # One toggle: both totals in its title, the details inside.
+    assert lines.count("<details>") == 1
+    assert lines[2] == (
+        "<summary>This review: $0.0025 over 1 model call"
+        " · Cost so far: $0.0050 over 2 model calls</summary>"
+    )
+    assert lines.index("**This review**") < lines.index("**Cost so far**")
     assert (
         "- anthropic / claude-haiku-5-5, low effort: 20,000 in · 1,000 out · $0.0025 (1 call)"
         in lines
     )
     assert "1 later push with nothing new: $0.0025 over 1 model call" in lines
+    # A summary from before rounds were recorded has no review of its own.
     assert (
-        review_lines([quiet])[2]
-        == "<summary>1 later push with nothing new: $0.0025 over 1 model call</summary>"
+        cost_lines(totals, [quiet])[2]
+        == "<summary>Cost so far: $0.0050 over 2 model calls</summary>"
     )
 
 
@@ -99,7 +106,7 @@ def test_a_quiet_push_adds_its_round_and_keeps_the_summarys_own():
 
     body = with_cost(body, add(first, first), new_run(2, first, posted=False))
 
-    assert body.count("Cost so far") == body.count("This review") == 1
+    assert body.count("<details>") == 1 and body.count("**This review**") == 1
     assert "<!-- marginal:calls:1 -->" in body
     assert [(r["review"], r["posted"]) for r in runs_in(body)] == [(1, True), (2, False)]
     assert usage_in(body)["anthropic:claude-haiku-5-5:-"]["calls"] == 2
@@ -113,7 +120,7 @@ def test_a_footer_written_before_the_block_markers_is_replaced():
 
     body = with_cost(old, add(first, first), new_run(2, first, posted=False))
 
-    assert body.count("Cost so far") == 1 and body.count("marginal:usage") == 1
+    assert body.count("<details>") == 1 and body.count("marginal:usage") == 1
     assert "<!-- marginal:calls:1 -->" in body
     assert usage_in(body)["anthropic:claude-haiku-5-5:-"]["calls"] == 2
 
