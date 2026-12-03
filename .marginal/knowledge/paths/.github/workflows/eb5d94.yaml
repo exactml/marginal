@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: 'marginal posts its verdict as a `marginal` check run, so the workflow
+  job is given checks: write.'
+about: .github/workflows/marginal.yml
+source: .github/workflows/marginal.yml:29
+pr: 343
+author: exactml
