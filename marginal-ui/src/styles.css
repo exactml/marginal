@@ -189,3 +189,68 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .switch button.on { background: var(--sheet); color: var(--ink); box-shadow: inset 0 -2px 0 var(--pen); }
 .switch .n { font-variant-numeric: tabular-nums; }
 .context { font: 12px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Shared */
+.mono { font-family: var(--mono); font-size: 0.92em; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.strip { display: flex; height: 6px; width: 100%; background: var(--rule-2); }
+.strip i { display: block; height: 100%; }
+.strip .f { background: var(--ink); }
+.strip .d { background: var(--pen); }
+.strip .o { background: transparent; }
+.strip.thin { height: 3px; margin-top: 6px; max-width: 220px; }
+.sev.pre_existing { color: var(--ink-3); }
+
+/* Outcomes: a ledger, not tiles */
+.ov { padding: 24px 32px 48px; max-width: 1100px; }
+.headline { display: flex; flex-wrap: wrap; gap: 10px 44px; align-items: baseline; border-bottom: 1px solid var(--ink); padding-bottom: 18px; }
+.headline .big { font: 400 50px/1 var(--serif); letter-spacing: -0.03em; }
+.headline .big.pen { color: var(--pen); }
+.headline small { font: 12px var(--mono); color: var(--ink-3); letter-spacing: 0; margin-left: 8px; }
+.ledger { margin-top: 30px; }
+.ledger h2 { margin: 0 0 6px; font: 600 10.5px/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+.ledger .wrap { overflow-x: auto; }
+.ledger table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.ledger th { font: 600 10.5px/1.4 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); text-align: left; padding: 8px 14px 8px 0; border-bottom: 1px solid var(--ink); white-space: nowrap; }
+.ledger th.num { text-align: right; }
+.ledger td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+.ledger td:first-child { min-width: 220px; }
+.ledger .bar { width: 34%; min-width: 160px; }
+.legend { display: flex; gap: 18px; align-items: center; margin-top: 18px; }
+.legend i { display: inline-block; width: 12px; height: 6px; margin-right: 6px; vertical-align: middle; }
+.legend .f { background: var(--ink); }
+.legend .d { background: var(--pen); }
+.legend .o { background: var(--rule-2); }
+
+/* Pull requests */
+.item.pr { grid-template-columns: 44px minmax(0, 1fr) auto; }
+.pr-n { text-align: left; color: var(--ink-3); font-size: 12px; padding-top: 1px; }
+.findings { list-style: none; margin: 0; padding: 0; }
+.finding { padding: 12px 0 14px; border-top: 1px solid var(--rule); }
+.finding.dismissed .fmsg { color: var(--ink-3); }
+.fhead { display: flex; gap: 14px; align-items: center; }
+.fhead .meta { margin-left: auto; }
+.outcome { font: 500 10.5px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.outcome.fixed { color: var(--ink); }
+.outcome.dismissed { color: var(--pen); }
+.fmsg { margin: 6px 0 6px; font: 400 16px/1.5 var(--serif); max-width: 70ch; }
+.rounds ol { list-style: none; margin: 8px 0 14px; padding: 0; }
+.rounds li { font: 13px/1.5 var(--sans); font-style: normal; color: var(--ink-2); padding: 3px 0; }
+.rounds li.quiet { color: var(--ink-3); }
+.rounds li .mono { color: var(--ink-3); }
+.rounds li.posted .mono { color: var(--pen); }
+.rail.rounds > .k { display: block; font: 600 10px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--pen); }
+
+/* Help, grouped */
+.help section { display: grid; gap: 6px; }
+.help section + section { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.help .k { font: 600 10px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--pen); }
+.help div { grid-template-columns: 116px 1fr; }
+
+@media (max-width: 860px) {
+  .ov { padding: 18px 16px 36px; }
+  .headline .big { font-size: 38px; }
+  .ledger td:first-child { min-width: 140px; }
+}
+
+.statement code, .fmsg code, .item .t code, .old code { font-size: 0.8em; padding: 0 4px; }

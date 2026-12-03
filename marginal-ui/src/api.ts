@@ -58,7 +58,7 @@ export const fetchProposals = (refresh = false) =>
 // The header marks a write as coming from this page; another site's page
 // can't send it without a CORS preflight the server never allows.
 const write = (url: string, body: object) =>
-  call<{ ok: true }>(url, {
+  call<{ ok?: true; started?: boolean }>(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Marginal-UI": "1" },
     body: JSON.stringify(body),
@@ -69,3 +69,55 @@ const write = (url: string, body: object) =>
 export const rejectClaim = (path: string, intent: "reject" | "remove") =>
   write("/api/claims/reject", { path, intent });
 export const editClaim = (path: string, text: string) => write("/api/claims/edit", { path, text });
+
+// Outcomes: each PR marginal reviewed, from `marginal ui`'s synced cache
+// (marginal/ui/outcomes.py).
+
+export type Outcome = "fixed" | "dismissed" | "open";
+
+export interface Finding {
+  id: number;
+  severity: Level | "pre_existing";
+  outcome: Outcome;
+  // `level:provider:model:effort`, or null before marginal recorded it.
+  by: string | null;
+  path: string | null;
+  line: number | null;
+  url: string | null;
+  created_at: string | null;
+  message: string;
+}
+
+export interface Round {
+  review: number | null;
+  date: string | null;
+  posted: boolean | null;
+  kind: string;
+  cost_usd: number | null;
+}
+
+export interface ReviewedPR {
+  number: number;
+  title: string;
+  url: string;
+  author: string | null;
+  state: "open" | "closed" | "merged";
+  created_at: string;
+  updated_at: string;
+  merged_at: string | null;
+  reviews: number;
+  runs: Round[];
+  findings: Finding[];
+}
+
+export interface Outcomes {
+  repo: string;
+  days: number;
+  synced_at: string | null;
+  syncing: { done: number; total: number | null } | null;
+  error: string | null;
+  prs: ReviewedPR[];
+}
+
+export const fetchOutcomes = () => call<Outcomes>("/api/outcomes");
+export const syncOutcomes = () => write("/api/outcomes/sync", {});
