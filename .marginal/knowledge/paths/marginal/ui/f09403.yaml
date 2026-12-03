@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: Changes made in marginal ui, including removing or editing accepted claims,
+  commit only to the knowledge PR's branch and never straight to the default branch.
+  If no knowledge PR is open, the UI opens one.
+about: marginal/ui/server.py
+source: marginal/ui/server.py:120
+pr: 341
+author: exactml
