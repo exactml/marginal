@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- marginal's mark: the italic m of the wordmark and its red dot. -->
+  <style>
+    .m { fill: #16161a; font: italic 400 30px "Newsreader", "Iowan Old Style", Charter, Georgia, serif; }
+    @media (prefers-color-scheme: dark) { .m { fill: #ecebe6; } }
+  </style>
+  <text class="m" x="1" y="23">m</text>
+  <circle cx="27.5" cy="21.5" r="3" fill="#d4321c" />
+</svg>
