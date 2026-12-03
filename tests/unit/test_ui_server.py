@@ -180,3 +180,19 @@ def test_removing_a_claim_that_is_only_proposed_is_refused(ui, github):
     )
     assert response.status_code == 400
     github.delete_file.assert_not_called()
+
+
+def test_outcomes_start_the_first_sync_and_refresh_on_request(github, tmp_path):
+    outcomes = MagicMock(never_synced=True)
+    outcomes.start.return_value = True
+    outcomes.snapshot.return_value = {"prs": [], "syncing": {"done": 0, "total": 3}}
+    with patch("marginal.ui.server.load_proposals", return_value=PROPOSALS):
+        client = TestClient(
+            create_app(github, "acme/shop", tmp_path, outcomes=outcomes),
+            base_url="http://localhost",
+        )
+        assert client.get("/api/outcomes").json()["syncing"]["total"] == 3
+        assert outcomes.start.call_count == 1
+        assert client.post("/api/outcomes/sync").status_code == 403
+        client.post("/api/outcomes/sync", headers=WRITE)
+    assert outcomes.start.call_count == 2

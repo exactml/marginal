@@ -22,6 +22,7 @@ from marginal.cli.propose import KNOWLEDGE_BRANCH, open_knowledge_pr, prepare_kn
 from marginal.context.knowledge import parse_accepted
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError, GitHubNotFoundError
+from marginal.ui.outcomes import OutcomesSync
 from marginal.ui.proposals import load_proposals
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -29,7 +30,12 @@ WRITE_HEADER = "x-marginal-ui"
 LOCAL_HOSTS = ["127.0.0.1", "localhost", "::1"]
 
 
-def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -> Starlette:
+def create_app(
+    client: GitHubClient,
+    repo: str,
+    static_dir: Path = STATIC_DIR,
+    outcomes: OutcomesSync | None = None,
+) -> Starlette:
     cache: dict[str, object] = {}
 
     def proposals() -> dict[str, object]:
@@ -102,7 +108,24 @@ def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -
 
         return _commit(cache, lambda: _on_knowledge_branch(client, proposals(), write))
 
+    async def get_outcomes(request: Request) -> JSONResponse:
+        if outcomes is None:
+            return JSONResponse({"error": "outcomes aren't available"}, status_code=404)
+        if outcomes.never_synced:
+            outcomes.start()  # the first visit fills the cache in the background
+        return JSONResponse(outcomes.snapshot())
+
+    async def sync_outcomes(request: Request) -> JSONResponse:
+        # Guarded like a write: it spends the token's API calls.
+        if request.headers.get(WRITE_HEADER) != "1":
+            return JSONResponse({"error": f"missing {WRITE_HEADER} header"}, status_code=403)
+        if outcomes is None:
+            return JSONResponse({"error": "outcomes aren't available"}, status_code=404)
+        return JSONResponse({"started": outcomes.start()})
+
     routes = [
+        Route("/api/outcomes", get_outcomes),
+        Route("/api/outcomes/sync", sync_outcomes, methods=["POST"]),
         Route("/api/proposals", get_proposals),
         Route("/api/claims/reject", reject, methods=["POST"]),
         Route("/api/claims/edit", edit, methods=["POST"]),
