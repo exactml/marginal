@@ -18,10 +18,10 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from marginal.cli.propose import KNOWLEDGE_BRANCH
+from marginal.cli.propose import KNOWLEDGE_BRANCH, open_knowledge_pr, prepare_knowledge_branch
 from marginal.context.knowledge import parse_accepted
 from marginal.github.client import GitHubClient
-from marginal.github.errors import GitHubError
+from marginal.github.errors import GitHubError, GitHubNotFoundError
 from marginal.ui.proposals import load_proposals
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -50,10 +50,15 @@ def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -
         if error:
             return error
         claim_id = Path(path).stem
+        what = "Remove accepted" if _is_accepted(proposals(), path) else "Reject"
         return _commit(
             cache,
-            lambda: client.delete_file(
-                path, KNOWLEDGE_BRANCH, f"Reject claim {claim_id} (marginal ui)"
+            lambda: _on_knowledge_branch(
+                client,
+                proposals(),
+                lambda: client.delete_file(
+                    path, KNOWLEDGE_BRANCH, f"{what} claim {claim_id} (marginal ui)"
+                ),
             ),
         )
 
@@ -68,12 +73,16 @@ def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -
                 status_code=400,
             )
         claim_id = Path(path).stem
-        return _commit(
-            cache,
-            lambda: client.update_file(
-                path, text, KNOWLEDGE_BRANCH, f"Edit claim {claim_id} (marginal ui)"
-            ),
-        )
+        message = f"Edit claim {claim_id} (marginal ui)"
+
+        def write() -> None:
+            try:
+                client.update_file(path, text, KNOWLEDGE_BRANCH, message)
+            except GitHubNotFoundError:
+                # An accepted claim the knowledge branch doesn't hold yet.
+                client.create_file(path, text, KNOWLEDGE_BRANCH, message)
+
+        return _commit(cache, lambda: _on_knowledge_branch(client, proposals(), write))
 
     routes = [
         Route("/api/proposals", get_proposals),
@@ -89,9 +98,28 @@ def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -
     )
 
 
+def _is_accepted(data: dict[str, object], path: str) -> bool:
+    return any(c["path"] == path for c in data["accepted"])  # type: ignore[union-attr]
+
+
+def _on_knowledge_branch(client: GitHubClient, data: dict[str, object], write) -> None:
+    """Make `write`'s commit on the knowledge branch. Changes to accepted claims
+    go through the knowledge PR too, never straight to the default branch, so
+    with none open the branch is prepared as `marginal propose` does and the
+    PR opened after the commit (GitHub won't open one without a change)."""
+    if data["pull_request"] is not None:
+        write()
+        return
+    base = str(data["default_branch"])
+    pull, _ = prepare_knowledge_branch(client, base)
+    write()
+    if pull is None:
+        open_knowledge_pr(client, base)
+
+
 async def _claim_path(request: Request, proposals) -> tuple[str, JSONResponse | None]:
     """The proposed claim file a write names, or the error to answer with.
-    Only files in the open proposal can be written, never any other path."""
+    Only proposed or accepted claim files can be written, never any other path."""
     if request.headers.get(WRITE_HEADER) != "1":
         return "", JSONResponse({"error": f"missing {WRITE_HEADER} header"}, status_code=403)
     try:
@@ -100,11 +128,12 @@ async def _claim_path(request: Request, proposals) -> tuple[str, JSONResponse | 
         return "", JSONResponse({"error": "expected a JSON body"}, status_code=400)
     path = body.get("path") if isinstance(body, dict) else None
     try:
-        known = {c["path"] for c in proposals()["claims"]}
+        data = proposals()
+        known = {c["path"] for c in data["claims"] + data["accepted"]}
     except GitHubError as exc:
         return "", JSONResponse({"error": str(exc)}, status_code=502)
     if path not in known:
-        return "", JSONResponse({"error": "not a claim in the open proposal"}, status_code=404)
+        return "", JSONResponse({"error": "not a proposed or accepted claim"}, status_code=404)
     return str(path), None
 
 

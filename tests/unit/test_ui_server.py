@@ -3,15 +3,16 @@ from unittest.mock import MagicMock, patch
 import pytest
 from starlette.testclient import TestClient
 
-from marginal.github.errors import GitHubAPIError
+from marginal.github.errors import GitHubAPIError, GitHubNotFoundError
 from marginal.ui.server import create_app
 
 PATH = ".marginal/knowledge/paths/shop/p1.yaml"
+ACCEPTED = ".marginal/knowledge/paths/shop/a1.yaml"
 PROPOSALS = {
     "default_branch": "main",
-    "accepted": 0,
-    "pull_request": {},
+    "pull_request": {"number": 7},
     "claims": [{"path": PATH}],
+    "accepted": [{"path": ACCEPTED}],
 }
 VALID = "repo: shop\nkind: rule\nstatement: Discounts stack additively.\nabout: shop/discounts.py\n"
 WRITE = {"x-marginal-ui": "1"}
@@ -113,3 +114,35 @@ def test_marginal_ui_serves_on_localhost_only(monkeypatch):
     with patch("uvicorn.run") as run:
         assert main(["ui", "--repo", "acme/shop", "--port", "5200", "--no-browser"]) == 0
     assert run.call_args.kwargs["host"] == "127.0.0.1" and run.call_args.kwargs["port"] == 5200
+
+
+def test_an_accepted_claim_is_removed_or_edited_through_the_knowledge_pr(ui, github):
+    client, _ = ui
+    github.update_file.side_effect = GitHubNotFoundError(404, "Not Found")
+
+    client.post("/api/claims/reject", json={"path": ACCEPTED}, headers=WRITE)
+    client.post("/api/claims/edit", json={"path": ACCEPTED, "text": VALID}, headers=WRITE)
+
+    github.delete_file.assert_called_once_with(
+        ACCEPTED, "marginal/knowledge", "Remove accepted claim a1 (marginal ui)"
+    )
+    # Not on the knowledge branch yet: the edit adds it there.
+    github.create_file.assert_called_once_with(
+        ACCEPTED, VALID, "marginal/knowledge", "Edit claim a1 (marginal ui)"
+    )
+
+
+def test_with_no_open_knowledge_pr_a_change_opens_one(github, tmp_path):
+    data = {**PROPOSALS, "pull_request": None, "claims": []}
+    with (
+        patch("marginal.ui.server.load_proposals", return_value=data),
+        patch("marginal.ui.server.prepare_knowledge_branch", return_value=(None, True)) as prep,
+        patch("marginal.ui.server.open_knowledge_pr") as open_pr,
+    ):
+        client = TestClient(create_app(github, "acme/shop", tmp_path), base_url="http://localhost")
+        response = client.post("/api/claims/reject", json={"path": ACCEPTED}, headers=WRITE)
+
+    assert response.json() == {"ok": True}
+    prep.assert_called_once_with(github, "main")
+    github.delete_file.assert_called_once()
+    open_pr.assert_called_once_with(github, "main")

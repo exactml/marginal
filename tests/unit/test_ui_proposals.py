@@ -48,7 +48,7 @@ def _client(open_pr=True, files=None, texts=None):
 def test_proposals_come_worst_first_with_flags_and_evidence():
     result = load_proposals(_client())
 
-    assert result["pull_request"]["number"] == 7 and result["accepted"] == 1
+    assert result["pull_request"]["number"] == 7 and len(result["accepted"]) == 1
     first, second = result["claims"]
     assert first["id"] == "p2" and first["level"] == "critical"
     assert first["flags"][0]["id"] == "silences"
@@ -67,9 +67,46 @@ def test_removed_and_rejected_files_are_not_proposals():
 def test_no_open_knowledge_pr_means_no_proposals():
     result = load_proposals(_client(open_pr=False))
     assert result["pull_request"] is None and result["claims"] == []
+    assert [c["id"] for c in result["accepted"]] == ["a1"]
 
 
 def test_is_claim_file():
     assert is_claim_file(".marginal/knowledge/repo/a.yaml")
     assert not is_claim_file(".marginal/knowledge/rejected/a.yaml")
     assert not is_claim_file(".marginal/config.yaml")
+
+
+def test_accepted_claims_show_what_the_open_proposal_does_to_them():
+    files = [
+        {"filename": ".marginal/knowledge/paths/shop/p1.yaml", "status": "added"},
+        {"filename": ".marginal/knowledge/paths/shop/a1.yaml", "status": "modified"},
+        {"filename": ".marginal/knowledge/paths/shop/a2.yaml", "status": "removed"},
+    ]
+    accepted = {
+        f".marginal/knowledge/paths/shop/{i}.yaml": (
+            f"repo: shop\nkind: rule\nstatement: Rule {i}.\nabout: shop/{i}.py\n"
+        )
+        for i in ("a1", "a2", "a3")
+    }
+    client = _client(
+        files=files,
+        texts={
+            "main": accepted,
+            "h1": {
+                ".marginal/knowledge/paths/shop/p1.yaml": "repo: shop\nkind: rule\n"
+                "statement: New rule.\nabout: shop/p1.py\n",
+                ".marginal/knowledge/paths/shop/a1.yaml": "repo: shop\nkind: rule\n"
+                "statement: Rule a1, edited.\nabout: shop/a1.py\n",
+            },
+        },
+    )
+    client.list_files.return_value = list(accepted)
+
+    result = load_proposals(client)
+
+    assert {c["id"]: c["change"] for c in result["claims"]} == {"p1": "new", "a1": "edit"}
+    assert {c["id"]: c["pending"] for c in result["accepted"]} == {
+        "a1": "edit",
+        "a2": "removal",
+        "a3": None,
+    }
