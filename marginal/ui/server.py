@@ -1,0 +1,125 @@
+"""The `marginal ui` web app: a JSON API over GitHub plus the prebuilt frontend.
+
+It runs on the user's machine with the user's token, and its writes commit to
+the knowledge PR, so it guards them: only `localhost` hosts are served (no DNS
+rebinding), and a write must carry the `X-Marginal-UI` header, which a page on
+another origin can't send without a CORS preflight this app never grants.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from marginal.cli.propose import KNOWLEDGE_BRANCH
+from marginal.context.knowledge import parse_accepted
+from marginal.github.client import GitHubClient
+from marginal.github.errors import GitHubError
+from marginal.ui.proposals import load_proposals
+
+STATIC_DIR = Path(__file__).parent / "static"
+WRITE_HEADER = "x-marginal-ui"
+LOCAL_HOSTS = ["127.0.0.1", "localhost", "::1"]
+
+
+def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -> Starlette:
+    cache: dict[str, object] = {}
+
+    def proposals() -> dict[str, object]:
+        if "proposals" not in cache:
+            cache["proposals"] = {"repo": repo, **load_proposals(client)}
+        return cache["proposals"]  # type: ignore[return-value]
+
+    async def get_proposals(request: Request) -> JSONResponse:
+        if request.query_params.get("refresh"):
+            cache.clear()
+        try:
+            return JSONResponse(proposals())
+        except GitHubError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=502)
+
+    async def reject(request: Request) -> JSONResponse:
+        path, error = await _claim_path(request, proposals)
+        if error:
+            return error
+        claim_id = Path(path).stem
+        return _commit(
+            cache,
+            lambda: client.delete_file(
+                path, KNOWLEDGE_BRANCH, f"Reject claim {claim_id} (marginal ui)"
+            ),
+        )
+
+    async def edit(request: Request) -> JSONResponse:
+        path, error = await _claim_path(request, proposals)
+        if error:
+            return error
+        text = (await request.json()).get("text")
+        if not isinstance(text, str) or parse_accepted(path, text) is None:
+            return JSONResponse(
+                {"error": "not a valid claim: needs repo, kind (rule or decision), statement"},
+                status_code=400,
+            )
+        claim_id = Path(path).stem
+        return _commit(
+            cache,
+            lambda: client.update_file(
+                path, text, KNOWLEDGE_BRANCH, f"Edit claim {claim_id} (marginal ui)"
+            ),
+        )
+
+    routes = [
+        Route("/api/proposals", get_proposals),
+        Route("/api/claims/reject", reject, methods=["POST"]),
+        Route("/api/claims/edit", edit, methods=["POST"]),
+    ]
+    if (static_dir / "index.html").is_file():
+        routes.append(Mount("/", StaticFiles(directory=static_dir, html=True)))
+    else:
+        routes.append(Route("/", _not_built))
+    return Starlette(
+        routes=routes, middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)]
+    )
+
+
+async def _claim_path(request: Request, proposals) -> tuple[str, JSONResponse | None]:
+    """The proposed claim file a write names, or the error to answer with.
+    Only files in the open proposal can be written, never any other path."""
+    if request.headers.get(WRITE_HEADER) != "1":
+        return "", JSONResponse({"error": f"missing {WRITE_HEADER} header"}, status_code=403)
+    try:
+        body = await request.json()
+    except ValueError:
+        return "", JSONResponse({"error": "expected a JSON body"}, status_code=400)
+    path = body.get("path") if isinstance(body, dict) else None
+    try:
+        known = {c["path"] for c in proposals()["claims"]}
+    except GitHubError as exc:
+        return "", JSONResponse({"error": str(exc)}, status_code=502)
+    if path not in known:
+        return "", JSONResponse({"error": "not a claim in the open proposal"}, status_code=404)
+    return str(path), None
+
+
+def _commit(cache: dict[str, object], write) -> JSONResponse:
+    try:
+        write()
+    except GitHubError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
+    cache.clear()  # the next read shows the branch as it is now
+    return JSONResponse({"ok": True})
+
+
+async def _not_built(request: Request) -> PlainTextResponse:
+    return PlainTextResponse(
+        "marginal ui's frontend isn't built. In a source checkout run:\n\n"
+        "  cd marginal-ui && npm ci && npm run build\n",
+        status_code=503,
+    )

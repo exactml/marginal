@@ -196,3 +196,7 @@ graphify-out/
 # review-quality benchmark output (make review-quality)
 tests/integration/review_quality/raw/
 tests/integration/review_quality/score.json
+
+# marginal ui: built from marginal-ui/ (npm run build), shipped in the wheel
+marginal/ui/static/
+marginal-ui/node_modules/
