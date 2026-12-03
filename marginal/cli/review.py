@@ -16,7 +16,7 @@ from marginal.cli.compact import (
     close_resolved_findings,
     is_closed,
 )
-from marginal.cli.propose import trusted_author
+from marginal.cli.propose import KNOWLEDGE_BRANCH, trusted_author
 from marginal.config.errors import ConfigError
 from marginal.config.schema import (
     MarginalConfig,
@@ -1082,6 +1082,16 @@ def _skip_reason(review: ReviewConfig, pull_request: dict[str, object]) -> str |
         return "review.enabled is false"
     if review.skip_drafts and pull_request.get("draft"):
         return "the PR is a draft (review.skip_drafts)"
+    # The knowledge PR holds claims for people to triage, not code. Only this
+    # repo's own branch: a fork can't dodge review by naming one the same.
+    head = pull_request.get("head") or {}
+    base_repo = ((pull_request.get("base") or {}).get("repo") or {}).get("full_name")
+    if (
+        head.get("ref") == KNOWLEDGE_BRANCH
+        and base_repo
+        and ((head.get("repo") or {}).get("full_name") == base_repo)
+    ):
+        return "it's marginal's knowledge PR: claims to triage (marginal ui), not code"
     user = pull_request.get("user") or {}
     if review.skip_bots and user.get("type") == "Bot":
         return f"the PR was opened by a bot, {user.get('login')} (review.skip_bots)"
