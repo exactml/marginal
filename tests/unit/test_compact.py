@@ -32,6 +32,7 @@ def client(tmp_path, monkeypatch):
         cls.return_value.list_review_comments.return_value = []
         cls.return_value.list_review_threads.return_value = []
         cls.return_value.list_issue_comments.return_value = []
+        cls.return_value.get_files.return_value = {}
         yield cls.return_value
 
 
@@ -418,6 +419,84 @@ def test_the_prompt_shows_each_findings_replies_and_the_later_pr_comments(client
     assert "Other pull request comments:\n\ncomment 9 by @bob: LGTM" in prompt
     assert "Too early to count." not in prompt
     assert "ack" not in prompt.split("Current diff:")[0]
+
+
+def test_the_prompt_shows_the_code_around_a_finding_at_the_head(client, provider):
+    # A fix that restores the base branch's line drops out of the diff, so the
+    # model needs the head's code to see it (#308).
+    client.get_pull_request.return_value = {"head": {"sha": "abc123"}, "base": {"sha": "b"}}
+    client.list_review_comments.return_value = [_finding(1, line=2)]
+    client.get_files.return_value = {"retry.py": "import time\nretry_with_backoff()\nretry()"}
+    provider.generate_structured = _answers((1, False, "The original call is back."))
+
+    _compact()
+
+    client.get_files.assert_called_once_with(["retry.py"], "abc123")
+    prompt = provider.generate_structured.call_args.args[0]
+    finding = prompt.index("--- finding 1 at retry.py:2 ---")
+    code = "Current code around it:\n1: import time\n2: retry_with_backoff()\n3: retry()"
+    assert prompt.index(code) > finding
+
+
+_IMPORTS = "".join(f"import m{i}\n" for i in range(15))
+
+
+def test_an_outdated_findings_line_is_followed_to_the_head(client, provider):
+    # Restoring the line makes GitHub outdate the comment: `line` is null and
+    # `original_line` counts lines in the commit it was posted on. 15 imports
+    # added above it since then move it from 3 to 18, past the shown window.
+    finding = _finding(1, line=None) | {"original_line": 3, "original_commit_id": "old"}
+    client.list_review_comments.return_value = [finding]
+    client.get_files.side_effect = lambda paths, ref: {
+        "old": {"retry.py": "import time\n\ntime.sleep(1)\nretry()"},
+        "head": {"retry.py": "import time\n" + _IMPORTS + "\nretry_with_backoff()\nretry()"},
+    }[ref]
+    client.get_pull_request.return_value = {"head": {"sha": "head"}, "base": {"sha": "b"}}
+    provider.generate_structured = _answers((1, False, "Restored."))
+
+    _compact()
+
+    prompt = provider.generate_structured.call_args.args[0]
+    assert "18: retry_with_backoff()" in prompt
+
+
+def test_an_unreadable_original_commit_only_drops_its_own_findings_code(client, provider):
+    outdated = _finding(1, line=None) | {"original_line": 2, "original_commit_id": "gone"}
+    client.list_review_comments.return_value = [outdated, _finding(2, line=2)]
+
+    def get_files(paths, ref):
+        if ref == "gone":
+            raise GitHubAPIError(422, "No commit found")
+        return {"retry.py": "import time\nretry_with_backoff()"}
+
+    client.get_files.side_effect = get_files
+    provider.generate_structured = _answers((1, True, "Unchanged."), (2, True, "Unchanged."))
+
+    _compact()
+
+    prompt = provider.generate_structured.call_args.args[0]
+    assert prompt.count("Current code around it") == 1
+    assert prompt.index("Current code around it") > prompt.index("--- finding 2 at")
+
+
+def test_an_outdated_finding_without_its_original_file_shows_no_code(client, provider):
+    finding = _finding(1, line=None) | {"original_line": 2, "original_commit_id": "gone"}
+    client.list_review_comments.return_value = [finding]
+    client.get_files.side_effect = lambda paths, ref: {"retry.py": "a\nb"} if ref != "gone" else {}
+    provider.generate_structured = _answers((1, True, "Unchanged."))
+
+    _compact()
+
+    assert "Current code around it" not in provider.generate_structured.call_args.args[0]
+
+
+def test_the_recheck_still_runs_when_the_head_code_cant_be_read(client, provider):
+    client.list_review_comments.return_value = [_finding(1)]
+    client.get_files.side_effect = GitHubAPIError(500, "Internal Server Error")
+    provider.generate_structured = _answers((1, True, "Unchanged."))
+
+    assert _compact() == 0
+    assert "Current code around it" not in provider.generate_structured.call_args.args[0]
 
 
 # -- retrying a thread resolve that failed earlier --------------------------

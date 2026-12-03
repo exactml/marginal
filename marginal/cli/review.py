@@ -485,6 +485,7 @@ def run_review(
                 pr_number,
                 files,
                 review_comments,
+                str(pull_request["head"]["sha"]),
             )
             recheck = LevelCall(
                 "recheck", reviewer_model, "low", [], usage=_usage_since(before, usage())
@@ -1099,6 +1100,7 @@ def _close_resolved_findings(
     pr_number: int,
     files: list[dict[str, object]],
     review_comments: list[dict[str, object]],
+    head_sha: str,
 ) -> set[object]:
     """Best-effort `marginal compact --comment` for a re-review: logs one line
     to stderr and never fails the review or touches stdout. Returns the ids of
@@ -1113,6 +1115,7 @@ def _close_resolved_findings(
             client.list_review_threads(pr_number),
             client.list_issue_comments(pr_number),
             max_prompt_tokens=max_prompt_tokens,
+            head_sha=head_sha,
             post=True,
             log_prefix="marginal review",
         )
