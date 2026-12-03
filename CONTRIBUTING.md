@@ -2,8 +2,12 @@
 
 ## Setup
 
+marginal needs Python 3.11 or newer. If `python3 --version` is older, use a
+newer interpreter in its place (e.g. `python3.12`). A `.venv` made with an
+older Python fails on import; delete it and make a new one.
+
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev,oic]"
 ```
