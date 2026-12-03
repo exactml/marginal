@@ -45,7 +45,9 @@ test -f .venv/pyvenv.cfg && echo "existing venv found" || echo "no venv yet"
   if it's 3.11 or newer. If it's older (one made before marginal dropped
   3.10), every test fails on import: tell the user, and only after they
   agree, delete it and create a new one with a 3.11+ interpreter.
-- If not, create it: `python3 -m venv .venv`.
+- If not, create it with the 3.11+ interpreter from Step 1: `python3 -m venv .venv`
+  only when Step 1 showed `python3` is 3.11 or newer, otherwise that
+  interpreter (e.g. `python3.12 -m venv .venv`).
 
 Either way, confirm it's valid before moving on:
 
