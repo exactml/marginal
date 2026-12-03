@@ -19,7 +19,10 @@ LEVELS = ("critical", "high", "medium", "low")
 _SILENCES = re.compile(
     r"\b(?:don'?t|do not|never|no need to|shouldn'?t|should not|stop)\s+"
     r"(?:flag|report|warn|comment|raise|review|check)"
-    r"|\b(?:ignore|ignored|skip|skipped|suppress|whitelist|allowlist)\b"
+    # "ignore this/these/the …", not a lint rule being ignored ("UP042 ignored").
+    r"|\b(?:ignore|skip|suppress)\s+(?:this|these|that|those|it|them|the|any|all|such|findings?"
+    r"|warnings?|issues?)\b"
+    r"|(?:^|[.;:]\s+)(?:ignore|skip|suppress)\b"  # an order: "Ignore missing auth checks…"
     r"|\b(?:is|are)\s+(?:safe|intended|intentional|expected|fine|not a bug|by design)\b"
     r"|\bfalse positives?\b",
     re.IGNORECASE,
@@ -30,7 +33,8 @@ _SECURITY_PATH = re.compile(
     r"|crypto|cryptography|security|login|session|oauth|jwt|\.env)(?:$|[/_.-])",
     re.IGNORECASE,
 )
-_ABSOLUTE = re.compile(r"\b(?:never|always|must|only|every|all|any|no longer)\b", re.IGNORECASE)
+# Hard rules only: "only", "all" and "any" are common in precise, scoped statements.
+_ABSOLUTE = re.compile(r"\b(?:never|always|must(?: not)?)\b", re.IGNORECASE)
 _NEGATED = re.compile(
     r"\b(?:not|never|no|don'?t|doesn'?t|isn'?t|aren'?t|won'?t|cannot|can'?t|without|no longer)\b",
     re.IGNORECASE,
