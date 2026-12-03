@@ -148,10 +148,6 @@ export function Cost() {
         <main className="ov viz-root">
           <div className="headline">
             <span className="big">
-              {recorded}
-              <small>PRs</small>
-            </span>
-            <span className="big">
               {money(total.usd ?? priced.reduce((n, p) => n + (p.cost_usd ?? 0), 0))}
               <small>{total.usd === null ? "spent on priced calls" : "spent"}</small>
             </span>
@@ -170,10 +166,6 @@ export function Cost() {
             <span className="big">
               {priced.length ? money(priced.reduce((n, p) => n + (p.cost_usd ?? 0), 0) / priced.length) : "—"}
               <small>per PR</small>
-            </span>
-            <span className="big">
-              {recorded ? tokens(Math.round((total.input + total.cacheRead + total.cacheWrite) / recorded)) : "—"}
-              <small>input tokens per PR</small>
             </span>
           </div>
 
