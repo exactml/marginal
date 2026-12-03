@@ -30,11 +30,10 @@ const tokens = (n: number) =>
 
 // Every recorded round, by day and model. Rounds carry their own date and
 // calls by model, so the chart needs no extra GitHub reads. A model is one row
-// and one color whatever the effort; the efforts it ran at are listed with it.
+// and one color whatever the effort; `byEffort` holds the rows it opens into.
 function collect(prs: ReviewedPR[]) {
   const days = new Map<string, Map<string, Usage>>();
   const models = new Map<string, Usage>();
-  const efforts = new Map<string, Set<string>>();
   // The same usage split by effort, for a model's own breakdown.
   const byEffort = new Map<string, Map<string, Usage>>();
   for (const pr of prs) {
@@ -43,7 +42,6 @@ function collect(prs: ReviewedPR[]) {
       const day = days.get(run.date) ?? new Map<string, Usage>();
       for (const [full, u] of Object.entries(run.by_model ?? {})) {
         const key = baseOf(full);
-        efforts.set(key, (efforts.get(key) ?? new Set()).add(splitModel(full).effort));
         const d = day.get(key) ?? empty();
         add(d, u);
         day.set(key, d);
@@ -59,7 +57,7 @@ function collect(prs: ReviewedPR[]) {
       days.set(run.date, day);
     }
   }
-  return { days, models, efforts, byEffort };
+  return { days, models, byEffort };
 }
 
 // Fixed categorical order (validated against both surfaces): a model keeps its
