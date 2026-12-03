@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: Changes to GitHub access, secret redaction, trust, the UI's write guards
+  and workflows always get the high-effort review model, because a miss there costs
+  a lot. Docs and small test changes get a cheap model.
+about: .marginal/config.yaml
+source: .marginal/config.yaml:9
+pr: 343
+author: exactml
