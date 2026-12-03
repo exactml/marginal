@@ -363,6 +363,26 @@ class GitHubClient:
             "DELETE", url, json={"message": message, "sha": blob["sha"], "branch": branch}
         )
 
+    def update_file(self, path: str, text: str, branch: str, message: str) -> None:
+        """Commit `text` as the new content of existing file `path` on `branch`.
+
+        Requires `permissions.write.push`.
+        """
+        self._require_write("push")
+        url = f"/repos/{self._repo}/contents/{quote(path)}"
+        # GitHub replaces a file only given the blob it holds now.
+        blob = self._request("GET", url, params={"ref": branch})
+        self._request(
+            "PUT",
+            url,
+            json={
+                "message": message,
+                "content": base64.b64encode(text.encode()).decode(),
+                "sha": blob["sha"],
+                "branch": branch,
+            },
+        )
+
     def list_pull_requests(self, head: str) -> list[dict[str, object]]:
         """The newest 100 pull requests from this repo's branch `head`, open
         or closed, newest first."""
