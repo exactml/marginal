@@ -1,4 +1,6 @@
 name: Review quality
+# The ref in the name lets cut-release find the run it started.
+run-name: Review quality (${{ inputs.ref }})
 
 on:
   # Started by hand only: the benchmark calls the model and costs money, so a
