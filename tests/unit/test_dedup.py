@@ -3,8 +3,10 @@ from marginal.review.dedup import (
     finding_fingerprint,
     fingerprint_marker,
     nearby_fingerprints,
+    nearby_fingerprints_of,
     posted_fingerprints,
 )
+from marginal.review.schema import Checks, Evidence, Finding
 
 PATCH = (
     "@@ -10,3 +10,4 @@ def retry():\n"
@@ -226,3 +228,33 @@ def test_current_fingerprints_read_the_badge_without_a_confidence():
     posted = current_fingerprints([{"body": body, "path": "backoff.py", "line": 11}], patches)
 
     assert nearby(11, file="backoff.py") & posted
+
+
+def _broken_test_finding(evidence_line=11, verified=True, severity="high"):
+    finding = Finding(
+        file="tests/test_retry.py",
+        line=17,
+        severity=severity,
+        message="The longer sleep breaks the timing test",
+        evidence=[Evidence(file="retry.py", line=evidence_line, quote="time.sleep(1)")],
+    )
+    finding._checks = Checks(quotes=(verified,), trigger_concrete=True, caller_shown=False)
+    return finding
+
+
+def test_a_repeat_pinned_to_another_file_matches_by_its_evidence():
+    # Run 1 posted this on retry.py:11; run 2 pins it to the test it breaks,
+    # a file outside the diff, but its evidence still quotes retry.py:11.
+    posted = {fp(11)}
+
+    assert nearby_fingerprints_of(_broken_test_finding(), {"retry.py": PATCH}) & posted
+
+
+def test_evidence_matches_only_when_verified_same_severity_and_in_the_diff():
+    posted = {fp(11)}
+    patches = {"retry.py": PATCH}
+
+    assert not nearby_fingerprints_of(_broken_test_finding(verified=False), patches) & posted
+    assert not nearby_fingerprints_of(_broken_test_finding(severity="low"), patches) & posted
+    assert not nearby_fingerprints_of(_broken_test_finding(evidence_line=30), patches) & posted
+    assert not nearby_fingerprints_of(_broken_test_finding(), {}) & posted
