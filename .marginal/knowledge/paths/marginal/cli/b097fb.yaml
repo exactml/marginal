@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: Findings posted before marginal recorded which level and model found them
+  are counted under an 'unknown' bucket in the by-level stats.
+about: marginal/cli/stats.py
+source: marginal/cli/stats.py:33
+pr: 333
+author: exactml
