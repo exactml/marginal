@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A model call with no known price makes the cost total unknown. It is never
+  counted as free or quietly left out of a smaller sum.
+about: marginal-ui/src/Cost.tsx
+source: marginal-ui/src/Cost.tsx:23
+pr: 342
+author: exactml
