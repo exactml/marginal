@@ -1,9 +1,0 @@
-repo: marginal
-kind: decision
-statement: The dev-setup skill deletes and rebuilds an existing venv older than 3.11
-  only after the user agrees, so it never removes a contributor's environment without
-  asking.
-about: .claude/skills/dev-setup/SKILL.md
-source: .claude/skills/dev-setup/SKILL.md:47
-pr: 334
-author: exactml
