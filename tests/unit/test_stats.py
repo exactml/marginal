@@ -6,7 +6,7 @@ import pytest
 
 from marginal.cli import main
 from marginal.cli.compact import DISMISSED_SUFFIX, _resolution
-from marginal.cli.stats import _cost, finding_outcomes
+from marginal.cli.stats import _cost, finding_outcomes, finding_rows
 from marginal.review.cost import cost_block, new_run, with_cost
 from marginal.review.dedup import by_marker, fingerprint_marker
 from marginal.review.render import calls_marker
@@ -61,6 +61,31 @@ def test_finding_outcomes_tell_fixed_dismissed_and_open_apart():
 def client():
     with patch("marginal.cli.stats.GitHubClient") as client_cls:
         yield client_cls.return_value
+
+
+def test_finding_rows_carry_where_and_what_each_finding_says():
+    body = (
+        "🟡 **Medium** · 🔁 on code reviewed before\n\nThe edit key fills the editor.\n\n"
+        "Second paragraph.\n\n<details><summary>Why</summary>x</details>\n"
+        + fingerprint_marker("0123456789abcdef")
+    )
+    outdated = {
+        "id": 7,
+        "body": body,
+        "user": _BOT,
+        "path": "ui/App.tsx",
+        "line": None,
+        "original_line": 161,
+        "html_url": "https://github.com/acme/shop/pull/3#discussion_r7",
+        "created_at": "2026-12-03T13:00:00Z",
+    }
+
+    (row,) = finding_rows([outdated], [])
+
+    assert row["severity"] == "medium" and row["outcome"] == "open" and row["by"] is None
+    assert (row["path"], row["line"]) == ("ui/App.tsx", 161)
+    assert row["url"].endswith("#discussion_r7")
+    assert row["message"] == "The edit key fills the editor.\n\nSecond paragraph."
 
 
 def _pr(number, days_ago, merged=True):
