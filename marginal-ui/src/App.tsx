@@ -176,13 +176,8 @@ export function App() {
         <span className="logo">
           marginal<b>.</b>
         </span>
-        <nav className="tabs" aria-label="Views">
-          <button className={view === "proposals" ? "on" : ""} onClick={() => show("proposals")}>
-            proposals {data?.claims.length ?? ""} <kbd>1</kbd>
-          </button>
-          <button className={view === "accepted" ? "on" : ""} onClick={() => show("accepted")}>
-            accepted {data?.accepted.length ?? ""} <kbd>2</kbd>
-          </button>
+        <nav className="tabs" aria-label="Sections">
+          <span className="on">knowledge</span>
         </nav>
         <span className="sync">
           {data?.repo}
@@ -195,6 +190,42 @@ export function App() {
           </button>
         </span>
       </header>
+
+      <div className="subbar">
+        <div className="switch" role="tablist" aria-label="Knowledge">
+          <button role="tab" aria-selected={view === "proposals"} className={view === "proposals" ? "on" : ""} onClick={() => show("proposals")}>
+            proposed <span className="n">{data?.claims.length ?? ""}</span> <kbd>1</kbd>
+          </button>
+          <button role="tab" aria-selected={view === "accepted"} className={view === "accepted" ? "on" : ""} onClick={() => show("accepted")}>
+            accepted <span className="n">{data?.accepted.length ?? ""}</span> <kbd>2</kbd>
+          </button>
+        </div>
+        {data && (
+          <span className="context">
+            {view === "proposals" && pr ? (
+              <>
+                <a href={pr.url} target="_blank" rel="noreferrer">
+                  #{pr.number}
+                </a>{" "}
+                · {keptCount} of {data.claims.length} kept · merging it accepts what's left
+              </>
+            ) : view === "accepted" ? (
+              <>
+                on {data.default_branch} · loaded into reviews
+                {pr && (
+                  <>
+                    {" "}
+                    · changes go to{" "}
+                    <a href={pr.url} target="_blank" rel="noreferrer">
+                      #{pr.number}
+                    </a>
+                  </>
+                )}
+              </>
+            ) : null}
+          </span>
+        )}
+      </div>
 
       {help && <Help onClose={() => setHelp(false)} />}
       {error && <p className="banner">Couldn't read from GitHub: {error}</p>}
@@ -223,29 +254,6 @@ export function App() {
       {data && ordered.length > 0 && (view === "accepted" || pr) && (
         <div className="split">
           <section className="list" aria-label={view === "proposals" ? "Proposed claims" : "Accepted claims"}>
-            <div className="prline">
-              {view === "proposals" && pr ? (
-                <>
-                  <a href={pr.url} target="_blank" rel="noreferrer">
-                    #{pr.number}
-                  </a>{" "}
-                  · {claims.length} proposed · {keptCount} of {claims.length} kept
-                </>
-              ) : (
-                <>
-                  on {data.default_branch} · loaded into reviews
-                  {pr && (
-                    <>
-                      {" "}
-                      · changes go to{" "}
-                      <a href={pr.url} target="_blank" rel="noreferrer">
-                        #{pr.number}
-                      </a>
-                    </>
-                  )}
-                </>
-              )}
-            </div>
             {flagged.length > 0 && <div className="group">Needs a look · {flagged.length}</div>}
             {flagged.map((c, i) => (
               <Item
