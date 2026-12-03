@@ -22,7 +22,7 @@ from marginal.cli.propose import KNOWLEDGE_BRANCH, open_knowledge_pr, prepare_kn
 from marginal.context.knowledge import parse_accepted
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError, GitHubNotFoundError
-from marginal.ui.outcomes import OutcomesSync
+from marginal.ui.outcomes import OutcomesSync, Throttled
 from marginal.ui.proposals import load_proposals
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -128,8 +128,29 @@ def create_app(
             return JSONResponse({"error": "outcomes aren't available"}, status_code=404)
         return JSONResponse({"started": outcomes.start()})
 
+    async def get_session(request: Request) -> JSONResponse:
+        if outcomes is None:
+            return JSONResponse({"error": "sessions aren't available"}, status_code=404)
+        number = int(request.path_params["number"])
+        try:
+            record = outcomes.lookup(number)
+        except Throttled as exc:
+            return JSONResponse(
+                {"error": str(exc)},
+                status_code=429,
+                headers={"Retry-After": str(max(1, round(exc.retry_after)))},
+            )
+        except GitHubNotFoundError:
+            return JSONResponse({"error": f"#{number} isn't a pull request here"}, status_code=404)
+        except GitHubError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=502)
+        if record is None:
+            return JSONResponse({"error": f"marginal didn't review #{number}"}, status_code=404)
+        return JSONResponse(record)
+
     routes = [
         Route("/api/outcomes", get_outcomes),
+        Route("/api/sessions/{number:int}", get_session),
         Route("/api/outcomes/sync", sync_outcomes, methods=["POST"]),
         Route("/api/proposals", get_proposals),
         Route("/api/claims/reject", reject, methods=["POST"]),

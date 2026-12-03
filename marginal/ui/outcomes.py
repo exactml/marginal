@@ -12,19 +12,21 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from marginal.cli.propose import trusted_author
-from marginal.cli.stats import _runs, _updated_since, finding_rows
+from marginal.cli.stats import _pr_cost, _runs, _updated_since, finding_rows
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
+from marginal.review.cost import usage_in
 from marginal.review.render import calls_in, is_review_summary
 
 # Bumped when a record's shape changes, so an older cache is read afresh.
-_CACHE_VERSION = 1
+_CACHE_VERSION = 2
 # PRs read at once: each is a few sequential calls, so this is most of the speed-up.
 _WORKERS = 4
 
@@ -50,6 +52,8 @@ def pr_record(
         client.list_review_comments(number), client.list_review_threads(number), trusted
     )
     state = "merged" if pr.get("merged_at") else str(pr.get("state"))
+    # The highest running count marks the summary with the newest cost totals.
+    usage = usage_in(max(reversed(summaries), key=calls_in))
     return {
         "number": number,
         "title": pr.get("title"),
@@ -62,8 +66,46 @@ def pr_record(
         # Reviews before the count existed have no marker: each counts as one.
         "reviews": max(map(calls_in, summaries)) or len(summaries),
         "runs": _runs(summaries),
+        # By `provider:model:effort`; empty when the reviews predate cost records.
+        "usage": usage,
+        # None when unrecorded, or when a call has no price (a partial sum would understate it).
+        "cost_usd": _pr_cost(usage),
         "findings": findings,
     }
+
+
+class Throttled(Exception):
+    """Too many direct lookups; `retry_after` is in seconds."""
+
+    def __init__(self, retry_after: float) -> None:
+        super().__init__(f"too many lookups; try again in {retry_after:.0f}s")
+        self.retry_after = retry_after
+
+
+class Throttle:
+    """At most `per_minute` calls in any 60 seconds, and `min_gap` seconds apart,
+    so typing PR numbers can't spend the token's rate limit."""
+
+    def __init__(self, per_minute: int = 20, min_gap: float = 1.0, clock=None) -> None:
+        self._clock = clock or time.monotonic
+        self._per_minute = per_minute
+        self._min_gap = min_gap
+        self._calls: list[float] = []
+        self._lock = threading.Lock()
+
+    def take(self) -> None:
+        """Count one call, or raise `Throttled` without counting it."""
+        with self._lock:
+            now = self._clock()
+            self._calls = [t for t in self._calls if now - t < 60]
+            waits = []
+            if self._calls and now - self._calls[-1] < self._min_gap:
+                waits.append(self._min_gap - (now - self._calls[-1]))
+            if len(self._calls) >= self._per_minute:
+                waits.append(60 - (now - self._calls[0]))
+            if waits:
+                raise Throttled(max(waits))
+            self._calls.append(now)
 
 
 class OutcomesSync:
@@ -87,6 +129,7 @@ class OutcomesSync:
         self._progress: dict[str, object] | None = None
         self._error: str | None = None
         self._cache = self._load()
+        self._throttle = Throttle()
 
     def snapshot(self) -> dict[str, object]:
         """The reviewed PRs updated in the window, newest first, and the sync's state."""
@@ -114,6 +157,23 @@ class OutcomesSync:
             self._thread = threading.Thread(target=self.sync, daemon=True)
             self._thread.start()
             return True
+
+    def lookup(self, number: int) -> dict[str, object] | None:
+        """PR `number`'s record, from the cache or, if it's not there (say,
+        older than the window), read from GitHub under the throttle and cached.
+        None if marginal never reviewed it. Raises `Throttled`, `GitHubError`."""
+        with self._lock:
+            entry = self._cache["prs"].get(str(number))
+        if entry is not None:
+            return entry["record"]
+        self._throttle.take()
+        client = self._client()
+        pr = client.get_pull_request(number)
+        record = pr_record(client, pr, trusted_author(client))
+        with self._lock:
+            self._cache["prs"][str(number)] = {"updated_at": pr["updated_at"], "record": record}
+        self._save()
+        return record
 
     @property
     def never_synced(self) -> bool:

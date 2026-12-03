@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 from marginal.github.errors import GitHubAPIError
 from marginal.review.dedup import fingerprint_marker
 from marginal.review.render import REVIEW_HEADING
-from marginal.ui.outcomes import OutcomesSync, pr_record
+from marginal.ui.outcomes import OutcomesSync, Throttle, Throttled, pr_record
 
 _BOT = {"login": "github-actions[bot]", "type": "Bot"}
 NOW = datetime.now(UTC)
@@ -127,3 +127,53 @@ def test_a_pr_with_open_findings_is_read_again_even_if_unchanged(tmp_path):
 
     assert client.list_reviews.call_count == 2
     assert sync.snapshot()["prs"][0]["findings"][0]["outcome"] == "dismissed"
+
+
+def test_a_pr_record_carries_its_cost(tmp_path):
+    client = _client([])
+    usage = '{"models": {"anthropic:claude-opus-5-5:-": {"calls": 2, "usd": 0.5}}}'
+    client.list_reviews.side_effect = lambda n: [
+        {"body": f"{REVIEW_HEADING}\n\nok\n<!-- marginal:usage:{usage} -->", "user": _BOT}
+    ]
+    record = pr_record(client, _pr(1, NOW.isoformat()), lambda _: True)
+    assert record["cost_usd"] == 0.5 and "anthropic:claude-opus-5-5:-" in record["usage"]
+
+
+def test_a_lookup_reads_an_old_pr_once_then_serves_it_from_the_cache(tmp_path):
+    old = _pr(9, (NOW - timedelta(days=200)).isoformat())
+    client = _client([], reviewed=(9,))
+    client.get_pull_request.return_value = old
+    sync = OutcomesSync("acme/shop", lambda: client, path=tmp_path / "c")
+
+    assert sync.lookup(9)["number"] == 9
+    assert sync.lookup(9)["number"] == 9
+    assert client.get_pull_request.call_count == 1
+    assert sync.snapshot()["prs"] == []  # still outside the window's list
+
+
+def test_a_lookup_of_a_pr_marginal_never_reviewed_is_none(tmp_path):
+    client = _client([], reviewed=())
+    client.get_pull_request.return_value = _pr(4, NOW.isoformat())
+    assert OutcomesSync("acme/shop", lambda: client, path=tmp_path / "c").lookup(4) is None
+
+
+def test_the_throttle_spaces_calls_and_caps_them_per_minute():
+    now = [0.0]
+    throttle = Throttle(per_minute=3, min_gap=1.0, clock=lambda: now[0])
+    throttle.take()
+    try:
+        throttle.take()
+        raise AssertionError("a second call within the gap must wait")
+    except Throttled as exc:
+        assert 0 < exc.retry_after <= 1.0
+    for t in (1.5, 3.0):
+        now[0] = t
+        throttle.take()
+    now[0] = 5.0
+    try:
+        throttle.take()
+        raise AssertionError("a fourth call within a minute must wait")
+    except Throttled as exc:
+        assert exc.retry_after == 55.0
+    now[0] = 61.0
+    throttle.take()  # the first call has left the window
