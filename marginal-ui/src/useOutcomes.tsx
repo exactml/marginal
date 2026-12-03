@@ -51,12 +51,22 @@ export function severityLabel(severity: string) {
 // `light:anthropic:claude-haiku-5-5:low` → "light · anthropic / claude-haiku-5-5, low effort".
 // The model name may itself hold colons (`qwen3:8b`), so it's everything in between.
 export function levelLabel(by: string | null) {
-  if (!by) return "before 0.5.0 (not recorded)";
+  if (!by) return "not recorded";
   const parts = by.split(":");
   const [level, provider] = parts;
   const effort = parts[parts.length - 1];
   const model = parts.slice(2, -1).join(":");
   return `${level} · ${provider} / ${model}${effort && effort !== "-" ? `, ${effort} effort` : ""}`;
+}
+
+export const money = (usd: number | null | undefined) =>
+  usd === null || usd === undefined ? "—" : usd >= 0.1 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(4)}`;
+
+// `anthropic:claude-opus-5-5:-` → "anthropic / claude-opus-5-5"; the model may hold colons.
+export function modelLabel(key: string) {
+  const [provider, ...rest] = key.split(":");
+  const effort = rest.pop();
+  return `${provider} / ${rest.join(":")}${effort && effort !== "-" ? `, ${effort} effort` : ""}`;
 }
 
 export function SyncLine(props: { data: Outcomes | null; onSync: () => void }) {

@@ -10,6 +10,10 @@
   --rule-2: #e8e5dc;
   --pen: #d4321c;
   --pen-wash: #f6dfd8;
+  /* Chart series, validated for CVD and contrast against --sheet in each mode. */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
   --sans: "Inter Tight", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --serif: "Newsreader", "Iowan Old Style", Charter, Georgia, serif;
@@ -26,6 +30,9 @@
     --rule-2: #202024;
     --pen: #ff5a3d;
     --pen-wash: #3a1a14;
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-3: #199e70;
     color-scheme: dark;
   }
 }
@@ -39,6 +46,9 @@
   --rule-2: #202024;
   --pen: #ff5a3d;
   --pen-wash: #3a1a14;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
   color-scheme: dark;
 }
 
@@ -254,3 +264,29 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 }
 
 .statement code, .fmsg code, .item .t code, .old code { font-size: 0.8em; padding: 0 4px; }
+
+/* Sessions: search, lookups, cost */
+.search { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--rule); position: sticky; top: 0; background: var(--sheet); z-index: 1; }
+.search input { flex: 1; min-width: 0; border: 0; border-bottom: 1px solid var(--rule); background: transparent; color: var(--ink); font: 13px var(--mono); padding: 6px 0; outline: none; }
+.search input:focus { border-bottom-color: var(--pen); }
+.search input::placeholder { color: var(--ink-3); }
+.lookup { margin: 0; padding: 10px 16px; font: 12px/1.5 var(--mono); color: var(--pen); border-bottom: 1px solid var(--rule-2); }
+.lookup.meta { color: var(--ink-3); }
+.right-col { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.cost { color: var(--ink-2); }
+.muted { color: var(--ink-3); }
+.note { margin: 10px 0 0; max-width: 80ch; }
+
+/* Cost */
+.chart { position: relative; margin-top: 10px; }
+.chart svg { width: 100%; height: 160px; display: block; }
+.chart .axis { stroke: var(--rule); stroke-width: 1; }
+.chart .hit { fill: transparent; }
+.chart g:hover .hit { fill: var(--rule-2); }
+.axis-labels { display: flex; justify-content: space-between; font: 11px var(--mono); color: var(--ink-3); margin-top: 4px; }
+.tip { position: absolute; top: 0; right: 0; background: var(--sheet); border: 1px solid var(--ink); padding: 8px 10px; font: 12px/1.6 var(--mono); color: var(--ink-2); pointer-events: none; }
+.tip b { color: var(--ink); font-weight: 500; }
+.tip i, .legend.models i, .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+.legend.models { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 4px; font: 12px var(--mono); color: var(--ink-2); }
+.ledger td .swatch { margin-right: 8px; }
+.ymax { display: block; font: 11px var(--mono); color: var(--ink-3); margin-bottom: 4px; }

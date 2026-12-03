@@ -1,25 +1,64 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { ReviewedPR } from "./api";
+import { fetchSession, type ReviewedPR } from "./api";
 import { Inline } from "./Inline";
-import { levelLabel, OUTCOMES, severityLabel, SyncLine, useOutcomes } from "./useOutcomes";
+import { levelLabel, money, OUTCOMES, severityLabel, SyncLine, useOutcomes } from "./useOutcomes";
 
 const day = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }) : "";
+  iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "";
 const time = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 
-export function PullRequests(props: { selected: number | null; onSelect: (n: number) => void }) {
+// A session is one PR's reviews: every round marginal ran on it, and what
+// happened to each finding.
+export function Sessions(props: { selected: number | null; onSelect: (n: number) => void }) {
   const { data, error, sync } = useOutcomes();
+  const [query, setQuery] = useState("");
+  const [lookedUp, setLookedUp] = useState<ReviewedPR | null>(null);
+  const [lookup, setLookup] = useState<string | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+
   const prs = useMemo(() => data?.prs ?? [], [data]);
-  const current = prs.find((p) => p.number === props.selected) ?? prs[0];
+  const shown = useMemo(() => {
+    const q = query.trim().replace(/^#/, "").toLowerCase();
+    if (!q) return prs;
+    return prs.filter((p) => String(p.number).startsWith(q) || p.title.toLowerCase().includes(q));
+  }, [prs, query]);
+  const current =
+    prs.find((p) => p.number === props.selected) ??
+    (lookedUp && lookedUp.number === props.selected ? lookedUp : undefined) ??
+    (props.selected === null ? shown[0] : undefined);
+
+  // A link or a search to a PR outside the window: ask the server, which reads
+  // it from GitHub once (throttled) and caches it.
+  const open = async (number: number) => {
+    props.onSelect(number);
+    if (prs.some((p) => p.number === number)) return;
+    setLookup(`Looking up #${number} on GitHub…`);
+    try {
+      setLookedUp(await fetchSession(number));
+      setLookup(null);
+    } catch (e) {
+      setLookedUp(null);
+      setLookup((e as Error).message);
+    }
+  };
+
+  useEffect(() => {
+    if (props.selected !== null && data && !current && !lookup) open(props.selected);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.selected, data]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLTextAreaElement) return;
-      const i = current ? prs.indexOf(current) : -1;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.target instanceof HTMLInputElement) {
+        if (event.key === "Escape") (event.target as HTMLInputElement).blur();
+        return;
+      }
+      const i = current ? shown.indexOf(current) : -1;
       const go = (step: number) => {
-        const next = prs[Math.max(0, Math.min(prs.length - 1, i + step))];
+        const next = shown[Math.max(0, Math.min(shown.length - 1, i + step))];
         if (next) props.onSelect(next.number);
       };
       const actions: Record<string, () => void> = {
@@ -29,6 +68,7 @@ export function PullRequests(props: { selected: number | null; onSelect: (n: num
         ArrowUp: () => go(-1),
         o: () => current && window.open(current.url, "_blank", "noreferrer"),
         r: () => sync(),
+        "/": () => search.current?.focus(),
       };
       if (actions[event.key]) {
         event.preventDefault();
@@ -37,38 +77,59 @@ export function PullRequests(props: { selected: number | null; onSelect: (n: num
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [current, prs, props, sync]);
+  }, [current, shown, props, sync]);
+
+  const onSearch = (event: React.FormEvent) => {
+    event.preventDefault();
+    const number = query.trim().replace(/^#/, "");
+    if (/^\d+$/.test(number)) open(Number(number));
+    else if (shown[0]) props.onSelect(shown[0].number);
+  };
 
   return (
     <>
       <div className="subbar">
         <span className="context">
-          last {data?.days ?? "…"} days · {prs.length} PRs marginal reviewed
+          last {data?.days ?? "…"} days · {prs.length} sessions
         </span>
         <SyncLine data={data} onSync={sync} />
       </div>
       {(error || data?.error) && <p className="banner">Couldn't read from GitHub: {error ?? data?.error}</p>}
-      {data && !prs.length && (
-        <div className="empty">
-          <p className="statement">{data.syncing ? "Reading the PRs marginal reviewed…" : "No reviewed PRs in this window."}</p>
-        </div>
-      )}
 
-      {prs.length > 0 && (
-        <div className="split">
-          <section className="list" aria-label="Pull requests">
-            {prs.map((p) => (
-              <Row key={p.number} pr={p} selected={p === current} onSelect={() => props.onSelect(p.number)} />
-            ))}
-          </section>
-          {current && <Detail pr={current} />}
-        </div>
-      )}
+      <div className="split">
+        <section className="list" aria-label="Sessions">
+          <form className="search" onSubmit={onSearch} role="search">
+            <input
+              ref={search}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="PR number or title"
+              aria-label="Find a session by PR number or title"
+              spellCheck={false}
+            />
+            <kbd>/</kbd>
+          </form>
+          {lookup && <p className="lookup">{lookup}</p>}
+          {query && /^#?\d+$/.test(query.trim()) && !shown.some((p) => `#${p.number}` === `#${query.trim().replace(/^#/, "")}`) && (
+            <p className="lookup meta">Not in the last {data?.days} days: press ↵ to read #{query.trim().replace(/^#/, "")} from GitHub.</p>
+          )}
+          {data && !shown.length && !query && (
+            <p className="lookup meta">{data.syncing ? "Reading the PRs marginal reviewed…" : "No sessions in this window."}</p>
+          )}
+          {lookedUp && !prs.includes(lookedUp) && (
+            <Row pr={lookedUp} selected={lookedUp === current} older onSelect={() => props.onSelect(lookedUp.number)} />
+          )}
+          {shown.map((p) => (
+            <Row key={p.number} pr={p} selected={p === current} onSelect={() => props.onSelect(p.number)} />
+          ))}
+        </section>
+        {current ? <Detail pr={current} /> : <div className="pane" />}
+      </div>
     </>
   );
 }
 
-function Row(props: { pr: ReviewedPR; selected: boolean; onSelect: () => void }) {
+function Row(props: { pr: ReviewedPR; selected: boolean; older?: boolean; onSelect: () => void }) {
   const { pr, selected } = props;
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -82,6 +143,7 @@ function Row(props: { pr: ReviewedPR; selected: boolean; onSelect: () => void })
       <span className="body">
         <span className="t">{pr.title}</span>
         <span className="meta">
+          {props.older ? "older · " : ""}
           {pr.state} · {pr.reviews} review{pr.reviews === 1 ? "" : "s"} · {n} finding{n === 1 ? "" : "s"}
           {counts.open > 0 && <> · {counts.open} open</>}
         </span>
@@ -93,7 +155,10 @@ function Row(props: { pr: ReviewedPR; selected: boolean; onSelect: () => void })
           </span>
         )}
       </span>
-      <span className="meta">{day(pr.updated_at)}</span>
+      <span className="meta right-col">
+        {day(pr.updated_at).replace(/, \d{4}$/, "")}
+        {pr.cost_usd !== null && <span className="cost">{money(pr.cost_usd)}</span>}
+      </span>
     </button>
   );
 }
@@ -110,13 +175,14 @@ function Detail({ pr }: { pr: ReviewedPR }) {
         · {pr.state}
         {pr.author && <> · by {pr.author}</>} · opened {day(pr.created_at)}
         {pr.merged_at && <> · merged {day(pr.merged_at)}</>}
+        {pr.cost_usd !== null && <> · {money(pr.cost_usd)} over {pr.reviews} reviews</>}
       </div>
       <h1 className="statement">{pr.title}</h1>
 
       <div className="pane-grid">
         <div>
           <h2 className="label meta">findings · {findings.length}</h2>
-          {findings.length === 0 && <p className="meta">marginal posted no inline findings on this PR.</p>}
+          {findings.length === 0 && <p className="meta">marginal posted no inline findings in this session.</p>}
           <ol className="findings">
             {findings.map((f) => (
               <li key={f.id} className={`finding ${f.outcome}`}>
@@ -148,7 +214,7 @@ function Detail({ pr }: { pr: ReviewedPR }) {
 
         <aside className="rail rounds" aria-label="Review rounds">
           <span className="k">rounds · {pr.reviews}</span>
-          {pr.runs.length === 0 && <p>Rounds are recorded from 0.5.0 on.</p>}
+          {pr.runs.length === 0 && <p>No review rounds recorded for this session.</p>}
           <ol>
             {pr.runs.map((r, i) => (
               <li key={i} className={r.posted ? "posted" : "quiet"}>
@@ -156,6 +222,7 @@ function Detail({ pr }: { pr: ReviewedPR }) {
                   {r.kind === "compact" ? "re-check" : `r${r.review ?? i + 1}`} · {r.date ?? ""}
                 </span>{" "}
                 {r.kind === "compact" ? "marginal compact" : r.posted ? "posted findings" : "nothing new"}
+                {r.cost_usd !== null && <span className="mono"> · {money(r.cost_usd)}</span>}
               </li>
             ))}
           </ol>

@@ -1,22 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Knowledge } from "./Knowledge";
-import { Outcomes } from "./Outcomes";
-import { PullRequests } from "./PullRequests";
+import { Cost } from "./Cost";
+import { Evaluation } from "./Evaluation";
+import { Sessions } from "./Sessions";
 
-type Section = "knowledge" | "outcomes" | "prs";
+type Section = "knowledge" | "evaluation" | "cost" | "sessions";
 
 const SECTIONS: { id: Section; label: string; key: string }[] = [
   { id: "knowledge", label: "knowledge", key: "k" },
-  { id: "outcomes", label: "outcomes", key: "o" },
-  { id: "prs", label: "pull requests", key: "p" },
+  { id: "evaluation", label: "evaluation", key: "e" },
+  { id: "cost", label: "cost", key: "c" },
+  { id: "sessions", label: "sessions", key: "s" },
 ];
 
-// The URL keeps the place: #knowledge, #accepted, #outcomes, #prs, #prs/341.
+// The URL keeps the place: #knowledge, #accepted, #evaluation, #sessions, #sessions/341.
 function parse(hash: string): { section: Section; pr: number | null } {
   const [head, arg] = hash.replace(/^#/, "").split("/");
-  if (head === "outcomes") return { section: "outcomes", pr: null };
-  if (head === "prs") return { section: "prs", pr: arg && /^\d+$/.test(arg) ? Number(arg) : null };
+  if (head === "evaluation") return { section: "evaluation", pr: null };
+  if (head === "cost") return { section: "cost", pr: null };
+  if (head === "sessions") return { section: "sessions", pr: arg && /^\d+$/.test(arg) ? Number(arg) : null };
   return { section: "knowledge", pr: null };
 }
 
@@ -32,14 +35,15 @@ export function App() {
   }, []);
 
   const go = useCallback((section: Section, pr: number | null = null) => {
-    const hash = section === "prs" ? (pr ? `#prs/${pr}` : "#prs") : `#${section}`;
+    const hash = section === "sessions" ? (pr ? `#sessions/${pr}` : "#sessions") : `#${section}`;
     history.replaceState(null, "", hash);
     setRoute({ section, pr });
   }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLTextAreaElement) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return;
       if (pendingG.current) {
         pendingG.current = false;
         const section = SECTIONS.find((s) => s.key === event.key);
@@ -86,15 +90,16 @@ export function App() {
 
       {help && <Help onClose={() => setHelp(false)} />}
       {route.section === "knowledge" && <Knowledge />}
-      {route.section === "outcomes" && <Outcomes />}
-      {route.section === "prs" && <PullRequests selected={route.pr} onSelect={(n) => go("prs", n)} />}
+      {route.section === "evaluation" && <Evaluation />}
+      {route.section === "cost" && <Cost />}
+      {route.section === "sessions" && <Sessions selected={route.pr} onSelect={(n) => go("sessions", n)} />}
     </div>
   );
 }
 
 function Help({ onClose }: { onClose: () => void }) {
   const groups: [string, [string, string][]][] = [
-    ["sections", [["g k · g o · g p", "knowledge · outcomes · pull requests"]]],
+    ["sections", [["g k · g e · g c · g s", "knowledge · evaluation · cost · sessions"]]],
     [
       "knowledge",
       [
@@ -108,9 +113,10 @@ function Help({ onClose }: { onClose: () => void }) {
       ],
     ],
     [
-      "pull requests",
+      "sessions",
       [
-        ["j / k", "next / previous PR"],
+        ["/", "find by PR number or title; ↵ on a number reads an older PR"],
+        ["j / k", "next / previous session"],
         ["o", "open it on GitHub"],
         ["r", "sync PRs updated since the last sync"],
       ],

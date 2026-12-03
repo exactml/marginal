@@ -94,6 +94,7 @@ export interface Round {
   posted: boolean | null;
   kind: string;
   cost_usd: number | null;
+  by_model: Record<string, Record<string, number | null>>;
 }
 
 export interface ReviewedPR {
@@ -107,6 +108,10 @@ export interface ReviewedPR {
   merged_at: string | null;
   reviews: number;
   runs: Round[];
+  // By `provider:model:effort`; empty when the reviews predate cost records.
+  usage: Record<string, { calls?: number; usd?: number | null }>;
+  // Null when unrecorded or a call has no price.
+  cost_usd: number | null;
   findings: Finding[];
 }
 
@@ -121,3 +126,7 @@ export interface Outcomes {
 
 export const fetchOutcomes = () => call<Outcomes>("/api/outcomes");
 export const syncOutcomes = () => write("/api/outcomes/sync", {});
+
+// One PR by number: from the cache, or read from GitHub (throttled) when it's
+// outside the synced window.
+export const fetchSession = (number: number) => call<ReviewedPR>(`/api/sessions/${number}`);
