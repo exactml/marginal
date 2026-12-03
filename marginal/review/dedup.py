@@ -76,9 +76,15 @@ def by_marker(key: str) -> str:
 
 def by_in(body: str | None) -> str | None:
     """The `level:provider:model:effort` key `by_marker` left in `body`, or
-    None on a finding posted before marginal recorded it. The last marker is
-    marginal's: it's written after the model's message, which could quote one."""
-    matches = _BY_MARKER.findall(body or "")
+    None on a finding posted before marginal recorded it. marginal writes it
+    right after the fingerprint marker, which follows the model's message, so
+    only a marker after the last fingerprint counts: one the message quotes
+    can't set the level, even on a finding posted before marginal wrote one."""
+    body = body or ""
+    fingerprints = list(_MARKER.finditer(body))
+    if fingerprints:
+        body = body[fingerprints[-1].end() :]
+    matches = _BY_MARKER.findall(body)
     return matches[-1].replace(chr(92) + "u003e", ">") if matches else None
 
 
