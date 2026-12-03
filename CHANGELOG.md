@@ -2,6 +2,185 @@
 
 <!-- towncrier release notes start -->
 
+## marginal v0.5.0, 2026-12-03
+
+### Breaking Changes
+
+- marginal now needs Python 3.11 or newer. Python 3.10 reached end of life in
+  October 2026. The marginal-action workflow already runs on 3.11.
+
+  ([ISSUE-326](https://github.com/exactml/marginal/issues/326), [PR-327](https://github.com/exactml/marginal/pull/327) by [@exactml](https://github.com/exactml))
+
+### Security
+
+### New Features
+
+- `marginal stats` breaks finding outcomes down by the review level, provider,
+  model and effort that found each finding, so a team can see what a cheaper level
+  costs in quality. Each new finding records this in a hidden marker; findings
+  posted before it are counted as unknown. The cost line also shows the cost per
+  fixed finding, over the PRs whose every call has a price.
+
+  ([ISSUE-164](https://github.com/exactml/marginal/issues/164), [PR-333](https://github.com/exactml/marginal/pull/333) by [@exactml](https://github.com/exactml))
+
+- Each review summary now ends with one collapsed footer: what its own review
+  cost, with each model's tokens, and what marginal's reviews of the PR have cost
+  so far, with a line per provider, model and effort. Every model call counts, including
+  the re-check of earlier findings and pushes that posted nothing. Cache reads
+  and writes are priced at their own rates, and long prompts at their tier, from
+  Pydantic's genai-prices data bundled with the package. Set
+  `models.<role>.price` for a negotiated rate, a model newer than the price data,
+  or a model you host. `--format json` reports `cost_usd` per level and in total.
+  Each review round is recorded hidden on the PR with its date (no time) and its
+  calls by model. `marginal stats` sums the cost across PRs; its `--format json`
+  lists each PR's dates, model breakdown and review rounds, and `--pr N` shows
+  one PR's rounds.
+
+  ([ISSUE-164](https://github.com/exactml/marginal/issues/164), [PR-328](https://github.com/exactml/marginal/pull/328), [PR-329](https://github.com/exactml/marginal/pull/329) by [@exactml](https://github.com/exactml))
+
+- `marginal compact --comment` adds its re-check call to the cost footer of
+  marginal's newest summary on the PR, on its own line, without counting it as a
+  review. `marginal stats --pr N` lists it as a round marked `marginal compact`.
+
+  ([ISSUE-164](https://github.com/exactml/marginal/issues/164), [PR-332](https://github.com/exactml/marginal/pull/332) by [@exactml](https://github.com/exactml))
+
+- A push that leaves the review prompt unchanged (an empty rebase, a re-run, a push that only touches ignored files) no longer calls the model. Each posted review keeps a hidden hash of the whole prompt -- diff, caller context, policies, accepted knowledge, maintainer replies and CI conclusion -- and `marginal review --comment` skips the model call when the next prompt hashes the same, logging `same prompt as the last review, no model call`. The hash covers `.marginal/config.yaml` too, so switching the reviewer model or changing a setting reviews the PR again.
+
+- New `review.max_reviews_per_pr` setting (default 20) caps how many times
+  marginal reviews one pull request, counting pushes that found nothing new and
+  posted nothing. Once a PR has had that many reviews, a later push gets no model call: marginal posts one notice saying the limit was
+  reached, and raising the setting in `.marginal/config.yaml` allows more.
+
+  ([ISSUE-294](https://github.com/exactml/marginal/issues/294), [PR-304](https://github.com/exactml/marginal/pull/304) by [@exactml](https://github.com/exactml))
+
+- New `review.levels` (off by default) routes each changed file to a review
+  level, a model and an effort, by rules marginal works out from the diff and the
+  code graph, with no extra model call. Each level has a list of rules: the level
+  applies when any rule matches, and a rule matches when all its conditions hold
+  (`paths`, `max_changed_lines`, `outside_callers`). `deep` is checked first, then
+  `light`; everything else stays on `models.reviewer`. Each file is reviewed once,
+  one call per level, under one comment limit and one verdict. A level whose model
+  fails hands its files to `models.reviewer`, and the summary says so.
+  `--format json` reports tokens per level, and `marginal doctor` prices each level
+  and notes unknown model names and levels the wrong way round.
+
+  ([ISSUE-296](https://github.com/exactml/marginal/issues/296), [PR-324](https://github.com/exactml/marginal/pull/324) by [@exactml](https://github.com/exactml))
+
+- `marginal review --comment` now reports a verdict: what is still open on the
+  PR, from marginal's unresolved finding threads. New `review.fail_on` (off by
+  default) makes it fail while a finding the PR introduced, at or above that
+  severity, is open; pre-existing findings never fail it. With the new
+  `permissions.write.checks`, it's posted as a `marginal` check run that branch
+  protection can require; in GitHub Actions it's written to `$GITHUB_OUTPUT`
+  (`conclusion`, `open`, per-severity counts, `pre_existing`); and `--format json`
+  carries it as `verdict`. Every run publishes one, including pushes that skip
+  the model call and PRs marginal skips; with `fail_on` set, a push the model
+  didn't review (too big, past the review limit, or skipped) fails, saying why.
+
+  ([ISSUE-311](https://github.com/exactml/marginal/issues/311), [PR-312](https://github.com/exactml/marginal/pull/312) by [@exactml](https://github.com/exactml))
+
+- New `marginal findings --repo owner/name --pr N [--format json]` lists the
+  findings marginal still has open on a PR, most serious first: each with the
+  comment `id` to reply to, its `url`, `severity`, `pre_existing`, `file`,
+  `line`, `message`, `trigger` and `assumptions`, plus how many more sit in the
+  summary body without a thread. It's read-only with no model call, and "open"
+  means what the verdict counts, so a coding agent can fix or answer them
+  without parsing review comments.
+
+  ([ISSUE-316](https://github.com/exactml/marginal/issues/316), [PR-317](https://github.com/exactml/marginal/pull/317) by [@exactml](https://github.com/exactml))
+
+- New `marginal stats --repo owner/name [--days 30] [--format json]` sums up what
+  happened to marginal's findings on the PRs it reviewed that were updated in the
+  window: PRs reviewed and model reviews (per PR), findings by severity (pre-existing ones counted
+  apart), and how
+  many were fixed (resolved by marginal's re-check), dismissed (closed on a
+  person's reply, or resolved by hand) or are still open, with rates. JSON adds a
+  per-PR breakdown. Read-only, no model call; only marginal's own resolution
+  replies count, so a pasted marker can't change an outcome.
+
+  ([ISSUE-318](https://github.com/exactml/marginal/issues/318), [PR-319](https://github.com/exactml/marginal/pull/319) by [@exactml](https://github.com/exactml))
+
+### Improvements
+
+- Generated code no longer goes to the model by default: protobuf stubs
+  (`*_pb2.py`, `*_pb2_grpc.py`, `*.pb.go`), `*.snap` files and anything in a
+  `__snapshots__/` directory join lockfiles and minified assets in
+  `review.ignore_paths`. The review still says how many files it left out, and
+  setting `ignore_paths` still replaces the defaults
+
+  ([ISSUE-293](https://github.com/exactml/marginal/issues/293), [PR-302](https://github.com/exactml/marginal/pull/302) by [@exactml](https://github.com/exactml))
+
+- Re-checking earlier findings now asks Claude for low effort on the Anthropic
+  provider, so the recheck spends fewer output tokens on hidden thinking. The
+  main review keeps its effort, other providers are unchanged, and a model that
+  doesn't accept an effort setting is re-checked at its default.
+
+  ([ISSUE-295](https://github.com/exactml/marginal/issues/295), [PR-303](https://github.com/exactml/marginal/pull/303) by [@exactml](https://github.com/exactml))
+
+- Re-reviews now converge without hiding findings. On a later push, a new
+  finding below `review.later_push_min_severity` (default `high`) whose verified
+  quotes are all on code the push didn't change is posted tagged 🔁 **on code
+  reviewed before**: counted in the summary, the verdict, `marginal findings`
+  (`reviewed_before`) and `--format json`, but it never fails the verdict or
+  `review.fail_on`. A fix loop that waits on the verdict stops instead of going
+  round again for each minor finding in code an earlier review already saw.
+  Findings on lines the push changed, or at the bar and above, still block;
+  `null` makes every finding block.
+
+  ([ISSUE-307](https://github.com/exactml/marginal/issues/307), [PR-315](https://github.com/exactml/marginal/pull/315) by [@exactml](https://github.com/exactml))
+
+- A finding about a bug that was already on the base branch is now tagged 🟣
+  **pre-existing**. The model says so in the same call, and marginal clears the
+  tag when a verified quote is on a line the PR added. A pre-existing finding is
+  still posted, after the PR's own findings when `review.max_comments` cuts, but
+  it earns no `marginal:<severity>` label and the verdict counts it on its own
+  (`🟣 1 pre-existing`). `--format json` carries `pre_existing` per finding.
+
+  ([ISSUE-309](https://github.com/exactml/marginal/issues/309), [PR-310](https://github.com/exactml/marginal/pull/310) by [@exactml](https://github.com/exactml))
+
+- After marginal has reviewed a PR, a push that only changes docs no longer
+  calls the model. New `review.skip_rereview_paths` (default `*.md` and `*.rst`,
+  matched like `ignore_paths`): when every file changed since the
+  commit marginal last reviewed matches, the push gets no model call, the earlier
+  review and its open findings stand, and stderr says so. The first review, a push
+  that changes any other file, and a comparison GitHub can't give in full are
+  reviewed as usual; `[]` turns it off.
+
+  ([ISSUE-313](https://github.com/exactml/marginal/issues/313), [PR-314](https://github.com/exactml/marginal/pull/314) by [@exactml](https://github.com/exactml))
+
+### Fixes
+
+- OpenAI prompts that hit its automatic cache, and Claude Code's cached prompt
+  tokens, were counted as full-price input. Cache reads and writes are now counted
+  apart, so `--format json` and the benchmark report the right cost.
+
+  ([ISSUE-164](https://github.com/exactml/marginal/issues/164), [PR-328](https://github.com/exactml/marginal/pull/328) by [@exactml](https://github.com/exactml))
+
+- A finding fixed by putting the original line back is now resolved. That line
+  drops out of the diff, so the re-check (on later pushes and in
+  `marginal compact`) now also shows the model the current code around each
+  finding, read at the pull request's head. No extra model call.
+
+  ([ISSUE-308](https://github.com/exactml/marginal/issues/308), [PR-335](https://github.com/exactml/marginal/pull/335) by [@exactml](https://github.com/exactml))
+
+- A new finding is no longer dropped as a repeat of an older one that the same
+  push fixed. A later push now re-checks marginal's earlier findings before
+  posting, and a finding resolved as fixed (now or on an earlier push) no
+  longer counts as already posted. A dismissed one still does, so the model's
+  repeat of it stays hidden. Before, a new finding next to a fixed one (same file and
+  severity, a line apart) was skipped, the fixed one was resolved in the same
+  run, and the PR kept a severity label with no open thread behind it.
+
+  ([ISSUE-320](https://github.com/exactml/marginal/issues/320), [PR-321](https://github.com/exactml/marginal/pull/321) by [@exactml](https://github.com/exactml))
+
+- A finding the model pins to another file on a later push is no longer posted
+  again: it also counts as a repeat when a line its verified evidence quotes in
+  the diff is where a finding of the same severity was already posted.
+
+  ([ISSUE-330](https://github.com/exactml/marginal/issues/330), [PR-331](https://github.com/exactml/marginal/pull/331) by [@exactml](https://github.com/exactml))
+
+### Warnings
+
 ## marginal v0.4.0, 2026-11-25
 
 ### Breaking Changes
