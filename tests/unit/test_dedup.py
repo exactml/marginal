@@ -1,4 +1,6 @@
 from marginal.review.dedup import (
+    by_in,
+    by_marker,
     current_fingerprints,
     finding_fingerprint,
     fingerprint_marker,
@@ -258,3 +260,13 @@ def test_evidence_matches_only_when_verified_same_severity_and_in_the_diff():
     assert not nearby_fingerprints_of(_broken_test_finding(severity="low"), patches) & posted
     assert not nearby_fingerprints_of(_broken_test_finding(evidence_line=30), patches) & posted
     assert not nearby_fingerprints_of(_broken_test_finding(), {}) & posted
+
+
+def test_the_by_marker_reads_back_a_model_name_with_a_colon_or_angle_bracket():
+    key = "light:ollama:qwen3:8b->x:-"
+    marker = by_marker(key)
+    assert marker.count(">") == 1  # only the comment's own close
+    assert by_in(f"finding\n{marker}") == key
+    assert by_in("an older finding, posted before the marker") is None
+    # A look-alike quoted in the model's message comes before marginal's own.
+    assert by_in(f"finding quoting `{by_marker('deep:x:y:-')}`\n{marker}") == key

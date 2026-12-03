@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Sequence
 
 from marginal.graph.diff import _hunk_ranges
-from marginal.review.dedup import fingerprint_marker, fingerprint_of
+from marginal.review.dedup import by_marker, fingerprint_marker, fingerprint_of
 from marginal.review.prompt import PromptOverBudget
 from marginal.review.redact import redact_secrets
 from marginal.review.schema import Finding, Severity
@@ -269,7 +269,8 @@ def build_inline_comments(
     including it in the review's overall body instead, so it isn't silently
     dropped. The comment's own file/line already anchors it in the diff, so
     its badge skips repeating the location. Each body ends with the
-    finding's hidden fingerprint marker, so a later run can skip it.
+    finding's hidden fingerprint marker, so a later run can skip it, and
+    the level and model that found it, for `marginal stats`.
     """
     return [
         {
@@ -283,6 +284,7 @@ def build_inline_comments(
                     *why_lines(finding),
                     "",
                     fingerprint_marker(fingerprint_of(finding, patches)),
+                    *([by_marker(finding.by)] if finding.by else []),
                 ]
             ),
         }

@@ -58,6 +58,7 @@ from marginal.review.cost import (
 )
 from marginal.review.cost import add as add_cost
 from marginal.review.dedup import (
+    by_marker,
     current_fingerprints,
     fingerprint_marker,
     fingerprint_of,
@@ -851,7 +852,11 @@ def _post_review(
             line
             for f in new_findings
             if not anchorable(f, patches)
-            for line in [*finding_lines(f), fingerprint_marker(fingerprint_of(f, patches))]
+            for line in [
+                *finding_lines(f),
+                fingerprint_marker(fingerprint_of(f, patches)),
+                *([by_marker(f.by)] if f.by else []),
+            ]
         ]
         # Hidden: the knowledge proposal a merged PR posts reads it back.
         + ([knowledge_marker(knowledge)] if knowledge else [])
@@ -1248,6 +1253,8 @@ async def _generate_findings(
                 file=sys.stderr,
             )
             continue
+        for finding in outcome.findings:
+            finding._by = call.key()
         findings += outcome.findings
         found_knowledge += outcome.knowledge
     return findings, found_knowledge, digest

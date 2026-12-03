@@ -99,6 +99,8 @@ class Finding(BaseModel):
     # Set by marginal on a later push: minor, and in code unchanged since the
     # last review, so it's posted but never fails the verdict.
     _reviewed_before: bool = PrivateAttr(default=False)
+    # Set by marginal to the `LevelCall.key()` of the call that found it.
+    _by: str | None = PrivateAttr(default=None)
 
     @property
     def checks(self) -> Checks | None:
@@ -107,6 +109,10 @@ class Finding(BaseModel):
     @property
     def reviewed_before(self) -> bool:
         return self._reviewed_before
+
+    @property
+    def by(self) -> str | None:
+        return self._by
 
     @field_validator("message")
     @classmethod

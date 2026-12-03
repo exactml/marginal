@@ -35,6 +35,7 @@ from marginal.providers.errors import (
 from marginal.review import Checks, Evidence, Finding, Severity
 from marginal.review.cost import runs_in, usage_in, with_cost
 from marginal.review.dedup import (
+    by_marker,
     finding_fingerprint,
     fingerprint_marker,
     fingerprint_of,
@@ -926,7 +927,10 @@ def test_review_with_anchored_finding_posts_it_as_inline_comment(
                         "This introduces a blocking sleep in an async retry loop.",
                         "@@ -1,3 +1,4 @@\n import time\n+time.sleep(1)",
                     )
-                ),
+                )
+                # Levels are off: the finding came from `models.reviewer` at `standard`.
+                + "\n"
+                + by_marker("standard:anthropic:claude-3-5-sonnet:-"),
             }
         ],
     )
@@ -999,7 +1003,15 @@ def test_review_with_unanchored_finding_posts_it_in_the_summary_body_not_inline(
     )
     client.create_review.assert_called_once_with(
         42,
-        "\n".join([out.rstrip("\n"), marker, _posted_prompt_marker(client), calls_marker(1)])
+        "\n".join(
+            [
+                out.rstrip("\n"),
+                marker,
+                by_marker("standard:anthropic:claude-3-5-sonnet:-"),
+                _posted_prompt_marker(client),
+                calls_marker(1),
+            ]
+        )
         # The finding has no thread, so the summary records it for the verdict.
         + "\n<!-- marginal:open-in-body:medium -->",
         event="COMMENT",
@@ -5573,6 +5585,40 @@ def test_review_levels_share_one_comment_limit(
 
     result = json.loads(capsys.readouterr().out)
     assert len(result["findings"]) == 1  # max_comments: 1 across every level
+
+
+def test_each_posted_finding_names_the_level_and_model_that_found_it(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    def one_finding(file):
+        return FindingsResponse(
+            findings=[
+                _evidenced(file=file, line=2, severity=Severity.HIGH, message=f"Sleeps in {file}.")
+            ]
+        )
+
+    _providers_by_model(
+        mock_provider,
+        {
+            "claude-opus-5-5": one_finding("src/app.py"),
+            "claude-haiku-5-5": one_finding("docs/usage.md"),
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".marginal").mkdir()
+    (tmp_path / ".marginal" / "config.yaml").write_text(
+        LEVELS_CONFIG.replace("max_comments: 1", "max_comments: 5")
+    )
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = ROUTED_FILES
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
+
+    comments = client.create_review.call_args.kwargs["comments"]
+    by_path = {c["path"]: c["body"] for c in comments}
+    assert by_path["docs/usage.md"].endswith(by_marker("light:anthropic:claude-haiku-5-5:low"))
+    assert by_path["src/app.py"].endswith(by_marker("standard:anthropic:claude-opus-5-5:-"))
 
 
 def test_a_provider_override_turns_review_levels_off(
