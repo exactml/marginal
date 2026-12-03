@@ -98,6 +98,14 @@ export function App() {
 
   const where = pr ? `#${pr.number}` : "a new knowledge PR";
 
+  // An accepted claim with an edit pending in the knowledge PR is edited from
+  // that edit, so committing doesn't silently drop it.
+  const draftFor = useCallback(
+    (claim: Claim) =>
+      (claim.pending === "edit" && data?.claims.find((c) => c.path === claim.path)?.text) || claim.text,
+    [data],
+  );
+
   const reject = useCallback(async () => {
     if (!current || current.pending === "removal") return;
     if (!confirming) return setConfirming(true);
@@ -153,7 +161,7 @@ export function App() {
         a: () => current && keep([current.path]),
         A: () => keep(plain.map((c) => c.path)),
         x: () => reject(),
-        e: () => current && setDraft(current.text),
+        e: () => current && setDraft(draftFor(current)),
         r: () => load(true),
         "?": () => setHelp((h) => !h),
         Escape: () => (setConfirming(false), setHelp(false)),
@@ -166,7 +174,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, current, keep, load, move, plain, reject, save, show]);
+  }, [busy, current, draftFor, keep, load, move, plain, reject, save, show]);
 
   const keptCount = (data?.claims ?? []).filter((c) => kept.has(c.path)).length;
 
@@ -299,7 +307,7 @@ export function App() {
               busy={busy}
               onKeep={() => keep([current.path])}
               onReject={reject}
-              onEdit={() => setDraft(current.text)}
+              onEdit={() => setDraft(draftFor(current))}
               onDraft={setDraft}
               onSave={save}
             />
