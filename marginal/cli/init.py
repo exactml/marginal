@@ -54,8 +54,12 @@ concurrency:
 
 jobs:
   review:
-    # A PR closed without merging has nothing to review or propose.
-    if: github.event.action != 'closed' || github.event.pull_request.merged
+    # A PR closed without merging has nothing to review or propose, and
+    # marginal's own knowledge PR holds claims to triage, not code.
+    if: >-
+      (github.event.action != 'closed' || github.event.pull_request.merged)
+      && !(github.head_ref == 'marginal/knowledge'
+        && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write

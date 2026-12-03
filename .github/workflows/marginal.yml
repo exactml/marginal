@@ -15,7 +15,11 @@ concurrency:
 
 jobs:
   review:
-    if: github.event.action != 'closed'
+    # marginal's own knowledge PR holds claims to triage (marginal ui), not code.
+    if: >-
+      github.event.action != 'closed'
+      && !(github.head_ref == 'marginal/knowledge'
+        && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -32,7 +36,10 @@ jobs:
   # runs `marginal propose` on a merged PR and skips a fork's, whose token can't
   # post.
   propose:
-    if: github.event.action == 'closed' && github.event.pull_request.merged
+    if: >-
+      github.event.action == 'closed' && github.event.pull_request.merged
+      && !(github.head_ref == 'marginal/knowledge'
+        && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     # No concurrency group: one keeps a single waiting run and cancels it for a
     # newer one, so a merged PR could lose its proposal comment.
