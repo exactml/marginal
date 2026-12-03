@@ -438,6 +438,39 @@ def test_the_prompt_shows_the_code_around_a_finding_at_the_head(client, provider
     assert prompt.index(code) > finding
 
 
+_IMPORTS = "".join(f"import m{i}\n" for i in range(15))
+
+
+def test_an_outdated_findings_line_is_followed_to_the_head(client, provider):
+    # Restoring the line makes GitHub outdate the comment: `line` is null and
+    # `original_line` counts lines in the commit it was posted on. 15 imports
+    # added above it since then move it from 3 to 18, past the shown window.
+    finding = _finding(1, line=None) | {"original_line": 3, "original_commit_id": "old"}
+    client.list_review_comments.return_value = [finding]
+    client.get_files.side_effect = lambda paths, ref: {
+        "old": {"retry.py": "import time\n\ntime.sleep(1)\nretry()"},
+        "head": {"retry.py": "import time\n" + _IMPORTS + "\nretry_with_backoff()\nretry()"},
+    }[ref]
+    client.get_pull_request.return_value = {"head": {"sha": "head"}, "base": {"sha": "b"}}
+    provider.generate_structured = _answers((1, False, "Restored."))
+
+    _compact()
+
+    prompt = provider.generate_structured.call_args.args[0]
+    assert "18: retry_with_backoff()" in prompt
+
+
+def test_an_outdated_finding_without_its_original_file_shows_no_code(client, provider):
+    finding = _finding(1, line=None) | {"original_line": 2, "original_commit_id": "gone"}
+    client.list_review_comments.return_value = [finding]
+    client.get_files.side_effect = lambda paths, ref: {"retry.py": "a\nb"} if ref != "gone" else {}
+    provider.generate_structured = _answers((1, True, "Unchanged."))
+
+    _compact()
+
+    assert "Current code around it" not in provider.generate_structured.call_args.args[0]
+
+
 def test_the_recheck_still_runs_when_the_head_code_cant_be_read(client, provider):
     client.list_review_comments.return_value = [_finding(1)]
     client.get_files.side_effect = GitHubAPIError(500, "Internal Server Error")

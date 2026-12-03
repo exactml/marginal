@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import sys
+from difflib import SequenceMatcher
 
 from marginal.cli.propose import trusted_author
 from marginal.config.errors import ConfigError
@@ -282,20 +283,44 @@ def _current_code(
     """The numbered lines around each finding at the PR's head, by finding id.
     A fix that restores the base branch's line drops out of the diff, so
     without these the model can't see it."""
+    paths = sorted({str(c["path"]) for c in findings})
+    # An outdated comment (its line no longer in the diff, as after a restore)
+    # has only `original_line`, a line in the commit it was posted on.
+    posted_on = {str(c.get("original_commit_id")) for c in findings if not c.get("line")}
     try:
-        texts = client.get_files(sorted({str(c["path"]) for c in findings}), head_sha)
+        texts = client.get_files(paths, head_sha)
+        originals = {commit: client.get_files(paths, commit) for commit in posted_on}
     except GitHubError:
         return {}  # the re-check still has the diff, as before
     code = {}
     for c in findings:
-        line = c.get("line") or c.get("original_line")
-        if line and str(c["path"]) in texts:
-            lines = texts[str(c["path"])].splitlines()
+        path = str(c["path"])
+        if path not in texts:
+            continue
+        lines = texts[path].splitlines()
+        line = c.get("line")
+        if not line:
+            original = originals.get(str(c.get("original_commit_id")), {}).get(path)
+            line = _line_at_head(original, lines, c.get("original_line"))
+        if line:
             start = max(int(line) - 1 - _CODE_AROUND, 0)
             end = int(line) + _CODE_AROUND
             numbered = (f"{n}: {text}" for n, text in enumerate(lines[start:end], start + 1))
             code[c["id"]] = redact_secrets("\n".join(numbered))
     return code
+
+
+def _line_at_head(original: str | None, head: list[str], line: object) -> int | None:
+    """Where `line` of `original` is in `head`, following the edits between
+    them; None when it can't be placed, so no wrong code is shown."""
+    if original is None or not line:
+        return None
+    n = int(line) - 1
+    matcher = SequenceMatcher(None, original.splitlines(), head, autojunk=False)
+    for _, i1, i2, j1, j2 in matcher.get_opcodes():
+        if i1 <= n < i2 and j2 > j1:
+            return j1 + min(n - i1, j2 - j1 - 1) + 1
+    return None
 
 
 def _build_recheck_prompt(
