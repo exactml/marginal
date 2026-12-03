@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 import type { ReviewedPR } from "./api";
-import { baseOf, ModelName, splitModel } from "./Provider";
+import { baseOf, markFor, ModelName, splitModel } from "./Provider";
 import { money, SyncLine, useOutcomes } from "./useOutcomes";
 
 interface Usage {
@@ -58,6 +58,12 @@ function collect(prs: ReviewedPR[]) {
 // Fixed categorical order (validated against both surfaces): a model keeps its
 // color whatever the window, because slots follow the sorted model names.
 const SLOTS = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
+// Chart geometry, in px: a slot per day, a bar inside it, a mark inside the bar.
+const SLOT = 40;
+const BAR = 24;
+const MARK = 14;
+const CHART_H = 170;
+const BASE = 160;
 const OTHER = "var(--ink-3)";
 
 export function Cost() {
@@ -146,33 +152,50 @@ export function Cost() {
             </div>
             <div className="chart" onMouseLeave={() => setHover(null)}>
               <span className="ymax">{money(max)} a day at most</span>
-              <svg
-                viewBox={`0 0 ${Math.max(series.length * 28, 280)} 160`}
-                preserveAspectRatio="none"
-                role="img"
-                aria-label={`Spend per day over ${series.length} days, highest ${money(max)}; the table below has every model's totals.`}
-              >
-                <line x1="0" x2="100%" y1="140" y2="140" className="axis" />
-                {series.map((date, i) => {
-                  let y = 140;
-                  const day = days.get(date);
-                  return (
-                    <g key={date} onMouseEnter={() => setHover(date)}>
-                      <rect x={i * 28} y="0" width="28" height="160" className="hit" />
-                      {keys.map((k) => {
-                        const usd = day?.get(k)?.usd ?? 0;
-                        if (!usd) return null;
-                        const h = Math.max(2, (usd / max) * 128);
-                        y -= h;
-                        const seg = (
-                          <rect key={k} x={i * 28 + 6} y={y} width="16" height={h - 2} rx="2" fill={color(k)} />
-                        );
-                        return seg;
-                      })}
-                    </g>
-                  );
-                })}
-              </svg>
+              {/* Drawn at real pixel size (bars capped at 24px), never stretched, so a
+                  model's mark sits undistorted in the middle of its segment. */}
+              <div className="chart-scroll">
+                <svg
+                  width={Math.max(series.length * SLOT, SLOT)}
+                  height={CHART_H}
+                  role="img"
+                  aria-label={`Spend per day over ${series.length} days, highest ${money(max)}; the table below has every model's totals.`}
+                >
+                  <line x1="0" x2={Math.max(series.length * SLOT, SLOT)} y1={BASE} y2={BASE} className="axis" />
+                  {series.map((date, i) => {
+                    let y = BASE;
+                    const day = days.get(date);
+                    return (
+                      <g key={date} onMouseEnter={() => setHover(date)}>
+                        <rect x={i * SLOT} y="0" width={SLOT} height={CHART_H} className="hit" />
+                        {keys.map((k) => {
+                          const usd = day?.get(k)?.usd ?? 0;
+                          if (!usd) return null;
+                          const h = Math.max(2, (usd / max) * (BASE - 8));
+                          y -= h;
+                          const x = i * SLOT + (SLOT - BAR) / 2;
+                          const [provider, ...model] = k.split(":");
+                          const mark = markFor(provider, model.join(":"));
+                          return (
+                            <g key={k}>
+                              {/* 2px surface gap between stacked segments */}
+                              <rect x={x} y={y} width={BAR} height={h - 2} rx="3" fill={color(k)} />
+                              {mark && h - 2 >= MARK + 6 && (
+                                <path
+                                  d={mark.path}
+                                  fill="#fff"
+                                  transform={`translate(${x + (BAR - MARK) / 2} ${y + (h - 2 - MARK) / 2}) scale(${MARK / 24})`}
+                                  aria-hidden
+                                />
+                              )}
+                            </g>
+                          );
+                        })}
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
               <div className="axis-labels">
                 <span>{series[0]}</span>
                 {series.length > 1 && <span>{series[series.length - 1]}</span>}
@@ -186,7 +209,7 @@ export function Cost() {
                       const u = days.get(hover)!.get(k)!;
                       return (
                         <div key={k}>
-                          <i style={{ background: color(k) }} /> <ModelName base={k} />: {money(u.usd)} · {u.calls} calls ·{" "}
+                          <i style={{ background: color(k) }} /> <ModelName base={k} mark={false} />: {money(u.usd)} · {u.calls} calls ·{" "}
                           {tokens(u.input + u.cacheRead + u.cacheWrite)} in · {tokens(u.output)} out
                         </div>
                       );

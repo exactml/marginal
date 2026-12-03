@@ -1,4 +1,4 @@
-import { siAnthropic, siOllama } from "simple-icons";
+import { siAnthropic, siClaude, siOllama } from "simple-icons";
 
 // Brand marks from simple-icons (CC0). OpenAI asked for its mark to be removed
 // from that set, so it gets a lettered badge, like any provider without one.
@@ -17,9 +17,15 @@ export function providerName(provider: string) {
   return NAMES[provider] ?? provider;
 }
 
-export function ProviderIcon({ provider, size = 13 }: { provider: string; size?: number }) {
-  const mark = MARKS[provider] ?? (provider === "claude-code" ? siAnthropic : undefined);
-  const title = providerName(provider);
+// The mark a model shows: Claude models wear Claude's, others their provider's.
+export function markFor(provider: string, model = ""): { path: string; title: string } | undefined {
+  if (model.startsWith("claude") || provider === "claude-code") return siClaude;
+  return MARKS[provider];
+}
+
+export function ProviderIcon({ provider, model = "", size = 13 }: { provider: string; model?: string; size?: number }) {
+  const mark = markFor(provider, model);
+  const title = mark?.title ?? providerName(provider);
   if (!mark) {
     return (
       <span className="pmark letter" style={{ width: size, height: size, fontSize: size * 0.62 }} title={title} aria-label={title}>
@@ -51,11 +57,11 @@ export const baseOf = (key: string) => {
 export const effortLabel = (effort: string) => (effort === "-" ? "default" : effort);
 
 // The model's name with its provider's mark, and the efforts it ran at.
-export function ModelName({ base, efforts }: { base: string; efforts?: string[] }) {
+export function ModelName({ base, efforts, mark = true }: { base: string; efforts?: string[]; mark?: boolean }) {
   const [provider, ...model] = base.split(":");
   return (
     <span className="model">
-      <ProviderIcon provider={provider} />
+      {mark && <ProviderIcon provider={provider} model={model.join(":")} />}
       <span>{model.join(":")}</span>
       {efforts && efforts.length > 0 && (
         <span className="efforts">{efforts.map(effortLabel).join(" · ")} effort</span>

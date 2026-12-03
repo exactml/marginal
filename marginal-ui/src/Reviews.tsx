@@ -6,6 +6,9 @@ import { LevelName, money, OUTCOMES, severityLabel, SyncLine, useOutcomes } from
 
 const day = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "";
+// Month and day only, in any locale ("Dec 3", "3 Dec", "3. Dez.").
+const shortDay = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
 const time = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 
@@ -165,7 +168,7 @@ function Row(props: { pr: ReviewedPR; selected: boolean; older?: boolean; onSele
         )}
       </span>
       <span className="meta right-col">
-        {day(pr.updated_at).replace(/, \d{4}$/, "")}
+        {pr.updated_at ? shortDay(pr.updated_at.slice(0, 10)) : ""}
         {pr.cost_usd !== null && <span className="cost">{money(pr.cost_usd)}</span>}
       </span>
     </button>
@@ -229,7 +232,7 @@ function Detail({ pr }: { pr: ReviewedPR }) {
             {pr.runs.map((r, i) => (
               <li key={i} className={r.posted ? "posted" : "quiet"}>
                 <span className="rn">{r.kind === "compact" ? "re" : `r${r.review ?? i + 1}`}</span>
-                <span className="rd">{r.date ? day(`${r.date}T00:00:00`).replace(/, \d{4}$/, "") : ""}</span>
+                <span className="rd">{r.date ? shortDay(r.date) : ""}</span>
                 <span className="rw">{r.kind === "compact" ? "re-check" : r.posted ? "posted" : "nothing new"}</span>
                 <span className="rc">{r.cost_usd !== null ? money(r.cost_usd) : ""}</span>
               </li>
