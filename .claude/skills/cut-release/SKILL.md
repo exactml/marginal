@@ -124,18 +124,22 @@ and costs money, so it never starts on its own. Start it on the release
 branch:
 
 ```bash
-START=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+LAST=$(gh run list --workflow review-quality.yml --event workflow_dispatch \
+  --limit 1 --json databaseId --jq '.[0].databaseId // 0')
 gh workflow run review-quality.yml -f ref=release/v<new>
 ```
 
-Then wait for that run: the one named after this release's branch, started
-after `START` (GitHub can take a few seconds to list it, and another run may
-have been started by hand):
+Then wait for that run: the one named after this release's branch, newer than
+`LAST` (run ids only go up; GitHub can take a few seconds to list it, and
+another run may have been started by hand). Give up after five minutes:
 
 ```bash
-until RUN_ID=$(gh run list --workflow review-quality.yml --event workflow_dispatch \
-    --json databaseId,displayTitle,createdAt --jq "[.[] | select(.displayTitle == \"Review quality (release/v<new>)\" and .createdAt >= \"$START\")][0].databaseId // empty") \
-    && [ -n "$RUN_ID" ]; do sleep 5; done
+for _ in $(seq 60); do
+  RUN_ID=$(gh run list --workflow review-quality.yml --event workflow_dispatch \
+    --json databaseId,displayTitle --jq "[.[] | select(.displayTitle == \"Review quality (release/v<new>)\" and .databaseId > $LAST)][0].databaseId // empty")
+  [ -n "$RUN_ID" ] && break
+  sleep 5
+done
 gh run watch "$RUN_ID"
 ```
 
