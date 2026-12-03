@@ -33,6 +33,8 @@ COMPACT_HEADING = "### 🧹 marginal compact"
 
 # Characters kept from each person's comment quoted in the re-check prompt.
 _ANSWER_CHARS = 600
+# Lines on each side of a finding shown with it in the re-check prompt.
+_CODE_AROUND = 10
 
 
 def run_compact(repo: str, pr_number: int, path: str = ".", *, comment: bool = False) -> int:
@@ -61,7 +63,8 @@ def run_compact(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
     # From the PR's base commit, like `marginal review`: the PR can't change it.
     base_client = GitHubClient(repo, PermissionsConfig())
     try:
-        config, _ = load_base_config(base_client, base_client.get_pull_request(pr_number), path)
+        pull_request = base_client.get_pull_request(pr_number)
+        config, _ = load_base_config(base_client, pull_request, path)
     except ConfigError as exc:
         print(f"marginal compact: {exc}", file=sys.stderr)
         return 1
@@ -97,6 +100,7 @@ def run_compact(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
             threads,
             issue_comments,
             max_prompt_tokens=config.review.max_prompt_tokens,
+            head_sha=str(pull_request["head"]["sha"]),
             post=comment,
             log_prefix="marginal compact",
         )
@@ -163,6 +167,7 @@ def close_resolved_findings(
     issue_comments: list[dict[str, object]],
     *,
     max_prompt_tokens: int,
+    head_sha: str,
     post: bool,
     log_prefix: str,
 ) -> tuple[list[dict[str, object]], dict[object, Recheck]]:
@@ -204,7 +209,8 @@ def close_resolved_findings(
     to_check = [c for c in findings if c["id"] not in verdicts]
     answers = _answers(to_check, comments, issue_comments)
     if to_check:
-        prompt = _build_recheck_prompt(to_check, patches, answers)
+        code = _current_code(client, to_check, head_sha)
+        prompt = _build_recheck_prompt(to_check, patches, answers, code)
         estimated_tokens = estimate_tokens(prompt)
         if estimated_tokens > max_prompt_tokens:
             raise CompactSkipped(
@@ -270,14 +276,38 @@ def _open_findings(comments: list[dict[str, object]]) -> list[dict[str, object]]
     ]
 
 
+def _current_code(
+    client: GitHubClient, findings: list[dict[str, object]], head_sha: str
+) -> dict[object, str]:
+    """The numbered lines around each finding at the PR's head, by finding id.
+    A fix that restores the base branch's line drops out of the diff, so
+    without these the model can't see it."""
+    try:
+        texts = client.get_files(sorted({str(c["path"]) for c in findings}), head_sha)
+    except GitHubError:
+        return {}  # the re-check still has the diff, as before
+    code = {}
+    for c in findings:
+        line = c.get("line") or c.get("original_line")
+        if line and str(c["path"]) in texts:
+            lines = texts[str(c["path"])].splitlines()
+            start = max(int(line) - 1 - _CODE_AROUND, 0)
+            end = int(line) + _CODE_AROUND
+            numbered = (f"{n}: {text}" for n, text in enumerate(lines[start:end], start + 1))
+            code[c["id"]] = redact_secrets("\n".join(numbered))
+    return code
+
+
 def _build_recheck_prompt(
     findings: list[dict[str, object]],
     patches: dict[str, str],
     answers: dict[object, list[dict[str, object]]],
+    code: dict[object, str],
 ) -> str:
-    """The instructions, each finding with its id, location and its thread's
-    human replies, then the other human PR comments, then the current diff of
-    every file those findings are in (each file once)."""
+    """The instructions, each finding with its id, location, the current code
+    around it and its thread's human replies, then the other human PR
+    comments, then the current diff of every file those findings are in (each
+    file once)."""
     blocks = []
     for c in findings:
         replies = [a for a in answers[c["id"]] if a.get("in_reply_to_id") == c["id"]]
@@ -286,6 +316,7 @@ def _build_recheck_prompt(
                 [
                     f"--- finding {c['id']} at {_location(c)} ---",
                     _MARKER.sub("", str(c.get("body") or "")).strip(),
+                    *([f"Current code around it:\n{code[c['id']]}"] if c["id"] in code else []),
                     *(_quote(a, "reply") for a in replies),
                 ]
             )

@@ -32,6 +32,7 @@ def client(tmp_path, monkeypatch):
         cls.return_value.list_review_comments.return_value = []
         cls.return_value.list_review_threads.return_value = []
         cls.return_value.list_issue_comments.return_value = []
+        cls.return_value.get_files.return_value = {}
         yield cls.return_value
 
 
@@ -418,6 +419,32 @@ def test_the_prompt_shows_each_findings_replies_and_the_later_pr_comments(client
     assert "Other pull request comments:\n\ncomment 9 by @bob: LGTM" in prompt
     assert "Too early to count." not in prompt
     assert "ack" not in prompt.split("Current diff:")[0]
+
+
+def test_the_prompt_shows_the_code_around_a_finding_at_the_head(client, provider):
+    # A fix that restores the base branch's line drops out of the diff, so the
+    # model needs the head's code to see it (#308).
+    client.get_pull_request.return_value = {"head": {"sha": "abc123"}, "base": {"sha": "b"}}
+    client.list_review_comments.return_value = [_finding(1, line=2)]
+    client.get_files.return_value = {"retry.py": "import time\nretry_with_backoff()\nretry()"}
+    provider.generate_structured = _answers((1, False, "The original call is back."))
+
+    _compact()
+
+    client.get_files.assert_called_once_with(["retry.py"], "abc123")
+    prompt = provider.generate_structured.call_args.args[0]
+    finding = prompt.index("--- finding 1 at retry.py:2 ---")
+    code = "Current code around it:\n1: import time\n2: retry_with_backoff()\n3: retry()"
+    assert prompt.index(code) > finding
+
+
+def test_the_recheck_still_runs_when_the_head_code_cant_be_read(client, provider):
+    client.list_review_comments.return_value = [_finding(1)]
+    client.get_files.side_effect = GitHubAPIError(500, "Internal Server Error")
+    provider.generate_structured = _answers((1, True, "Unchanged."))
+
+    assert _compact() == 0
+    assert "Current code around it" not in provider.generate_structured.call_args.args[0]
 
 
 # -- retrying a thread resolve that failed earlier --------------------------
