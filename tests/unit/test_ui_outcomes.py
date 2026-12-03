@@ -75,7 +75,8 @@ def test_a_sync_reads_only_prs_updated_since_the_last_one_and_survives_a_restart
     second = OutcomesSync("acme/shop", lambda: client, path=cache)
     assert len(second.snapshot()["prs"]) == 2 and not second.never_synced
     second.sync()
-    assert client.list_reviews.call_count == 4
+    # PR 2 changed; PR 1 is unchanged but read again for its open finding; 3 is skipped.
+    assert client.list_reviews.call_count == 5
 
 
 def test_prs_outside_the_window_are_left_out(tmp_path):
