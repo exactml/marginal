@@ -88,8 +88,7 @@ const valueOf = (u: Usage | undefined, metric: Metric) =>
 export function Cost() {
   const { data, error, sync } = useOutcomes();
   const prs = useMemo(() => data?.prs ?? [], [data]);
-  const { days, models, efforts, byEffort } = useMemo(() => collect(prs), [prs]);
-  const effortsOf = (k: string) => [...(efforts.get(k) ?? [])].sort();
+  const { days, models, byEffort } = useMemo(() => collect(prs), [prs]);
   const [hover, setHover] = useState<string | null>(null);
   const [metric, setMetric] = useState<Metric>("usd");
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -282,7 +281,7 @@ export function Cost() {
                       <tr key={k} className="expandable" onClick={() => toggle(k)} aria-expanded={expanded}>
                         <td>
                           <span className="caret">{expanded ? "▾" : "▸"}</span>
-                          <i className="swatch" style={{ background: color(k) }} /> <ModelName base={k} efforts={effortsOf(k)} />
+                          <i className="swatch" style={{ background: color(k) }} /> <ModelName base={k} />
                         </td>
                         <td className="num">{u.calls}</td>
                         <td className="num">{tokens(u.input + u.cacheWrite)}</td>
@@ -290,9 +289,7 @@ export function Cost() {
                         <td className="num">{tokens(u.output)}</td>
                         <td className="num">{u.usd === null ? "price unknown" : money(u.usd)}</td>
                         <td className="bar">
-                          <div className="strip">
-                            <i style={{ width: `${100 * share}%`, background: color(k) }} />
-                          </div>
+                          <Share part={share} color={color(k)} />
                         </td>
                       </tr>,
                     ];
@@ -308,9 +305,7 @@ export function Cost() {
                             <td className="num">{tokens(e.output)}</td>
                             <td className="num">{e.usd === null ? "price unknown" : money(e.usd)}</td>
                             <td className="bar">
-                              <div className="strip">
-                                <i style={{ width: `${100 * eshare}%`, background: color(k), opacity: 0.55 }} />
-                              </div>
+                              <Share part={eshare} color={color(k)} faint />
                             </td>
                           </tr>,
                         );
@@ -329,5 +324,17 @@ export function Cost() {
         </main>
       )}
     </>
+  );
+}
+
+// A share as a bar with its percentage centered on it, on a surface-colored
+// label so it reads over the fill or the empty track alike.
+function Share({ part, color, faint = false }: { part: number; color: string; faint?: boolean }) {
+  const label = part <= 0 ? "0%" : part < 0.01 ? "<1%" : `${Math.round(100 * part)}%`;
+  return (
+    <div className="share">
+      <i style={{ width: `${100 * part}%`, background: color, opacity: faint ? 0.55 : 1 }} />
+      <span>{label}</span>
+    </div>
   );
 }

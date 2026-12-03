@@ -40,7 +40,6 @@ const modelOf = (f: Finding) => (f.by ? baseOf(f.by.slice(f.by.indexOf(":") + 1)
 interface ModelRow extends Tally {
   calls: number;
   usd: number | null;
-  efforts: string[];
 }
 
 // Cost and quality per model: what its calls cost across the PRs, and what
@@ -51,12 +50,11 @@ function byModel(prs: ReviewedPR[], findings: Finding[], perEffort = false): Mod
   const keyOf = (full: string) => (perEffort ? full : baseOf(full));
   const findingKey = (f: Finding) => (f.by ? keyOf(f.by.slice(f.by.indexOf(":") + 1)) : "");
   const quality = new Map(tally(findings, perEffort ? findingKey : modelOf).map((t) => [t.key, t]));
-  const cost = new Map<string, { calls: number; usd: number | null; efforts: Set<string> }>();
+  const cost = new Map<string, { calls: number; usd: number | null }>();
   for (const pr of prs) {
     for (const [full, u] of Object.entries(pr.usage ?? {})) {
       const key = keyOf(full);
-      const row = cost.get(key) ?? { calls: 0, usd: 0, efforts: new Set<string>() };
-      row.efforts.add(splitModel(full).effort);
+      const row = cost.get(key) ?? { calls: 0, usd: 0 };
       row.calls += u.calls ?? 0;
       row.usd = row.usd === null || u.usd === null || u.usd === undefined ? null : row.usd + u.usd;
       cost.set(key, row);
@@ -68,7 +66,6 @@ function byModel(prs: ReviewedPR[], findings: Finding[], perEffort = false): Mod
       ...(quality.get(key) ?? { key, posted: 0, fixed: 0, dismissed: 0, open: 0 }),
       calls: cost.get(key)?.calls ?? 0,
       usd: cost.get(key)?.usd ?? null,
-      efforts: [...(cost.get(key)?.efforts ?? [])].sort(),
     }))
     .sort((a, b) => (b.key ? 1 : 0) - (a.key ? 1 : 0) || b.posted - a.posted);
 }
@@ -192,7 +189,7 @@ export function Quality() {
                         m,
                         <>
                           <span className="caret">{expanded ? "▾" : "▸"}</span>
-                          <ModelName base={m.key} efforts={m.efforts} />
+                          <ModelName base={m.key} />
                         </>,
                         "expandable",
                         () => toggle(m.key),
