@@ -131,7 +131,19 @@ class OutcomesSync:
             recent = list(_updated_since(client, since))
             with self._lock:
                 known = {n: e["updated_at"] for n, e in self._cache["prs"].items()}
-            todo = [pr for pr in recent if known.get(str(pr["number"])) != pr["updated_at"]]
+                # Resolving a thread by hand may not touch the PR's `updated_at`,
+                # so a PR with open findings is read again every sync.
+                unsettled = {
+                    n
+                    for n, e in self._cache["prs"].items()
+                    if e["record"] and any(f["outcome"] == "open" for f in e["record"]["findings"])
+                }
+            todo = [
+                pr
+                for pr in recent
+                if known.get(str(pr["number"])) != pr["updated_at"]
+                or str(pr["number"]) in unsettled
+            ]
             with self._lock:
                 self._progress = {"done": 0, "total": len(todo)}
             local = threading.local()

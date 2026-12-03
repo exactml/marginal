@@ -113,3 +113,16 @@ def test_an_unexpected_error_is_reported_and_keeps_what_was_read(tmp_path):
 
     assert "KeyError" in sync.snapshot()["error"]
     assert cache.exists()  # what was read before the error is saved
+
+
+def test_a_pr_with_open_findings_is_read_again_even_if_unchanged(tmp_path):
+    # The one finding is open; resolving its thread by hand may not move `updated_at`.
+    client = _client([_pr(1, NOW.isoformat())])
+    sync = OutcomesSync("acme/shop", lambda: client, path=tmp_path / "c")
+    sync.sync()
+    client.list_review_threads.return_value = [{"comment_id": 11, "is_resolved": True}]
+
+    sync.sync()
+
+    assert client.list_reviews.call_count == 2
+    assert sync.snapshot()["prs"][0]["findings"][0]["outcome"] == "dismissed"
