@@ -114,24 +114,37 @@ git push -u origin release/v<new>
 gh pr create --title "docs: Cut v<new> release notes" --body "..."
 ```
 
-Don't merge yet: Step 5 adds this version's review-quality scores to the
-same PR.
+If the user wants this version's review-quality scores, don't merge yet:
+Step 5 adds them to the same PR. Otherwise skip Step 5.
 
 ## Step 5 — Record review quality in the release PR
 
-Opening the release PR starts `.github/workflows/review-quality.yml`, which
-runs the benchmark in `tests/integration/review_quality/` (it calls the
-model, so it takes a while and costs money). Wait for it:
+Optional, and only when the user asks for it: the benchmark calls the model
+and costs money, so it never starts on its own. Start it on the release
+branch:
 
 ```bash
-RUN_ID=$(gh run list --workflow review-quality.yml --branch release/v<new> \
-  --limit 1 --json databaseId --jq '.[0].databaseId')
+LAST=$(gh run list --workflow review-quality.yml --event workflow_dispatch \
+  --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+gh workflow run review-quality.yml -f ref=release/v<new>
+```
+
+Then wait for that run: the one named after this release's branch, newer than
+`LAST` (run ids only go up; GitHub can take a few seconds to list it, and
+another run may have been started by hand). Give up after five minutes:
+
+```bash
+for _ in $(seq 60); do
+  RUN_ID=$(gh run list --workflow review-quality.yml --event workflow_dispatch \
+    --json databaseId,displayTitle --jq "[.[] | select(.displayTitle == \"Review quality (release/v<new>)\" and .databaseId > $LAST)][0].databaseId // empty")
+  [ -n "$RUN_ID" ] && break
+  sleep 5
+done
 gh run watch "$RUN_ID"
 ```
 
 - **A failed run** means the benchmark crashed, not that scores dropped
-  (a drop never fails the job). Fix it or re-run it with
-  `gh workflow run review-quality.yml -f ref=release/v<new>`, then use that
+  (a drop never fails the job). Fix it and start it again, then use that
   run's id.
 - **Read the run summary** (`gh run view "$RUN_ID" --web`): it compares
   each metric with the last release's `baseline.json`. **Tell the user about
@@ -157,8 +170,6 @@ git commit -m "docs: Record v<new> review-quality scores"
 git push
 ```
 
-This push doesn't start another benchmark run (the workflow only runs when
-the PR is opened or reopened).
 
 Wait for CI to pass, then **squash-merge** -- this repo is squash-only (all
 repos in the `exactml` org are, as of 2026-09-12), even though the four

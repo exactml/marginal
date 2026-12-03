@@ -1,13 +1,10 @@
 name: Review quality
+# The ref in the name lets cut-release find the run it started.
+run-name: Review quality (${{ inputs.ref }})
 
 on:
-  # Runs only on release PRs (release/v*), see the `attempts` job's `if`: the
-  # benchmark calls the model and costs money, so it doesn't run on every PR.
-  # Not on synchronize: cut-release pushes the new baseline.json to the
-  # release PR, and that push shouldn't pay for a second run.
-  pull_request:
-    branches: [master]
-    types: [opened, reopened]
+  # Started by hand only: the benchmark calls the model and costs money, so a
+  # release runs it when the maintainer decides to (cut-release Step 5).
   workflow_dispatch:
     inputs:
       ref:
@@ -27,14 +24,12 @@ jobs:
   # The matrix comes from cases.yml's `attempts`, so adding a provider or
   # model is a cases.yml change only.
   attempts:
-    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release/') }}
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # Empty on pull_request, so the PR's own commit is checked out.
           ref: ${{ inputs.ref }}
 
       # yq is preinstalled on GitHub's Ubuntu runners.
