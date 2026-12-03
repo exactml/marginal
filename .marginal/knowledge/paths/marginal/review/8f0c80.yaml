@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: A finding counts as a repeat when a line its verified evidence quotes is
+  where a same-severity finding was already posted, because the model can pin the
+  same issue to a different file on a later push.
+about: marginal/review/dedup.py
+source: marginal/review/dedup.py:157
+pr: 331
+author: exactml
