@@ -41,7 +41,10 @@ contributor's existing environment:
 test -f .venv/pyvenv.cfg && echo "existing venv found" || echo "no venv yet"
 ```
 
-- If it exists, reuse it as-is.
+- If it exists, check its Python with `.venv/bin/python --version`. Reuse it
+  if it's 3.11 or newer. If it's older (one made before marginal dropped
+  3.10), every test fails on import: tell the user, and only after they
+  agree, delete it and create a new one with a 3.11+ interpreter.
 - If not, create it: `python3 -m venv .venv`.
 
 Either way, confirm it's valid before moving on:
