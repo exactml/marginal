@@ -192,6 +192,7 @@ def test_outcomes_start_the_first_sync_and_refresh_on_request(github, tmp_path):
             base_url="http://localhost",
         )
         assert client.get("/api/outcomes").json()["syncing"]["total"] == 3
+        client.get("/api/outcomes")  # still never synced: not started again
         assert outcomes.start.call_count == 1
         assert client.post("/api/outcomes/sync").status_code == 403
         client.post("/api/outcomes/sync", headers=WRITE)

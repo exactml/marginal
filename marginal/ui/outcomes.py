@@ -143,8 +143,14 @@ class OutcomesSync:
                 return pr, pr_record(local.client, pr, local.trusted)
 
             with ThreadPoolExecutor(_WORKERS) as pool:
-                for future in as_completed([pool.submit(read, pr) for pr in todo]):
-                    pr, record = future.result()
+                futures = [pool.submit(read, pr) for pr in todo]
+                for future in as_completed(futures):
+                    try:
+                        pr, record = future.result()
+                    except BaseException:
+                        # Stop the reads not started yet: past a rate limit they'd only fail too.
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        raise
                     with self._lock:
                         # Unreviewed PRs are kept too, so they aren't read again.
                         self._cache["prs"][str(pr["number"])] = {
@@ -155,9 +161,11 @@ class OutcomesSync:
             with self._lock:
                 self._cache["synced_at"] = datetime.now(UTC).isoformat(timespec="seconds")
             self._save()
-        except GitHubError as exc:
+        except Exception as exc:  # a background thread has no one else to report to
             with self._lock:
-                self._error = str(exc)
+                self._error = (
+                    str(exc) if isinstance(exc, GitHubError) else f"{type(exc).__name__}: {exc}"
+                )
             self._save()  # keep what was read before the error
         finally:
             with self._lock:

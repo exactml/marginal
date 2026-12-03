@@ -108,11 +108,16 @@ def create_app(
 
         return _commit(cache, lambda: _on_knowledge_branch(client, proposals(), write))
 
+    auto_synced: list[bool] = []
+
     async def get_outcomes(request: Request) -> JSONResponse:
         if outcomes is None:
             return JSONResponse({"error": "outcomes aren't available"}, status_code=404)
-        if outcomes.never_synced:
-            outcomes.start()  # the first visit fills the cache in the background
+        if outcomes.never_synced and not auto_synced:
+            # The first visit fills the cache; once per run, so a failed sync
+            # isn't retried on every page load (`r` retries it).
+            auto_synced.append(True)
+            outcomes.start()
         return JSONResponse(outcomes.snapshot())
 
     async def sync_outcomes(request: Request) -> JSONResponse:

@@ -100,3 +100,16 @@ def test_a_cache_from_another_version_is_read_afresh(tmp_path):
     cache = tmp_path / "c.json"
     cache.write_text('{"version": 0, "synced_at": "x", "prs": {"1": {}}}')
     assert OutcomesSync("acme/shop", lambda: _client([]), path=cache).never_synced
+
+
+def test_an_unexpected_error_is_reported_and_keeps_what_was_read(tmp_path):
+    prs = [_pr(1, NOW.isoformat()), _pr(2, NOW.isoformat())]
+    client = _client(prs)
+    client.list_review_threads.side_effect = [[], KeyError("comment_id")] * 2
+    cache = tmp_path / "c.json"
+    sync = OutcomesSync("acme/shop", lambda: client, path=cache)
+
+    sync.sync()
+
+    assert "KeyError" in sync.snapshot()["error"]
+    assert cache.exists()  # what was read before the error is saved
