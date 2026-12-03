@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
@@ -47,7 +48,7 @@ def create_app(
         if request.query_params.get("refresh"):
             cache.clear()
         try:
-            return JSONResponse(proposals())
+            return JSONResponse(await run_in_threadpool(proposals))
         except GitHubError as exc:
             return JSONResponse({"error": str(exc)}, status_code=502)
 
@@ -133,7 +134,8 @@ def create_app(
             return JSONResponse({"error": "sessions aren't available"}, status_code=404)
         number = int(request.path_params["number"])
         try:
-            record = outcomes.lookup(number)
+            # Off the event loop: a GitHub read takes seconds and mustn't stall the page.
+            record = await run_in_threadpool(outcomes.lookup, number)
         except Throttled as exc:
             return JSONResponse(
                 {"error": str(exc)},
