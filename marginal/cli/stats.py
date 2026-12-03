@@ -193,6 +193,7 @@ def _runs(summaries: list[object]) -> list[dict[str, object]]:
     )
     return [
         {k: run.get(k) for k in ("review", "date", "posted")}
+        | {"kind": run.get("kind", "review")}
         | {"cost_usd": _pr_cost(run["models"]), "by_model": run["models"]}
         for run in runs
     ]
@@ -230,7 +231,10 @@ def _rounds_text(runs: list[dict[str, object]]) -> list[str]:
     lines = ["Reviews:"] if runs else []
     for run in runs:
         cost = "price unknown" if run["cost_usd"] is None else money(run["cost_usd"])
-        quiet = "" if run["posted"] else " · nothing new posted"
+        if run["kind"] == "compact":
+            quiet = " · marginal compact"
+        else:
+            quiet = "" if run["posted"] else " · nothing new posted"
         lines.append(f"  #{run['review']} · {run['date']} · {cost}{quiet}")
     return lines
 

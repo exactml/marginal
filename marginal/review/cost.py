@@ -4,9 +4,10 @@ Each summary ends with one collapsed footer: what its own review cost, by
 model with tokens, and what the PR's reviews have cost so far. Hidden with them: a
 record per review round (its date, its calls by model) and the PR's totals,
 which each run adds to. A push that posts nothing records its round in the
-newest summary. `marginal stats` reads the same markers. Tokens are kept, not just dollars, so
-a cost can be worked out again; `usd` is what the calls cost at the price
-marginal had when they ran, so a later price change doesn't rewrite a PR.
+newest summary, and so does a `marginal compact` re-check. `marginal stats`
+reads the same markers. Tokens are kept, not just dollars, so a cost can be
+worked out again; `usd` is what the calls cost at the price marginal had
+when they ran, so a later price change doesn't rewrite a PR.
 """
 
 from __future__ import annotations
@@ -95,12 +96,14 @@ def total_usd(totals: Totals) -> tuple[float, int]:
 def cost_lines(totals: Totals, runs: list[Run] | None = None) -> list[str]:
     """One collapsed footer: what this summary's own review cost, with each
     model's tokens, the pushes after it that posted nothing (they have no
-    summary of their own), then the PR's total by provider, model and effort."""
+    summary of their own), the `marginal compact` re-checks after it, then
+    the PR's total by provider, model and effort."""
     if not totals:
         return []
     runs = runs or []
     own = runs[:1] if runs and runs[0].get("posted") else []
-    later = runs[len(own) :]
+    later = [run for run in runs[len(own) :] if run.get("kind") != "compact"]
+    rechecks = [run for run in runs[len(own) :] if run.get("kind") == "compact"]
     titles = [f"This review: {_spend(own[0]['models'])}"] if own else []
     titles.append(f"Cost so far: {_spend(totals)}")
     lines = ["", "<details>", f"<summary>{' · '.join(titles)}</summary>", ""]
@@ -108,6 +111,12 @@ def cost_lines(totals: Totals, runs: list[Run] | None = None) -> list[str]:
         lines += ["**This review**", *_token_rows(own[0]["models"]), ""]
     if later:
         lines += [_later(later), ""]
+    if rechecks:
+        noun = "re-check" if len(rechecks) == 1 else "re-checks"
+        lines += [
+            f"{len(rechecks)} later {noun} (marginal compact): {_spend(_summed(rechecks))}",
+            "",
+        ]
     lines.append("**Cost so far**")
     for key, entry in _by_cost(totals):
         lines.append(f"- {label(key)}: {_price(entry)} ({_n_calls(entry.get('calls') or 0)})")
