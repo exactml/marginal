@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: When an outdated finding's line can't be placed at the head, no code is
+  shown for it. This way the model is never shown unrelated code labelled as current.
+about: marginal/cli/compact.py
+source: marginal/cli/compact.py:320
+pr: 335
+author: exactml
