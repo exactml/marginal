@@ -460,6 +460,25 @@ def test_an_outdated_findings_line_is_followed_to_the_head(client, provider):
     assert "18: retry_with_backoff()" in prompt
 
 
+def test_an_unreadable_original_commit_only_drops_its_own_findings_code(client, provider):
+    outdated = _finding(1, line=None) | {"original_line": 2, "original_commit_id": "gone"}
+    client.list_review_comments.return_value = [outdated, _finding(2, line=2)]
+
+    def get_files(paths, ref):
+        if ref == "gone":
+            raise GitHubAPIError(422, "No commit found")
+        return {"retry.py": "import time\nretry_with_backoff()"}
+
+    client.get_files.side_effect = get_files
+    provider.generate_structured = _answers((1, True, "Unchanged."), (2, True, "Unchanged."))
+
+    _compact()
+
+    prompt = provider.generate_structured.call_args.args[0]
+    assert prompt.count("Current code around it") == 1
+    assert prompt.index("Current code around it") > prompt.index("--- finding 2 at")
+
+
 def test_an_outdated_finding_without_its_original_file_shows_no_code(client, provider):
     finding = _finding(1, line=None) | {"original_line": 2, "original_commit_id": "gone"}
     client.list_review_comments.return_value = [finding]

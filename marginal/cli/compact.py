@@ -289,9 +289,14 @@ def _current_code(
     posted_on = {str(c.get("original_commit_id")) for c in findings if not c.get("line")}
     try:
         texts = client.get_files(paths, head_sha)
-        originals = {commit: client.get_files(paths, commit) for commit in posted_on}
     except GitHubError:
         return {}  # the re-check still has the diff, as before
+    originals = {}
+    for commit in posted_on:
+        try:  # a commit gone after a force-push only loses its own findings' code
+            originals[commit] = client.get_files(paths, commit)
+        except GitHubError:
+            pass
     code = {}
     for c in findings:
         path = str(c["path"])
