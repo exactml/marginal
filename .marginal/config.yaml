@@ -4,6 +4,31 @@ review:
   inline_comments: true
   max_comments: 8
   tone: concise
+  # The verdict fails while a finding this PR introduced, high or worse, is open.
+  fail_on: high
+  # Cheap where a miss costs little, a closer look where it costs a lot. No
+  # extra model call: rules come from the diff and the code graph.
+  levels:
+    deep:                          # checked first
+      model: reviewer
+      effort: high
+      rules:
+        # GitHub access, secret redaction, who marginal trusts, the UI's write
+        # guards, and the workflows that run with repository tokens.
+        - paths:
+            - "marginal/github/*"
+            - "marginal/review/redact.py"
+            - "marginal/cli/propose.py"
+            - "marginal/ui/server.py"
+            - ".github/workflows/*"
+        - outside_callers: true    # changes a definition called outside the diff
+    light:
+      model: light_reviewer
+      effort: low
+      rules:
+        - paths: ["docs/*", "*.md", "*.rst", "changelog.d/*"]
+        - paths: ["tests/*"]
+          max_changed_lines: 50    # small test changes
 context:
   git_history: true
   code_graph: true
@@ -17,6 +42,9 @@ models:
   reviewer:
     provider: anthropic
     model: claude-opus-5-5
+  light_reviewer:
+    provider: anthropic
+    model: claude-haiku-5-5
 policies: []
 permissions:
   read:
@@ -26,6 +54,8 @@ permissions:
   write:
     comments: true
     labels: true
+    # Post the verdict as a `marginal` check run (the workflow job needs checks: write).
+    checks: true
     approve: false
     push: true
     merge: false

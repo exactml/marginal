@@ -26,6 +26,8 @@ jobs:
       # Resolving a review thread (marginal closes ones a later push fixed)
       # needs contents: write; marginal never pushes.
       contents: write
+      # The verdict as a `marginal` check run (permissions.write.checks).
+      checks: write
     steps:
       - uses: exactml/marginal-action@v1
         with:
