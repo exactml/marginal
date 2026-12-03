@@ -13,12 +13,15 @@ from marginal.github.errors import GitHubAuthenticationError
 DEFAULT_PORT = 5100
 
 
-def run_ui(repo: str, *, port: int = DEFAULT_PORT, open_browser: bool = True) -> int:
+def run_ui(
+    repo: str, *, port: int = DEFAULT_PORT, days: int = 30, open_browser: bool = True
+) -> int:
     """Serve the UI on `127.0.0.1:port` until interrupted. It acts with the
     user's GITHUB_TOKEN, so it never listens beyond this machine."""
     try:
         import uvicorn
 
+        from marginal.ui.outcomes import OutcomesSync
         from marginal.ui.server import create_app
     except ImportError:
         print(
@@ -43,5 +46,8 @@ def run_ui(repo: str, *, port: int = DEFAULT_PORT, open_browser: bool = True) ->
     print(f"marginal ui: {repo} at {url} (Ctrl+C to stop)", file=sys.stderr)
     if open_browser:
         webbrowser.open(url)
-    uvicorn.run(create_app(client, repo), host="127.0.0.1", port=port, log_level="warning")
+    # Outcomes only read; each sync worker gets its own read-only client.
+    outcomes = OutcomesSync(repo, lambda: GitHubClient(repo, PermissionsConfig()), days=days)
+    app = create_app(client, repo, outcomes=outcomes)
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
     return 0

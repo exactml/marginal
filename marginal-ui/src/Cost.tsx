@@ -1,0 +1,243 @@
+import { useMemo, useState } from "react";
+
+import type { ReviewedPR } from "./api";
+import { modelLabel, money, SyncLine, useOutcomes } from "./useOutcomes";
+
+interface Usage {
+  calls: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  usd: number | null;
+}
+
+const empty = (): Usage => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0 });
+
+function add(into: Usage, u: Record<string, number | null | undefined>) {
+  into.calls += u.calls ?? 0;
+  into.input += u.input_tokens ?? 0;
+  into.output += u.output_tokens ?? 0;
+  into.cacheRead += u.cache_read_tokens ?? 0;
+  into.cacheWrite += (u.cache_write_tokens ?? 0) + (u.cache_write_1h_tokens ?? 0);
+  // A call with no price makes the total unknown, never quietly smaller.
+  into.usd = into.usd === null || u.usd === null || u.usd === undefined ? null : into.usd + u.usd;
+}
+
+const tokens = (n: number) =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : `${n}`;
+
+// Every recorded round, by day and model. Rounds carry their own date and
+// calls by model, so the chart needs no extra GitHub reads.
+function collect(prs: ReviewedPR[]) {
+  const days = new Map<string, Map<string, Usage>>();
+  const models = new Map<string, Usage>();
+  for (const pr of prs) {
+    for (const run of pr.runs) {
+      if (!run.date) continue;
+      const day = days.get(run.date) ?? new Map<string, Usage>();
+      for (const [key, u] of Object.entries(run.by_model ?? {})) {
+        const d = day.get(key) ?? empty();
+        add(d, u);
+        day.set(key, d);
+        const m = models.get(key) ?? empty();
+        add(m, u);
+        models.set(key, m);
+      }
+      days.set(run.date, day);
+    }
+  }
+  return { days, models };
+}
+
+// Fixed categorical order (validated against both surfaces): a model keeps its
+// color whatever the window, because slots follow the sorted model names.
+const SLOTS = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
+const OTHER = "var(--ink-3)";
+
+export function Cost() {
+  const { data, error, sync } = useOutcomes();
+  const prs = useMemo(() => data?.prs ?? [], [data]);
+  const { days, models } = useMemo(() => collect(prs), [prs]);
+  const [hover, setHover] = useState<string | null>(null);
+
+  const keys = [...models.keys()].sort();
+  const color = (key: string) => (keys.indexOf(key) < SLOTS.length ? SLOTS[keys.indexOf(key)] : OTHER);
+  const total = empty();
+  models.forEach((u) =>
+    add(total, {
+      calls: u.calls,
+      input_tokens: u.input,
+      output_tokens: u.output,
+      cache_read_tokens: u.cacheRead,
+      cache_write_tokens: u.cacheWrite,
+      usd: u.usd,
+    }),
+  );
+  const recorded = prs.filter((p) => p.runs.some((r) => r.date)).length;
+  const priced = prs.filter((p) => p.cost_usd !== null);
+
+  // A continuous run of days from the first recorded one, so gaps show as gaps.
+  const dates = [...days.keys()].sort();
+  const series: string[] = [];
+  if (dates.length) {
+    for (let d = new Date(`${dates[0]}T00:00:00Z`); d <= new Date(`${dates[dates.length - 1]}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + 1))
+      series.push(d.toISOString().slice(0, 10));
+  }
+  const daySpend = (date: string) => [...(days.get(date)?.values() ?? [])].reduce((n, u) => n + (u.usd ?? 0), 0);
+  const max = Math.max(0.0001, ...series.map(daySpend));
+
+  return (
+    <>
+      <div className="subbar">
+        <span className="context">
+          last {data?.days ?? "…"} days · {recorded} of {prs.length} sessions with recorded usage
+        </span>
+        <SyncLine data={data} onSync={sync} />
+      </div>
+      {(error || data?.error) && <p className="banner">Couldn't read from GitHub: {error ?? data?.error}</p>}
+
+      {data && !models.size && (
+        <div className="empty">
+          <p className="statement">{data.syncing ? "Reading usage…" : "No recorded usage in this window."}</p>
+          <p>Each review records its calls, tokens and cost on the PR; sessions reviewed before that have none.</p>
+        </div>
+      )}
+
+      {models.size > 0 && (
+        <main className="ov viz-root">
+          <div className="headline">
+            <span className="big">
+              {money(total.usd ?? priced.reduce((n, p) => n + (p.cost_usd ?? 0), 0))}
+              <small>{total.usd === null ? "spent on priced calls" : "spent"}</small>
+            </span>
+            <span className="big">
+              {total.calls}
+              <small>model calls</small>
+            </span>
+            <span className="big">
+              {tokens(total.input + total.cacheRead + total.cacheWrite)}
+              <small>input tokens</small>
+            </span>
+            <span className="big">
+              {tokens(total.output)}
+              <small>output tokens</small>
+            </span>
+            <span className="big">
+              {priced.length ? money(priced.reduce((n, p) => n + (p.cost_usd ?? 0), 0) / priced.length) : "—"}
+              <small>per session</small>
+            </span>
+          </div>
+
+          <section className="ledger">
+            <h2>Spend per day, by model</h2>
+            <div className="legend models" aria-hidden>
+              {keys.map((k) => (
+                <span key={k}>
+                  <i style={{ background: color(k) }} /> {modelLabel(k)}
+                </span>
+              ))}
+            </div>
+            <div className="chart" onMouseLeave={() => setHover(null)}>
+              <span className="ymax">{money(max)} a day at most</span>
+              <svg
+                viewBox={`0 0 ${Math.max(series.length * 28, 280)} 160`}
+                preserveAspectRatio="none"
+                role="img"
+                aria-label={`Spend per day over ${series.length} days, highest ${money(max)}; the table below has every model's totals.`}
+              >
+                <line x1="0" x2="100%" y1="140" y2="140" className="axis" />
+                {series.map((date, i) => {
+                  let y = 140;
+                  const day = days.get(date);
+                  return (
+                    <g key={date} onMouseEnter={() => setHover(date)}>
+                      <rect x={i * 28} y="0" width="28" height="160" className="hit" />
+                      {keys.map((k) => {
+                        const usd = day?.get(k)?.usd ?? 0;
+                        if (!usd) return null;
+                        const h = Math.max(2, (usd / max) * 128);
+                        y -= h;
+                        const seg = (
+                          <rect key={k} x={i * 28 + 6} y={y} width="16" height={h - 2} rx="2" fill={color(k)} />
+                        );
+                        return seg;
+                      })}
+                    </g>
+                  );
+                })}
+              </svg>
+              <div className="axis-labels">
+                <span>{series[0]}</span>
+                {series.length > 1 && <span>{series[series.length - 1]}</span>}
+              </div>
+              {hover && (
+                <div className="tip" role="status">
+                  <b>{hover}</b> · {money(daySpend(hover))}
+                  {keys
+                    .filter((k) => days.get(hover)?.get(k))
+                    .map((k) => {
+                      const u = days.get(hover)!.get(k)!;
+                      return (
+                        <div key={k}>
+                          <i style={{ background: color(k) }} /> {modelLabel(k)}: {money(u.usd)} · {u.calls} calls ·{" "}
+                          {tokens(u.input + u.cacheRead + u.cacheWrite)} in · {tokens(u.output)} out
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="ledger">
+            <h2>By model</h2>
+            <div className="wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th />
+                    <th className="num">calls</th>
+                    <th className="num">input</th>
+                    <th className="num">cache read</th>
+                    <th className="num">output</th>
+                    <th className="num">cost</th>
+                    <th className="bar">share of spend</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {keys.map((k) => {
+                    const u = models.get(k)!;
+                    const share = total.usd && u.usd ? u.usd / total.usd : 0;
+                    return (
+                      <tr key={k}>
+                        <td>
+                          <i className="swatch" style={{ background: color(k) }} /> {modelLabel(k)}
+                        </td>
+                        <td className="num">{u.calls}</td>
+                        <td className="num">{tokens(u.input + u.cacheWrite)}</td>
+                        <td className="num">{tokens(u.cacheRead)}</td>
+                        <td className="num">{tokens(u.output)}</td>
+                        <td className="num">{u.usd === null ? "price unknown" : money(u.usd)}</td>
+                        <td className="bar">
+                          <div className="strip">
+                            <i style={{ width: `${100 * share}%`, background: color(k) }} />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <p className="meta note">
+            Every call counts: reviews, re-checks of earlier findings, and <code>marginal compact</code>. Cache reads are
+            priced at their own rate. A model with no known price shows "price unknown" and is left out of the dollar
+            totals, never counted as free.
+          </p>
+        </main>
+      )}
+    </>
+  );
+}

@@ -69,21 +69,32 @@ def finding_outcomes(
     threads: list[dict[str, object]],
     trusted: Callable[[dict[str, object]], bool] = lambda _: True,
 ) -> list[tuple[str, str, str | None]]:
-    """`(severity, outcome, by)` of each marginal finding in `comments`, with
-    `PRE_EXISTING` for the severity of one tagged pre-existing and `by` the
-    `level:provider:model:effort` that found it (None before marginal
-    recorded it): fixed
-    when marginal's re-check resolved it, dismissed when marginal closed it on
-    a person's reply or someone resolved the thread by hand, open otherwise.
-    Only a `trusted` author's findings and resolution replies count, so a
-    pasted marker or look-alike can't change the numbers."""
+    """`(severity, outcome, by)` of each marginal finding in `comments`; see
+    `finding_rows`."""
+    return [
+        (r["severity"], r["outcome"], r["by"]) for r in finding_rows(comments, threads, trusted)
+    ]
+
+
+def finding_rows(
+    comments: list[dict[str, object]],
+    threads: list[dict[str, object]],
+    trusted: Callable[[dict[str, object]], bool] = lambda _: True,
+) -> list[dict[str, object]]:
+    """Each marginal finding in `comments`: its severity (`PRE_EXISTING` for
+    one tagged pre-existing), outcome, the `level:provider:model:effort` that
+    found it (`by`, None before marginal recorded it), where it is, and its
+    message. Fixed when marginal's re-check resolved it, dismissed when
+    marginal closed it on a person's reply or someone resolved the thread by
+    hand, open otherwise. Only a `trusted` author's findings and resolution
+    replies count, so a pasted marker or look-alike can't change the numbers."""
     closed_by_marginal = {
         c.get("in_reply_to_id"): bool(DISMISSAL_REPLY.match(str(c.get("body") or "")))
         for c in comments
         if RESOLVED_MARKER in str(c.get("body") or "") and trusted(c)
     }
     resolved = {t["comment_id"] for t in threads if t["is_resolved"]}
-    outcomes = []
+    rows = []
     for comment in comments:
         body = str(comment.get("body") or "")
         match = _BADGE.match(body)
@@ -95,9 +106,30 @@ def finding_outcomes(
             outcome = "dismissed" if closed_by_marginal[comment["id"]] else "fixed"
         else:
             outcome = "dismissed" if comment["id"] in resolved else "open"
-        severity = PRE_EXISTING if match.group("pre") else match.group(1).lower()
-        outcomes.append((severity, outcome, by_in(body)))
-    return outcomes
+        rows.append(
+            {
+                "id": comment["id"],
+                "severity": PRE_EXISTING if match.group("pre") else match.group(1).lower(),
+                "outcome": outcome,
+                "by": by_in(body),
+                "path": comment.get("path"),
+                # An outdated comment (its line pushed out of the diff) keeps `original_line`.
+                "line": comment.get("line") or comment.get("original_line"),
+                "url": comment.get("html_url"),
+                "created_at": comment.get("created_at"),
+                "message": _message(body),
+            }
+        )
+    return rows
+
+
+def _message(body: str) -> str:
+    """A finding comment's message: the paragraphs between its badge line and
+    the collapsed details or hidden markers."""
+    text = body.split("\n", 1)[1] if "\n" in body else ""
+    for end in ("<details>", "<!--"):
+        text = text.split(end, 1)[0]
+    return text.strip()
 
 
 def summarize(repo: str, days: int, prs: list[dict[str, object]]) -> dict[str, object]:

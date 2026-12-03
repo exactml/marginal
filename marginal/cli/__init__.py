@@ -158,6 +158,12 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Port on 127.0.0.1 (default: {DEFAULT_PORT})",
     )
     ui_parser.add_argument(
+        "--days",
+        type=_positive_int,
+        default=30,
+        help="Outcomes cover PRs updated in this many days (default: 30)",
+    )
+    ui_parser.add_argument(
         "--no-browser", action="store_true", help="Don't open the UI in a browser"
     )
 
@@ -188,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
             args.repo, days=args.days, output_format=args.output_format, pr_number=args.pr_number
         )
     if args.command == "ui":
-        return run_ui(args.repo, port=args.port, open_browser=not args.no_browser)
+        return run_ui(args.repo, port=args.port, days=args.days, open_browser=not args.no_browser)
     if args.command == "doctor":
         return run_doctor(args.repo)
     if args.command == "init":

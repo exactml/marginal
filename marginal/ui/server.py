@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
@@ -22,6 +23,7 @@ from marginal.cli.propose import KNOWLEDGE_BRANCH, open_knowledge_pr, prepare_kn
 from marginal.context.knowledge import parse_accepted
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError, GitHubNotFoundError
+from marginal.ui.outcomes import OutcomesSync, Throttled
 from marginal.ui.proposals import load_proposals
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -29,7 +31,12 @@ WRITE_HEADER = "x-marginal-ui"
 LOCAL_HOSTS = ["127.0.0.1", "localhost", "::1"]
 
 
-def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -> Starlette:
+def create_app(
+    client: GitHubClient,
+    repo: str,
+    static_dir: Path = STATIC_DIR,
+    outcomes: OutcomesSync | None = None,
+) -> Starlette:
     cache: dict[str, object] = {}
 
     def proposals() -> dict[str, object]:
@@ -41,7 +48,7 @@ def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -
         if request.query_params.get("refresh"):
             cache.clear()
         try:
-            return JSONResponse(proposals())
+            return JSONResponse(await run_in_threadpool(proposals))
         except GitHubError as exc:
             return JSONResponse({"error": str(exc)}, status_code=502)
 
@@ -102,7 +109,51 @@ def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -
 
         return _commit(cache, lambda: _on_knowledge_branch(client, proposals(), write))
 
+    auto_synced: list[bool] = []
+
+    async def get_outcomes(request: Request) -> JSONResponse:
+        if outcomes is None:
+            return JSONResponse({"error": "outcomes aren't available"}, status_code=404)
+        if outcomes.never_synced and not auto_synced:
+            # The first visit fills the cache; once per run, so a failed sync
+            # isn't retried on every page load (`r` retries it).
+            auto_synced.append(True)
+            outcomes.start()
+        return JSONResponse(outcomes.snapshot())
+
+    async def sync_outcomes(request: Request) -> JSONResponse:
+        # Guarded like a write: it spends the token's API calls.
+        if request.headers.get(WRITE_HEADER) != "1":
+            return JSONResponse({"error": f"missing {WRITE_HEADER} header"}, status_code=403)
+        if outcomes is None:
+            return JSONResponse({"error": "outcomes aren't available"}, status_code=404)
+        return JSONResponse({"started": outcomes.start()})
+
+    async def get_session(request: Request) -> JSONResponse:
+        if outcomes is None:
+            return JSONResponse({"error": "sessions aren't available"}, status_code=404)
+        number = int(request.path_params["number"])
+        try:
+            # Off the event loop: a GitHub read takes seconds and mustn't stall the page.
+            record = await run_in_threadpool(outcomes.lookup, number)
+        except Throttled as exc:
+            return JSONResponse(
+                {"error": str(exc)},
+                status_code=429,
+                headers={"Retry-After": str(max(1, round(exc.retry_after)))},
+            )
+        except GitHubNotFoundError:
+            return JSONResponse({"error": f"#{number} isn't a pull request here"}, status_code=404)
+        except GitHubError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=502)
+        if record is None:
+            return JSONResponse({"error": f"marginal didn't review #{number}"}, status_code=404)
+        return JSONResponse(record)
+
     routes = [
+        Route("/api/outcomes", get_outcomes),
+        Route("/api/sessions/{number:int}", get_session),
+        Route("/api/outcomes/sync", sync_outcomes, methods=["POST"]),
         Route("/api/proposals", get_proposals),
         Route("/api/claims/reject", reject, methods=["POST"]),
         Route("/api/claims/edit", edit, methods=["POST"]),

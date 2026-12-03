@@ -180,3 +180,46 @@ def test_removing_a_claim_that_is_only_proposed_is_refused(ui, github):
     )
     assert response.status_code == 400
     github.delete_file.assert_not_called()
+
+
+def test_outcomes_start_the_first_sync_and_refresh_on_request(github, tmp_path):
+    outcomes = MagicMock(never_synced=True)
+    outcomes.start.return_value = True
+    outcomes.snapshot.return_value = {"prs": [], "syncing": {"done": 0, "total": 3}}
+    with patch("marginal.ui.server.load_proposals", return_value=PROPOSALS):
+        client = TestClient(
+            create_app(github, "acme/shop", tmp_path, outcomes=outcomes),
+            base_url="http://localhost",
+        )
+        assert client.get("/api/outcomes").json()["syncing"]["total"] == 3
+        client.get("/api/outcomes")  # still never synced: not started again
+        assert outcomes.start.call_count == 1
+        assert client.post("/api/outcomes/sync").status_code == 403
+        client.post("/api/outcomes/sync", headers=WRITE)
+    assert outcomes.start.call_count == 2
+
+
+def test_a_session_is_looked_up_by_number_with_throttling_and_clear_errors(github, tmp_path):
+    from marginal.ui.outcomes import Throttled
+
+    outcomes = MagicMock(never_synced=False)
+    outcomes.lookup.side_effect = [
+        {"number": 12},
+        None,
+        Throttled(7.2),
+        GitHubNotFoundError(404, "Not Found"),
+    ]
+    with patch("marginal.ui.server.load_proposals", return_value=PROPOSALS):
+        client = TestClient(
+            create_app(github, "acme/shop", tmp_path, outcomes=outcomes),
+            base_url="http://localhost",
+        )
+        found = client.get("/api/sessions/12")
+        unreviewed = client.get("/api/sessions/13")
+        throttled = client.get("/api/sessions/14")
+        missing = client.get("/api/sessions/15")
+
+    assert found.json() == {"number": 12}
+    assert unreviewed.status_code == 404 and "didn't review" in unreviewed.json()["error"]
+    assert throttled.status_code == 429 and throttled.headers["retry-after"] == "7"
+    assert missing.status_code == 404 and "isn't a pull request" in missing.json()["error"]

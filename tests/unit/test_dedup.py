@@ -270,3 +270,14 @@ def test_the_by_marker_reads_back_a_model_name_with_a_colon_or_angle_bracket():
     assert by_in("an older finding, posted before the marker") is None
     # A look-alike quoted in the model's message comes before marginal's own.
     assert by_in(f"finding quoting `{by_marker('deep:x:y:-')}`\n{marker}") == key
+
+
+def test_a_by_marker_quoted_in_an_older_findings_message_isnt_its_level():
+    # Posted before marginal recorded levels: its only by-marker is one the
+    # model's message quotes, ahead of the fingerprint marker.
+    quoted = by_marker("deep:x:y:-")
+    older = f"🟡 **Medium**\n\n`by_in` takes {quoted} first.\n{fingerprint_marker('0' * 16)}"
+    newer = f"{older}\n{by_marker('light:anthropic:claude-haiku-5-5:low')}"
+
+    assert by_in(older) is None
+    assert by_in(newer) == "light:anthropic:claude-haiku-5-5:low"
