@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 import type { ReviewedPR } from "./api";
-import { baseOf, markFor, ModelName, splitModel } from "./Provider";
+import { baseOf, effortLabel, markFor, ModelName, splitModel } from "./Provider";
 import { money, SyncLine, useOutcomes } from "./useOutcomes";
 
 interface Usage {
@@ -35,6 +35,8 @@ function collect(prs: ReviewedPR[]) {
   const days = new Map<string, Map<string, Usage>>();
   const models = new Map<string, Usage>();
   const efforts = new Map<string, Set<string>>();
+  // The same usage split by effort, for a model's own breakdown.
+  const byEffort = new Map<string, Map<string, Usage>>();
   for (const pr of prs) {
     for (const run of pr.runs) {
       if (!run.date) continue;
@@ -48,11 +50,16 @@ function collect(prs: ReviewedPR[]) {
         const m = models.get(key) ?? empty();
         add(m, u);
         models.set(key, m);
+        const effort = splitModel(full).effort;
+        const split = byEffort.get(key) ?? new Map<string, Usage>();
+        const e = split.get(effort) ?? empty();
+        add(e, u);
+        byEffort.set(key, split.set(effort, e));
       }
       days.set(run.date, day);
     }
   }
-  return { days, models, efforts };
+  return { days, models, efforts, byEffort };
 }
 
 // Fixed categorical order (validated against both surfaces): a model keeps its
@@ -65,13 +72,35 @@ const MARK = 14;
 const CHART_H = 170;
 const BASE = 160;
 const OTHER = "var(--ink-3)";
+// A model that used anything gets at least a sliver (3px after the 2px gap),
+// so one costing thousands of times less than another still shows.
+const MIN_SEGMENT = 5;
+
+type Metric = "usd" | "calls" | "tokens";
+const METRICS: { id: Metric; label: string }[] = [
+  { id: "usd", label: "spend" },
+  { id: "calls", label: "calls" },
+  { id: "tokens", label: "tokens" },
+];
+const valueOf = (u: Usage | undefined, metric: Metric) =>
+  !u ? 0 : metric === "usd" ? u.usd ?? 0 : metric === "calls" ? u.calls : u.input + u.cacheRead + u.cacheWrite + u.output;
 
 export function Cost() {
   const { data, error, sync } = useOutcomes();
   const prs = useMemo(() => data?.prs ?? [], [data]);
-  const { days, models, efforts } = useMemo(() => collect(prs), [prs]);
+  const { days, models, efforts, byEffort } = useMemo(() => collect(prs), [prs]);
   const effortsOf = (k: string) => [...(efforts.get(k) ?? [])].sort();
   const [hover, setHover] = useState<string | null>(null);
+  const [metric, setMetric] = useState<Metric>("usd");
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (k: string) =>
+    setOpen((o) => {
+      const next = new Set(o);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  const fmt = (n: number) => (metric === "usd" ? money(n) : metric === "calls" ? `${n} calls` : `${tokens(n)} tokens`);
 
   const keys = [...models.keys()].sort();
   const color = (key: string) => (keys.indexOf(key) < SLOTS.length ? SLOTS[keys.indexOf(key)] : OTHER);
@@ -97,7 +126,9 @@ export function Cost() {
       series.push(d.toISOString().slice(0, 10));
   }
   const daySpend = (date: string) => [...(days.get(date)?.values() ?? [])].reduce((n, u) => n + (u.usd ?? 0), 0);
-  const max = Math.max(0.0001, ...series.map(daySpend));
+  const dayValue = (date: string) =>
+    [...(days.get(date)?.values() ?? [])].reduce((n, u) => n + valueOf(u, metric), 0);
+  const max = Math.max(metric === "usd" ? 0.0001 : 1, ...series.map(dayValue));
 
   return (
     <>
@@ -142,7 +173,14 @@ export function Cost() {
           </div>
 
           <section className="ledger">
-            <h2>Spend per day, by model</h2>
+            <h2>{METRICS.find((m) => m.id === metric)!.label} per day, by model</h2>
+            <div className="switch chart-switch" role="tablist" aria-label="Chart measure">
+              {METRICS.map((m) => (
+                <button key={m.id} role="tab" aria-selected={metric === m.id} className={metric === m.id ? "on" : ""} onClick={() => setMetric(m.id)}>
+                  {m.label}
+                </button>
+              ))}
+            </div>
             <div className="legend models" aria-hidden>
               {keys.map((k) => (
                 <span key={k}>
@@ -151,7 +189,7 @@ export function Cost() {
               ))}
             </div>
             <div className="chart" onMouseLeave={() => setHover(null)}>
-              <span className="ymax">{money(max)} a day at most</span>
+              <span className="ymax">{fmt(max)} a day at most</span>
               {/* Drawn at real pixel size (bars capped at 24px), never stretched, so a
                   model's mark sits undistorted in the middle of its segment. */}
               <div className="chart-scroll">
@@ -159,7 +197,7 @@ export function Cost() {
                   width={Math.max(series.length * SLOT, SLOT)}
                   height={CHART_H}
                   role="img"
-                  aria-label={`Spend per day over ${series.length} days, highest ${money(max)}; the table below has every model's totals.`}
+                  aria-label={`${metric} per day over ${series.length} days, highest ${fmt(max)}; the table below has every model's totals.`}
                 >
                   <line x1="0" x2={Math.max(series.length * SLOT, SLOT)} y1={BASE} y2={BASE} className="axis" />
                   {series.map((date, i) => {
@@ -169,9 +207,9 @@ export function Cost() {
                       <g key={date} onMouseEnter={() => setHover(date)}>
                         <rect x={i * SLOT} y="0" width={SLOT} height={CHART_H} className="hit" />
                         {keys.map((k) => {
-                          const usd = day?.get(k)?.usd ?? 0;
-                          if (!usd) return null;
-                          const h = Math.max(2, (usd / max) * (BASE - 8));
+                          const value = valueOf(day?.get(k), metric);
+                          if (!value) return null;
+                          const h = Math.max(MIN_SEGMENT, (value / max) * (BASE - 8));
                           y -= h;
                           const x = i * SLOT + (SLOT - BAR) / 2;
                           const [provider, ...model] = k.split(":");
@@ -235,12 +273,15 @@ export function Cost() {
                   </tr>
                 </thead>
                 <tbody>
-                  {keys.map((k) => {
+                  {keys.flatMap((k) => {
                     const u = models.get(k)!;
                     const share = total.usd && u.usd ? u.usd / total.usd : 0;
-                    return (
-                      <tr key={k}>
+                    const split = [...(byEffort.get(k) ?? new Map<string, Usage>()).entries()].sort();
+                    const expanded = open.has(k);
+                    const rows = [
+                      <tr key={k} className="expandable" onClick={() => toggle(k)} aria-expanded={expanded}>
                         <td>
+                          <span className="caret">{expanded ? "▾" : "▸"}</span>
                           <i className="swatch" style={{ background: color(k) }} /> <ModelName base={k} efforts={effortsOf(k)} />
                         </td>
                         <td className="num">{u.calls}</td>
@@ -253,8 +294,28 @@ export function Cost() {
                             <i style={{ width: `${100 * share}%`, background: color(k) }} />
                           </div>
                         </td>
-                      </tr>
-                    );
+                      </tr>,
+                    ];
+                    if (expanded)
+                      for (const [effort, e] of split) {
+                        const eshare = total.usd && e.usd ? e.usd / total.usd : 0;
+                        rows.push(
+                          <tr key={`${k}:${effort}`} className="sub">
+                            <td>{effortLabel(effort)} effort</td>
+                            <td className="num">{e.calls}</td>
+                            <td className="num">{tokens(e.input + e.cacheWrite)}</td>
+                            <td className="num">{tokens(e.cacheRead)}</td>
+                            <td className="num">{tokens(e.output)}</td>
+                            <td className="num">{e.usd === null ? "price unknown" : money(e.usd)}</td>
+                            <td className="bar">
+                              <div className="strip">
+                                <i style={{ width: `${100 * eshare}%`, background: color(k), opacity: 0.55 }} />
+                              </div>
+                            </td>
+                          </tr>,
+                        );
+                      }
+                    return rows;
                   })}
                 </tbody>
               </table>

@@ -1,8 +1,8 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import type { Finding, Outcome, ReviewedPR } from "./api";
 import { Inline } from "./Inline";
-import { baseOf, ModelName, splitModel } from "./Provider";
+import { baseOf, effortLabel, ModelName, splitModel } from "./Provider";
 import {
   LevelName,
   money,
@@ -45,12 +45,16 @@ interface ModelRow extends Tally {
 
 // Cost and quality per model: what its calls cost across the PRs, and what
 // happened to the findings it raised. Cost counts every call (re-checks too).
-function byModel(prs: ReviewedPR[], findings: Finding[]): ModelRow[] {
-  const quality = new Map(tally(findings, modelOf).map((t) => [t.key, t]));
+// Per model (`provider:model`), or with `perEffort` per `provider:model:effort`,
+// for the rows a model opens into.
+function byModel(prs: ReviewedPR[], findings: Finding[], perEffort = false): ModelRow[] {
+  const keyOf = (full: string) => (perEffort ? full : baseOf(full));
+  const findingKey = (f: Finding) => (f.by ? keyOf(f.by.slice(f.by.indexOf(":") + 1)) : "");
+  const quality = new Map(tally(findings, perEffort ? findingKey : modelOf).map((t) => [t.key, t]));
   const cost = new Map<string, { calls: number; usd: number | null; efforts: Set<string> }>();
   for (const pr of prs) {
     for (const [full, u] of Object.entries(pr.usage ?? {})) {
-      const key = baseOf(full);
+      const key = keyOf(full);
       const row = cost.get(key) ?? { calls: 0, usd: 0, efforts: new Set<string>() };
       row.efforts.add(splitModel(full).effort);
       row.calls += u.calls ?? 0;
@@ -73,6 +77,14 @@ export function Quality() {
   const { data, error, sync } = useOutcomes();
   const prs = useMemo(() => data?.prs ?? [], [data]);
   const findings = useMemo(() => prs.flatMap((p) => p.findings), [prs]);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (k: string) =>
+    setOpen((o) => {
+      const next = new Set(o);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
 
 
   const reviews = prs.reduce((n, p) => n + p.reviews, 0);
@@ -86,6 +98,7 @@ export function Quality() {
   );
   const byLevel = tally(findings, (f) => f.by ?? "").sort((a, b) => b.posted - a.posted);
   const models = byModel(prs, findings);
+  const efforts = byModel(prs, findings, true).filter((r) => r.key);
   const byFile = tally(findings, (f) => f.path ?? "")
     .filter((r) => r.key && r.dismissed > 0)
     .sort((a, b) => b.dismissed - a.dismissed || b.posted - a.posted)
@@ -160,17 +173,36 @@ export function Quality() {
                   </tr>
                 </thead>
                 <tbody>
-                  {models.map((m) => (
-                    <tr key={m.key || "unrecorded"}>
-                      <td>{m.key ? <ModelName base={m.key} efforts={m.efforts} /> : <span className="muted">not recorded</span>}</td>
-                      <td className="num">{m.calls || "—"}</td>
-                      <td className="num">{m.calls ? money(m.usd) : "—"}</td>
-                      <td className="num">{m.posted}</td>
-                      <td className="bar">{m.posted > 0 && <Strip row={m} />}</td>
-                      <td className="num">{pct(m.fixed, m.posted)}</td>
-                      <td className="num">{m.usd !== null && m.fixed ? money(m.usd / m.fixed) : "—"}</td>
-                    </tr>
-                  ))}
+                  {models.flatMap((m) => {
+                    const expanded = open.has(m.key);
+                    const row = (r: ModelRow, label: React.ReactNode, cls = "", onClick?: () => void) => (
+                      <tr key={r.key || "unrecorded"} className={cls} onClick={onClick} aria-expanded={onClick ? expanded : undefined}>
+                        <td>{label}</td>
+                        <td className="num">{r.calls || "—"}</td>
+                        <td className="num">{r.calls ? money(r.usd) : "—"}</td>
+                        <td className="num">{r.posted}</td>
+                        <td className="bar">{r.posted > 0 && <Strip row={r} />}</td>
+                        <td className="num">{pct(r.fixed, r.posted)}</td>
+                        <td className="num">{r.usd !== null && r.fixed ? money(r.usd / r.fixed) : "—"}</td>
+                      </tr>
+                    );
+                    if (!m.key) return [row(m, <span className="muted">not recorded</span>)];
+                    const rows = [
+                      row(
+                        m,
+                        <>
+                          <span className="caret">{expanded ? "▾" : "▸"}</span>
+                          <ModelName base={m.key} efforts={m.efforts} />
+                        </>,
+                        "expandable",
+                        () => toggle(m.key),
+                      ),
+                    ];
+                    if (expanded)
+                      for (const e of efforts.filter((r) => baseOf(r.key) === m.key))
+                        rows.push(row(e, `${effortLabel(splitModel(e.key).effort)} effort`, "sub"));
+                    return rows;
+                  })}
                 </tbody>
               </table>
             </div>
