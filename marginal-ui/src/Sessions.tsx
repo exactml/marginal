@@ -29,9 +29,13 @@ export function Sessions(props: { selected: number | null; onSelect: (n: number)
     (lookedUp && lookedUp.number === props.selected ? lookedUp : undefined) ??
     (props.selected === null ? shown[0] : undefined);
 
+  // Each selected number is looked up once, whatever happened to the last one.
+  const tried = useRef<number | null>(null);
+
   // A link or a search to a PR outside the window: ask the server, which reads
   // it from GitHub once (throttled) and caches it.
   const open = async (number: number) => {
+    tried.current = number; // the route change below must not look it up again
     props.onSelect(number);
     if (prs.some((p) => p.number === number)) return;
     setLookup(`Looking up #${number} on GitHub…`);
@@ -44,8 +48,6 @@ export function Sessions(props: { selected: number | null; onSelect: (n: number)
     }
   };
 
-  // Each selected number is looked up once, whatever happened to the last one.
-  const tried = useRef<number | null>(null);
   useEffect(() => {
     if (props.selected === null || !data || current || tried.current === props.selected) return;
     tried.current = props.selected;
