@@ -44,10 +44,18 @@ export function Sessions(props: { selected: number | null; onSelect: (n: number)
     }
   };
 
+  // Each selected number is looked up once, whatever happened to the last one.
+  const tried = useRef<number | null>(null);
   useEffect(() => {
-    if (props.selected !== null && data && !current && !lookup) open(props.selected);
+    if (props.selected === null || !data || current || tried.current === props.selected) return;
+    tried.current = props.selected;
+    open(props.selected);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.selected, data]);
+  const select = (number: number) => {
+    setLookup(null);
+    props.onSelect(number);
+  };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -59,7 +67,7 @@ export function Sessions(props: { selected: number | null; onSelect: (n: number)
       const i = current ? shown.indexOf(current) : -1;
       const go = (step: number) => {
         const next = shown[Math.max(0, Math.min(shown.length - 1, i + step))];
-        if (next) props.onSelect(next.number);
+        if (next) select(next.number);
       };
       const actions: Record<string, () => void> = {
         j: () => go(1),
@@ -117,10 +125,10 @@ export function Sessions(props: { selected: number | null; onSelect: (n: number)
             <p className="lookup meta">{data.syncing ? "Reading the PRs marginal reviewed…" : "No sessions in this window."}</p>
           )}
           {lookedUp && !prs.includes(lookedUp) && (
-            <Row pr={lookedUp} selected={lookedUp === current} older onSelect={() => props.onSelect(lookedUp.number)} />
+            <Row pr={lookedUp} selected={lookedUp === current} older onSelect={() => select(lookedUp.number)} />
           )}
           {shown.map((p) => (
-            <Row key={p.number} pr={p} selected={p === current} onSelect={() => props.onSelect(p.number)} />
+            <Row key={p.number} pr={p} selected={p === current} onSelect={() => select(p.number)} />
           ))}
         </section>
         {current ? <Detail pr={current} /> : <div className="pane" />}

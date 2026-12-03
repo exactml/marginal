@@ -1,3 +1,4 @@
+import threading
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
@@ -177,3 +178,14 @@ def test_the_throttle_spaces_calls_and_caps_them_per_minute():
         assert exc.retry_after == 55.0
     now[0] = 61.0
     throttle.take()  # the first call has left the window
+
+
+def test_a_snapshot_right_after_start_already_says_a_sync_is_on(tmp_path, monkeypatch):
+    sync = OutcomesSync("acme/shop", lambda: _client([]), path=tmp_path / "c")
+    started = threading.Event()
+    monkeypatch.setattr(sync, "sync", started.wait)  # the thread hasn't run yet
+
+    sync.start()
+
+    assert sync.snapshot()["syncing"] == {"done": 0, "total": None}
+    started.set()

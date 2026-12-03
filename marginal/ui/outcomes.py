@@ -125,6 +125,8 @@ class OutcomesSync:
         self._client = client
         self._path = path or cache_path(repo)
         self._lock = threading.Lock()
+        # A lookup and a sync can save at once: one at a time, newest state last.
+        self._save_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._progress: dict[str, object] | None = None
         self._error: str | None = None
@@ -154,6 +156,9 @@ class OutcomesSync:
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return False
+            # Set before the thread runs, so a snapshot taken right after
+            # `start` already says a sync is on and the page keeps polling.
+            self._progress = {"done": 0, "total": None}
             self._thread = threading.Thread(target=self.sync, daemon=True)
             self._thread.start()
             return True
@@ -253,9 +258,12 @@ class OutcomesSync:
         return data
 
     def _save(self) -> None:
-        with self._lock:
-            text = json.dumps(self._cache)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(text)
-        tmp.replace(self._path)  # a crash mid-write never leaves half a file
+        with self._save_lock:
+            with (
+                self._lock
+            ):  # read under the save lock, so a later save never loses to an older one
+                text = json.dumps(self._cache)
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._path.with_suffix(".tmp")
+            tmp.write_text(text)
+            tmp.replace(self._path)  # a crash mid-write never leaves half a file

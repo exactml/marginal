@@ -21,11 +21,14 @@ export function useOutcomes() {
     load();
   }, [load]);
 
+  // Poll on a timer for as long as a sync runs: a failed poll leaves `data` as
+  // it was, and polling only on change would then stop.
+  const syncing = !!data?.syncing;
   useEffect(() => {
-    if (!data?.syncing) return;
-    const timer = setTimeout(load, 1200);
-    return () => clearTimeout(timer);
-  }, [data, load]);
+    if (!syncing) return;
+    const timer = setInterval(load, 1200);
+    return () => clearInterval(timer);
+  }, [syncing, load]);
 
   const sync = useCallback(async () => {
     try {
