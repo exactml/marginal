@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 import type { ReviewedPR } from "./api";
-import { baseOf, effortLabel, markFor, ModelName, splitModel } from "./Provider";
+import { baseOf, Caret, effortLabel, markFor, ModelName, splitModel } from "./Provider";
 import { money, SyncLine, useOutcomes } from "./useOutcomes";
 
 interface Usage {
@@ -278,9 +278,9 @@ export function Cost() {
                     const split = [...(byEffort.get(k) ?? new Map<string, Usage>()).entries()].sort();
                     const expanded = open.has(k);
                     const rows = [
-                      <tr key={k} className="expandable" onClick={() => toggle(k)} aria-expanded={expanded}>
+                      <tr key={k} className="expandable" onClick={() => toggle(k)}>
                         <td>
-                          <span className="caret">{expanded ? "▾" : "▸"}</span>
+                          <Caret open={expanded} label={k} onToggle={() => toggle(k)} />
                           <i className="swatch" style={{ background: color(k) }} /> <ModelName base={k} />
                         </td>
                         <td className="num">{u.calls}</td>

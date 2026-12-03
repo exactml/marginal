@@ -69,3 +69,23 @@ export function ModelName({ base, efforts, mark = true }: { base: string; effort
     </span>
   );
 }
+
+// The toggle that opens a model's row into its efforts: a real button, so Tab
+// reaches it and Enter or Space opens it, and it says whether it's open. It
+// stops the click so the row's own click doesn't toggle it back.
+export function Caret({ open, label, onToggle }: { open: boolean; label: string; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className="caret"
+      aria-expanded={open}
+      aria-label={`${open ? "Hide" : "Show"} ${label.split(":").slice(1).join(":")} by effort`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle();
+      }}
+    >
+      {open ? "▾" : "▸"}
+    </button>
+  );
+}

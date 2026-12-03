@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 
 import type { Finding, Outcome, ReviewedPR } from "./api";
 import { Inline } from "./Inline";
-import { baseOf, effortLabel, ModelName, splitModel } from "./Provider";
+import { baseOf, Caret, effortLabel, ModelName, splitModel } from "./Provider";
 import {
   LevelName,
   money,
@@ -173,7 +173,7 @@ export function Quality() {
                   {models.flatMap((m) => {
                     const expanded = open.has(m.key);
                     const row = (r: ModelRow, label: React.ReactNode, cls = "", onClick?: () => void) => (
-                      <tr key={r.key || "unrecorded"} className={cls} onClick={onClick} aria-expanded={onClick ? expanded : undefined}>
+                      <tr key={r.key || "unrecorded"} className={cls} onClick={onClick}>
                         <td>{label}</td>
                         <td className="num">{r.calls || "—"}</td>
                         <td className="num">{r.calls ? money(r.usd) : "—"}</td>
@@ -188,7 +188,7 @@ export function Quality() {
                       row(
                         m,
                         <>
-                          <span className="caret">{expanded ? "▾" : "▸"}</span>
+                          <Caret open={expanded} label={m.key} onToggle={() => toggle(m.key)} />
                           <ModelName base={m.key} />
                         </>,
                         "expandable",
