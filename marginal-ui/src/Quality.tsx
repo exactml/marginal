@@ -1,10 +1,10 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 
 import type { Finding, Outcome, ReviewedPR } from "./api";
 import { Inline } from "./Inline";
+import { baseOf, ModelName, splitModel } from "./Provider";
 import {
-  levelLabel,
-  modelLabel,
+  LevelName,
   money,
   OUTCOMES,
   pct,
@@ -34,22 +34,25 @@ function tally(findings: Finding[], keyOf: (f: Finding) => string): Tally[] {
   return [...rows.values()];
 }
 
-// A finding's model, `provider:model:effort`, from its `level:provider:model:effort`.
-const modelOf = (f: Finding) => (f.by ? f.by.slice(f.by.indexOf(":") + 1) : "");
+// A finding's model, `provider:model`, whatever the level and effort.
+const modelOf = (f: Finding) => (f.by ? baseOf(f.by.slice(f.by.indexOf(":") + 1)) : "");
 
 interface ModelRow extends Tally {
   calls: number;
   usd: number | null;
+  efforts: string[];
 }
 
 // Cost and quality per model: what its calls cost across the PRs, and what
 // happened to the findings it raised. Cost counts every call (re-checks too).
 function byModel(prs: ReviewedPR[], findings: Finding[]): ModelRow[] {
   const quality = new Map(tally(findings, modelOf).map((t) => [t.key, t]));
-  const cost = new Map<string, { calls: number; usd: number | null }>();
+  const cost = new Map<string, { calls: number; usd: number | null; efforts: Set<string> }>();
   for (const pr of prs) {
-    for (const [key, u] of Object.entries(pr.usage ?? {})) {
-      const row = cost.get(key) ?? { calls: 0, usd: 0 };
+    for (const [full, u] of Object.entries(pr.usage ?? {})) {
+      const key = baseOf(full);
+      const row = cost.get(key) ?? { calls: 0, usd: 0, efforts: new Set<string>() };
+      row.efforts.add(splitModel(full).effort);
       row.calls += u.calls ?? 0;
       row.usd = row.usd === null || u.usd === null || u.usd === undefined ? null : row.usd + u.usd;
       cost.set(key, row);
@@ -61,23 +64,16 @@ function byModel(prs: ReviewedPR[], findings: Finding[]): ModelRow[] {
       ...(quality.get(key) ?? { key, posted: 0, fixed: 0, dismissed: 0, open: 0 }),
       calls: cost.get(key)?.calls ?? 0,
       usd: cost.get(key)?.usd ?? null,
+      efforts: [...(cost.get(key)?.efforts ?? [])].sort(),
     }))
     .sort((a, b) => (b.key ? 1 : 0) - (a.key ? 1 : 0) || b.posted - a.posted);
 }
 
-export function Evaluation() {
+export function Quality() {
   const { data, error, sync } = useOutcomes();
   const prs = useMemo(() => data?.prs ?? [], [data]);
   const findings = useMemo(() => prs.flatMap((p) => p.findings), [prs]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "r" && !event.metaKey && !event.ctrlKey && !(event.target instanceof HTMLInputElement))
-        sync();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [sync]);
 
   const reviews = prs.reduce((n, p) => n + p.reviews, 0);
   const all = tally(findings, () => "all")[0] ?? { key: "all", posted: 0, fixed: 0, dismissed: 0, open: 0 };
@@ -99,7 +95,7 @@ export function Evaluation() {
     <>
       <div className="subbar">
         <span className="context">
-          last {data?.days ?? "…"} days · {prs.length} sessions · {reviews} model reviews
+          last {data?.days ?? "…"} days · {prs.length} PRs reviewed · {reviews} model reviews
         </span>
         <SyncLine data={data} onSync={sync} />
       </div>
@@ -128,12 +124,12 @@ export function Evaluation() {
             </span>
             <span className="big">
               {(reviews / prs.length).toFixed(1)}
-              <small>reviews per session</small>
+              <small>reviews per PR</small>
             </span>
             <span className="big">
               {priced.length ? money(spent) : "—"}
               <small>
-                spent · {priced.length} of {prs.length} sessions priced
+                spent · {priced.length} of {prs.length} PRs priced
               </small>
             </span>
             <span className="big">
@@ -143,7 +139,7 @@ export function Evaluation() {
           </div>
           {priced.length < prs.length && (
             <p className="meta note">
-              Cost is recorded per review from the point a repository's reviews started recording it; sessions without it
+              Cost is recorded per review from the point a repository's reviews started recording it; PRs without it
               are left out of the money figures, never counted as free.
             </p>
           )}
@@ -166,7 +162,7 @@ export function Evaluation() {
                 <tbody>
                   {models.map((m) => (
                     <tr key={m.key || "unrecorded"}>
-                      <td>{m.key ? modelLabel(m.key) : <span className="muted">not recorded</span>}</td>
+                      <td>{m.key ? <ModelName base={m.key} efforts={m.efforts} /> : <span className="muted">not recorded</span>}</td>
                       <td className="num">{m.calls || "—"}</td>
                       <td className="num">{m.calls ? money(m.usd) : "—"}</td>
                       <td className="num">{m.posted}</td>
@@ -181,7 +177,7 @@ export function Evaluation() {
           </section>
 
           <Ledger title="By severity" rows={bySeverity} label={(k) => <span className={`sev ${k}`}>{severityLabel(k)}</span>} />
-          <Ledger title="By review level" rows={byLevel} label={(k) => <span>{levelLabel(k || null)}</span>} />
+          <Ledger title="By review level" rows={byLevel} label={(k) => <LevelName by={k || null} />} />
           {byFile.length > 0 && (
             <Ledger title="Most dismissed files" rows={byFile} label={(k) => <Inline text={`\`${k}\``} />} />
           )}

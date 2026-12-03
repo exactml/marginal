@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 
 import type { ReviewedPR } from "./api";
-import { modelLabel, money, SyncLine, useOutcomes } from "./useOutcomes";
+import { baseOf, ModelName, splitModel } from "./Provider";
+import { money, SyncLine, useOutcomes } from "./useOutcomes";
 
 interface Usage {
   calls: number;
@@ -28,15 +29,19 @@ const tokens = (n: number) =>
   n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : `${n}`;
 
 // Every recorded round, by day and model. Rounds carry their own date and
-// calls by model, so the chart needs no extra GitHub reads.
+// calls by model, so the chart needs no extra GitHub reads. A model is one row
+// and one color whatever the effort; the efforts it ran at are listed with it.
 function collect(prs: ReviewedPR[]) {
   const days = new Map<string, Map<string, Usage>>();
   const models = new Map<string, Usage>();
+  const efforts = new Map<string, Set<string>>();
   for (const pr of prs) {
     for (const run of pr.runs) {
       if (!run.date) continue;
       const day = days.get(run.date) ?? new Map<string, Usage>();
-      for (const [key, u] of Object.entries(run.by_model ?? {})) {
+      for (const [full, u] of Object.entries(run.by_model ?? {})) {
+        const key = baseOf(full);
+        efforts.set(key, (efforts.get(key) ?? new Set()).add(splitModel(full).effort));
         const d = day.get(key) ?? empty();
         add(d, u);
         day.set(key, d);
@@ -47,7 +52,7 @@ function collect(prs: ReviewedPR[]) {
       days.set(run.date, day);
     }
   }
-  return { days, models };
+  return { days, models, efforts };
 }
 
 // Fixed categorical order (validated against both surfaces): a model keeps its
@@ -58,7 +63,8 @@ const OTHER = "var(--ink-3)";
 export function Cost() {
   const { data, error, sync } = useOutcomes();
   const prs = useMemo(() => data?.prs ?? [], [data]);
-  const { days, models } = useMemo(() => collect(prs), [prs]);
+  const { days, models, efforts } = useMemo(() => collect(prs), [prs]);
+  const effortsOf = (k: string) => [...(efforts.get(k) ?? [])].sort();
   const [hover, setHover] = useState<string | null>(null);
 
   const keys = [...models.keys()].sort();
@@ -91,7 +97,7 @@ export function Cost() {
     <>
       <div className="subbar">
         <span className="context">
-          last {data?.days ?? "…"} days · {recorded} of {prs.length} sessions with recorded usage
+          last {data?.days ?? "…"} days · {recorded} of {prs.length} reviewed PRs with recorded usage
         </span>
         <SyncLine data={data} onSync={sync} />
       </div>
@@ -100,7 +106,7 @@ export function Cost() {
       {data && !models.size && (
         <div className="empty">
           <p className="statement">{data.syncing ? "Reading usage…" : "No recorded usage in this window."}</p>
-          <p>Each review records its calls, tokens and cost on the PR; sessions reviewed before that have none.</p>
+          <p>Each review records its calls, tokens and cost on the PR; PRs reviewed before that have none.</p>
         </div>
       )}
 
@@ -125,7 +131,7 @@ export function Cost() {
             </span>
             <span className="big">
               {priced.length ? money(priced.reduce((n, p) => n + (p.cost_usd ?? 0), 0) / priced.length) : "—"}
-              <small>per session</small>
+              <small>per PR</small>
             </span>
           </div>
 
@@ -134,7 +140,7 @@ export function Cost() {
             <div className="legend models" aria-hidden>
               {keys.map((k) => (
                 <span key={k}>
-                  <i style={{ background: color(k) }} /> {modelLabel(k)}
+                  <i style={{ background: color(k) }} /> <ModelName base={k} />
                 </span>
               ))}
             </div>
@@ -180,7 +186,7 @@ export function Cost() {
                       const u = days.get(hover)!.get(k)!;
                       return (
                         <div key={k}>
-                          <i style={{ background: color(k) }} /> {modelLabel(k)}: {money(u.usd)} · {u.calls} calls ·{" "}
+                          <i style={{ background: color(k) }} /> <ModelName base={k} />: {money(u.usd)} · {u.calls} calls ·{" "}
                           {tokens(u.input + u.cacheRead + u.cacheWrite)} in · {tokens(u.output)} out
                         </div>
                       );
@@ -212,7 +218,7 @@ export function Cost() {
                     return (
                       <tr key={k}>
                         <td>
-                          <i className="swatch" style={{ background: color(k) }} /> {modelLabel(k)}
+                          <i className="swatch" style={{ background: color(k) }} /> <ModelName base={k} efforts={effortsOf(k)} />
                         </td>
                         <td className="num">{u.calls}</td>
                         <td className="num">{tokens(u.input + u.cacheWrite)}</td>

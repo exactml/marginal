@@ -1,26 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Knowledge } from "./Knowledge";
+import { Quality } from "./Quality";
+import { Reviews } from "./Reviews";
 import { Cost } from "./Cost";
-import { Evaluation } from "./Evaluation";
-import { Sessions } from "./Sessions";
 
-type Section = "knowledge" | "evaluation" | "cost" | "sessions";
+type Section = "reviews" | "knowledge" | "quality" | "cost";
 
 const SECTIONS: { id: Section; label: string; key: string }[] = [
+  { id: "reviews", label: "reviews", key: "r" },
   { id: "knowledge", label: "knowledge", key: "k" },
-  { id: "evaluation", label: "evaluation", key: "e" },
+  { id: "quality", label: "quality", key: "q" },
   { id: "cost", label: "cost", key: "c" },
-  { id: "sessions", label: "sessions", key: "s" },
 ];
 
-// The URL keeps the place: #knowledge, #accepted, #evaluation, #sessions, #sessions/341.
+// The URL keeps the place: #reviews, #reviews/341, #knowledge, #accepted, #quality, #cost.
 function parse(hash: string): { section: Section; pr: number | null } {
   const [head, arg] = hash.replace(/^#/, "").split("/");
-  if (head === "evaluation") return { section: "evaluation", pr: null };
+  if (head === "knowledge" || head === "accepted") return { section: "knowledge", pr: null };
+  if (head === "quality") return { section: "quality", pr: null };
   if (head === "cost") return { section: "cost", pr: null };
-  if (head === "sessions") return { section: "sessions", pr: arg && /^\d+$/.test(arg) ? Number(arg) : null };
-  return { section: "knowledge", pr: null };
+  return { section: "reviews", pr: arg && /^\d+$/.test(arg) ? Number(arg) : null };
 }
 
 export function App() {
@@ -35,7 +35,7 @@ export function App() {
   }, []);
 
   const go = useCallback((section: Section, pr: number | null = null) => {
-    const hash = section === "sessions" ? (pr ? `#sessions/${pr}` : "#sessions") : `#${section}`;
+    const hash = section === "reviews" ? (pr ? `#reviews/${pr}` : "#reviews") : `#${section}`;
     history.replaceState(null, "", hash);
     setRoute({ section, pr });
   }, []);
@@ -89,17 +89,17 @@ export function App() {
       </header>
 
       {help && <Help onClose={() => setHelp(false)} />}
+      {route.section === "reviews" && <Reviews selected={route.pr} onSelect={(n) => go("reviews", n)} />}
       {route.section === "knowledge" && <Knowledge />}
-      {route.section === "evaluation" && <Evaluation />}
+      {route.section === "quality" && <Quality />}
       {route.section === "cost" && <Cost />}
-      {route.section === "sessions" && <Sessions selected={route.pr} onSelect={(n) => go("sessions", n)} />}
     </div>
   );
 }
 
 function Help({ onClose }: { onClose: () => void }) {
   const groups: [string, [string, string][]][] = [
-    ["sections", [["g k · g e · g c · g s", "knowledge · evaluation · cost · sessions"]]],
+    ["sections", [["g r · g k · g q · g c", "reviews · knowledge · quality · cost"]]],
     [
       "knowledge",
       [
@@ -113,12 +113,12 @@ function Help({ onClose }: { onClose: () => void }) {
       ],
     ],
     [
-      "sessions",
+      "reviews",
       [
         ["/", "find by PR number or title; ↵ on a number reads an older PR"],
-        ["j / k", "next / previous session"],
+        ["j / k", "next / previous PR"],
         ["o", "open it on GitHub"],
-        ["r", "sync PRs updated since the last sync"],
+        ["r", "sync PRs updated since the last sync (also in quality and cost)"],
       ],
     ],
   ];
