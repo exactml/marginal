@@ -196,7 +196,7 @@ export function Cost() {
                   })}
                 </svg>
               </div>
-              <div className="axis-labels">
+              <div className="axis-labels" style={{ width: Math.max(series.length * SLOT, SLOT) }}>
                 <span>{series[0]}</span>
                 {series.length > 1 && <span>{series[series.length - 1]}</span>}
               </div>

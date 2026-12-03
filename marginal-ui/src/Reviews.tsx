@@ -6,9 +6,13 @@ import { LevelName, money, OUTCOMES, severityLabel, SyncLine, useOutcomes } from
 
 const day = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "";
-// Month and day only, in any locale ("Dec 3", "3 Dec", "3. Dez.").
-const shortDay = (date: string) =>
-  new Date(`${date}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
+// Month and day only, in any locale ("Dec 3", "3 Dec", "3. Dez."). A full
+// timestamp converts to local time; a date-only value (a round's) is that day.
+const shortDay = (value: string) =>
+  new Date(value.length === 10 ? `${value}T00:00:00` : value).toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+  });
 const time = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 
@@ -168,7 +172,7 @@ function Row(props: { pr: ReviewedPR; selected: boolean; older?: boolean; onSele
         )}
       </span>
       <span className="meta right-col">
-        {pr.updated_at ? shortDay(pr.updated_at.slice(0, 10)) : ""}
+        {pr.updated_at ? shortDay(pr.updated_at) : ""}
         {pr.cost_usd !== null && <span className="cost">{money(pr.cost_usd)}</span>}
       </span>
     </button>
