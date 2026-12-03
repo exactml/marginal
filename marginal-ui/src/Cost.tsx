@@ -327,14 +327,21 @@ export function Cost() {
   );
 }
 
-// A share as a bar with its percentage centered on it, on a surface-colored
-// label so it reads over the fill or the empty track alike.
+// A share as a bar with its percentage written into it: centered in the fill
+// when the fill can hold it, else just past its end, in the page's text color.
 function Share({ part, color, faint = false }: { part: number; color: string; faint?: boolean }) {
   const label = part <= 0 ? "0%" : part < 0.01 ? "<1%" : `${Math.round(100 * part)}%`;
+  const inside = part >= 0.15;
   return (
     <div className="share">
-      <i style={{ width: `${100 * part}%`, background: color, opacity: faint ? 0.55 : 1 }} />
-      <span>{label}</span>
+      <i style={{ width: `${100 * part}%`, background: color, opacity: faint ? 0.55 : 1 }}>
+        {inside && <span className="in">{label}</span>}
+      </i>
+      {!inside && (
+        <span className="out" style={{ left: `calc(${100 * part}% + 6px)` }}>
+          {label}
+        </span>
+      )}
     </div>
   );
 }
