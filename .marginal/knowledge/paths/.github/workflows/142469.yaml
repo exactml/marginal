@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: The review-quality benchmark only runs when the maintainer starts it by
+  hand during a release, because it calls the model and costs money; it no longer
+  runs automatically on release PRs.
+about: .github/workflows/review-quality.yml
+source: .github/workflows/review-quality.yml:7
+pr: 339
+author: exactml
