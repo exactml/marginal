@@ -191,30 +191,7 @@ def _add_to_knowledge_pr(
     ]
     if not accepted:
         return None
-    pulls = client.list_pull_requests(KNOWLEDGE_BRANCH)
-    knowledge_pr = next((p for p in pulls if p["state"] == "open"), None)
-    branch_sha = client.get_branch_sha(KNOWLEDGE_BRANCH)
-    # A merged or closed PR's files are done with (a closed one was rejected), so
-    # start over from the base branch. Files no PR carried yet, because opening
-    # one failed, stay: the PR is opened below.
-    restart = knowledge_pr is None and (
-        branch_sha is None or any(p["head"]["sha"] == branch_sha for p in pulls)
-    )
-    if restart:
-        base_sha = client.get_branch_sha(base)
-        if base_sha is None:
-            raise GitHubError(f"base branch {base} not found")
-        # The newest PR that isn't open is the one just merged or closed.
-        previous = next((p for p in pulls if p["state"] != "open"), None)
-        rejected = _rejected(client, previous, base_sha) if previous else {}
-        client.set_branch(KNOWLEDGE_BRANCH, base_sha)
-        for path, text in rejected.items():
-            client.create_file(
-                path,
-                text,
-                KNOWLEDGE_BRANCH,
-                f"Record knowledge rejected in #{previous['number']}: {path}",
-            )
+    knowledge_pr, restart = prepare_knowledge_branch(client, base)
     # By id anywhere in the folder: the team may have moved a claim to `repo/`, and
     # one under `rejected/` isn't proposed again.
     on_branch = client.list_files(KNOWLEDGE_DIR, KNOWLEDGE_BRANCH)
@@ -247,10 +224,47 @@ def _add_to_knowledge_pr(
     if knowledge_pr is None and restart and not new:
         return None  # all accepted already: a PR with no commits can't be opened
     if knowledge_pr is None:
-        knowledge_pr = client.create_pull_request(
-            KNOWLEDGE_BRANCH, base, _KNOWLEDGE_PR_TITLE, _KNOWLEDGE_PR_BODY
-        )
+        knowledge_pr = open_knowledge_pr(client, base)
     return str(knowledge_pr["html_url"])
+
+
+def prepare_knowledge_branch(
+    client: GitHubClient, base: str
+) -> tuple[dict[str, object] | None, bool]:
+    """The open knowledge PR, or `None` once the branch is ready for a new one,
+    and whether it started over from `base`. Also used by `marginal ui`."""
+    pulls = client.list_pull_requests(KNOWLEDGE_BRANCH)
+    knowledge_pr = next((p for p in pulls if p["state"] == "open"), None)
+    if knowledge_pr is not None:
+        return knowledge_pr, False
+    branch_sha = client.get_branch_sha(KNOWLEDGE_BRANCH)
+    # A merged or closed PR's files are done with (a closed one was rejected), so
+    # start over from the base branch. Files no PR carried yet, because opening
+    # one failed, stay: the PR is opened next.
+    restart = branch_sha is None or any(p["head"]["sha"] == branch_sha for p in pulls)
+    if restart:
+        base_sha = client.get_branch_sha(base)
+        if base_sha is None:
+            raise GitHubError(f"base branch {base} not found")
+        # The newest PR that isn't open is the one just merged or closed.
+        previous = next((p for p in pulls if p["state"] != "open"), None)
+        rejected = _rejected(client, previous, base_sha) if previous else {}
+        client.set_branch(KNOWLEDGE_BRANCH, base_sha)
+        for path, text in rejected.items():
+            client.create_file(
+                path,
+                text,
+                KNOWLEDGE_BRANCH,
+                f"Record knowledge rejected in #{previous['number']}: {path}",
+            )
+    return None, restart
+
+
+def open_knowledge_pr(client: GitHubClient, base: str) -> dict[str, object]:
+    """Open the knowledge PR from its branch into `base`."""
+    return client.create_pull_request(
+        KNOWLEDGE_BRANCH, base, _KNOWLEDGE_PR_TITLE, _KNOWLEDGE_PR_BODY
+    )
 
 
 def _rejected(client: GitHubClient, previous: dict[str, object], base_sha: str) -> dict[str, str]:

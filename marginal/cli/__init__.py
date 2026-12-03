@@ -15,6 +15,7 @@ from marginal.cli.init import run_init
 from marginal.cli.propose import run_propose
 from marginal.cli.review import OutputFormat, run_review
 from marginal.cli.stats import run_stats
+from marginal.cli.ui import DEFAULT_PORT, run_ui
 
 
 def _positive_int(value: str) -> int:
@@ -146,6 +147,20 @@ def main(argv: list[str] | None = None) -> int:
         help="Output format for stdout (default: text)",
     )
 
+    ui_parser = subparsers.add_parser(
+        "ui", help="Open a local web UI to triage the knowledge marginal proposes"
+    )
+    ui_parser.add_argument("--repo", required=True, help="GitHub repository as owner/name")
+    ui_parser.add_argument(
+        "--port",
+        type=_positive_int,
+        default=DEFAULT_PORT,
+        help=f"Port on 127.0.0.1 (default: {DEFAULT_PORT})",
+    )
+    ui_parser.add_argument(
+        "--no-browser", action="store_true", help="Don't open the UI in a browser"
+    )
+
     doctor_parser = subparsers.add_parser(
         "doctor", help="Check config, credentials, and GitHub access before a review"
     )
@@ -172,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_stats(
             args.repo, days=args.days, output_format=args.output_format, pr_number=args.pr_number
         )
+    if args.command == "ui":
+        return run_ui(args.repo, port=args.port, open_browser=not args.no_browser)
     if args.command == "doctor":
         return run_doctor(args.repo)
     if args.command == "init":

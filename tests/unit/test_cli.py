@@ -173,9 +173,13 @@ def test_init_workflow_runs_on_a_merge_for_the_knowledge_proposal(tmp_path):
     workflow = yaml.safe_load((tmp_path / ".github" / "workflows" / "marginal.yml").read_text())
 
     assert "closed" in workflow[True]["pull_request"]["types"]
-    # Closed without merging: skipped before a runner starts.
-    assert workflow["jobs"]["review"]["if"] == (
-        "github.event.action != 'closed' || github.event.pull_request.merged"
+    # Closed without merging, or marginal's own knowledge PR: skipped before a
+    # runner starts.
+    condition = " ".join(workflow["jobs"]["review"]["if"].split())
+    assert condition == (
+        "(github.event.action != 'closed' || github.event.pull_request.merged)"
+        " && !(github.head_ref == 'marginal/knowledge'"
+        " && github.event.pull_request.head.repo.full_name == github.repository)"
     )
 
 
@@ -1234,6 +1238,12 @@ def test_review_with_missing_credentials_maps_to_exit_code_3(
     client.create_review.assert_not_called()
 
 
+_KNOWLEDGE_PR = {
+    "head": {"sha": "d", "ref": "marginal/knowledge", "repo": {"full_name": "acme/widgets"}},
+    "base": {"sha": "b", "repo": {"full_name": "acme/widgets"}},
+}
+
+
 @pytest.mark.parametrize(
     ("config", "pull_request", "reason"),
     [
@@ -1243,6 +1253,7 @@ def test_review_with_missing_credentials_maps_to_exit_code_3(
         ("", {"labels": [{"name": "skip-review"}]}, "`skip-review` label"),
         ("", {"labels": [{"name": "Skip-Review"}]}, "`skip-review` label"),
         ("review:\n  skip_labels: [wip]\n", {"labels": [{"name": "wip"}]}, "`wip` label"),
+        ("review:\n  skip_bots: false\n", _KNOWLEDGE_PR, "marginal's knowledge PR"),
     ],
 )
 def test_review_with_comment_skips_a_pr_without_calling_the_model(
@@ -1272,6 +1283,18 @@ def test_review_with_comment_skips_a_pr_without_calling_the_model(
         ("review:\n  skip_drafts: false\n", {"draft": True}),
         ("review:\n  skip_bots: false\n", {"user": {"login": "renovate[bot]", "type": "Bot"}}),
         ("", {"user": {"login": "octocat", "type": "User"}, "labels": [{"name": "bug"}]}),
+        # A fork's branch named like the knowledge branch is reviewed.
+        (
+            "",
+            {
+                **_KNOWLEDGE_PR,
+                "head": {
+                    "sha": "d",
+                    "ref": "marginal/knowledge",
+                    "repo": {"full_name": "mallory/widgets"},
+                },
+            },
+        ),
     ],
 )
 def test_review_with_comment_reviews_a_pr_no_skip_rule_matches(

@@ -19,6 +19,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Build the UI frontend into the package
+        run: npm ci && npm run build
+        working-directory: marginal-ui
+
       - uses: actions/setup-python@v7
         with:
           # marginal-action's default Python, so the file matches what a pinned run installs.
@@ -29,13 +37,13 @@ jobs:
           pip install build
           python -m build --wheel
           python -m venv "$RUNNER_TEMP/release"
-          "$RUNNER_TEMP/release/bin/pip" install "$(ls dist/*.whl)[anthropic,openai,oic]"
+          "$RUNNER_TEMP/release/bin/pip" install "$(ls dist/*.whl)[anthropic,openai,oic,ui]"
           "$RUNNER_TEMP/release/bin/pip" freeze --exclude marginal-review > constraints.txt
           cat constraints.txt
 
       - name: Test against those versions
         run: |
-          "$RUNNER_TEMP/release/bin/pip" install pytest pytest-asyncio
+          "$RUNNER_TEMP/release/bin/pip" install pytest pytest-asyncio httpx
           "$RUNNER_TEMP/release/bin/pytest"
 
       - uses: actions/upload-artifact@v7
@@ -72,6 +80,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Build the UI frontend into the package
+        run: npm ci && npm run build
+        working-directory: marginal-ui
 
       - uses: actions/setup-python@v7
         with:

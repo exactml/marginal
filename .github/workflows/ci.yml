@@ -23,7 +23,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install -e ".[dev,oic]"
+        run: pip install -e ".[dev,oic,ui]"
 
       - name: Lint
         run: make lint
@@ -38,8 +38,27 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install -e ".[dev,oic]"
+        run: pip install -e ".[dev,oic,ui]"
 
       - name: Test
         run: make test
 
+  # marginal ui's frontend: type-check and build, as the release does.
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: marginal-ui
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: marginal-ui/package-lock.json
+
+      - name: Build
+        run: |
+          npm ci
+          npm run build
