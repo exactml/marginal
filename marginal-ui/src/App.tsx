@@ -54,7 +54,8 @@ export function App() {
   }, [load]);
 
   const pr = data?.pull_request ?? null;
-  const keptKey = pr && data ? `marginal:kept:${data.repo}:${pr.head}` : "";
+  // Per PR, not per commit: each reject or edit moves the head.
+  const keptKey = pr && data ? `marginal:kept:${data.repo}:${pr.number}` : "";
   useEffect(() => {
     if (keptKey) setKept(loadKept(keptKey));
   }, [keptKey]);
@@ -103,10 +104,12 @@ export function App() {
     setConfirming(false);
     setBusy(true);
     try {
-      await rejectClaim(current.path);
+      await rejectClaim(current.path, view === "proposals" ? "reject" : "remove");
       setStatus(
         view === "proposals"
-          ? `Rejected ${current.id}: deleted from ${where}.`
+          ? current.change === "edit"
+            ? `Rejected the edit to ${current.id}: ${where} keeps the accepted text.`
+            : `Rejected ${current.id}: deleted from ${where}.`
           : `Removal of ${current.id} added to ${where}; merging it removes the claim.`,
       );
       await load(true);
@@ -461,7 +464,9 @@ function Pane(props: {
                     <kbd>x</kbd>{" "}
                     {props.confirming
                       ? view === "proposals"
-                        ? "press x again to delete it from the proposal"
+                        ? claim.change === "edit"
+                          ? "press x again to drop this edit and keep the accepted text"
+                          : "press x again to delete it from the proposal"
                         : `press x again to propose removing it in ${into}`
                       : view === "proposals"
                         ? "reject"

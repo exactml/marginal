@@ -120,7 +120,7 @@ def test_an_accepted_claim_is_removed_or_edited_through_the_knowledge_pr(ui, git
     client, _ = ui
     github.update_file.side_effect = GitHubNotFoundError(404, "Not Found")
 
-    client.post("/api/claims/reject", json={"path": ACCEPTED}, headers=WRITE)
+    client.post("/api/claims/reject", json={"path": ACCEPTED, "intent": "remove"}, headers=WRITE)
     client.post("/api/claims/edit", json={"path": ACCEPTED, "text": VALID}, headers=WRITE)
 
     github.delete_file.assert_called_once_with(
@@ -140,9 +140,43 @@ def test_with_no_open_knowledge_pr_a_change_opens_one(github, tmp_path):
         patch("marginal.ui.server.open_knowledge_pr") as open_pr,
     ):
         client = TestClient(create_app(github, "acme/shop", tmp_path), base_url="http://localhost")
-        response = client.post("/api/claims/reject", json={"path": ACCEPTED}, headers=WRITE)
+        response = client.post(
+            "/api/claims/reject", json={"path": ACCEPTED, "intent": "remove"}, headers=WRITE
+        )
 
     assert response.json() == {"ok": True}
     prep.assert_called_once_with(github, "main")
     github.delete_file.assert_called_once()
     open_pr.assert_called_once_with(github, "main")
+
+
+def test_rejecting_a_proposed_edit_puts_the_accepted_text_back(github, tmp_path):
+    # The proposal edits accepted claim a1: both share its file.
+    data = {
+        **PROPOSALS,
+        "claims": [{"path": ACCEPTED, "change": "edit", "text": "edited"}],
+        "accepted": [{"path": ACCEPTED, "text": VALID}],
+    }
+    with patch("marginal.ui.server.load_proposals", return_value=data):
+        client = TestClient(create_app(github, "acme/shop", tmp_path), base_url="http://localhost")
+        rejected = client.post("/api/claims/reject", json={"path": ACCEPTED}, headers=WRITE)
+        removed = client.post(
+            "/api/claims/reject", json={"path": ACCEPTED, "intent": "remove"}, headers=WRITE
+        )
+
+    assert rejected.json() == removed.json() == {"ok": True}
+    github.update_file.assert_called_once_with(
+        ACCEPTED, VALID, "marginal/knowledge", "Reject the edit to claim a1 (marginal ui)"
+    )
+    github.delete_file.assert_called_once_with(
+        ACCEPTED, "marginal/knowledge", "Remove accepted claim a1 (marginal ui)"
+    )
+
+
+def test_removing_a_claim_that_is_only_proposed_is_refused(ui, github):
+    client, _ = ui
+    response = client.post(
+        "/api/claims/reject", json={"path": PATH, "intent": "remove"}, headers=WRITE
+    )
+    assert response.status_code == 400
+    github.delete_file.assert_not_called()

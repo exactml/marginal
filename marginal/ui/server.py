@@ -46,21 +46,39 @@ def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -
             return JSONResponse({"error": str(exc)}, status_code=502)
 
     async def reject(request: Request) -> JSONResponse:
+        """Reject a proposed claim (`intent: reject`, the default) or propose
+        removing an accepted one (`intent: remove`). Both share a file when the
+        proposal edits an accepted claim, so the page says which it means."""
         path, error = await _claim_path(request, proposals)
         if error:
             return error
+        data = proposals()
+        intent = (await request.json()).get("intent", "reject")
         claim_id = Path(path).stem
-        what = "Remove accepted" if _is_accepted(proposals(), path) else "Reject"
-        return _commit(
-            cache,
-            lambda: _on_knowledge_branch(
-                client,
-                proposals(),
-                lambda: client.delete_file(
-                    path, KNOWLEDGE_BRANCH, f"{what} claim {claim_id} (marginal ui)"
-                ),
-            ),
-        )
+        proposed = next((c for c in data["claims"] if c["path"] == path), None)
+        accepted = next((c for c in data["accepted"] if c["path"] == path), None)
+        if intent == "remove" and accepted is not None:
+            message = f"Remove accepted claim {claim_id} (marginal ui)"
+
+            def write() -> None:
+                client.delete_file(path, KNOWLEDGE_BRANCH, message)
+
+        elif intent == "reject" and proposed is not None and accepted is not None:
+            # Rejecting an edit keeps the accepted claim: put its text back.
+            message = f"Reject the edit to claim {claim_id} (marginal ui)"
+
+            def write() -> None:
+                client.update_file(path, str(accepted["text"]), KNOWLEDGE_BRANCH, message)
+
+        elif intent == "reject" and proposed is not None:
+            message = f"Reject claim {claim_id} (marginal ui)"
+
+            def write() -> None:
+                client.delete_file(path, KNOWLEDGE_BRANCH, message)
+
+        else:
+            return JSONResponse({"error": f"can't {intent} {path}"}, status_code=400)
+        return _commit(cache, lambda: _on_knowledge_branch(client, data, write))
 
     async def edit(request: Request) -> JSONResponse:
         path, error = await _claim_path(request, proposals)
@@ -96,10 +114,6 @@ def create_app(client: GitHubClient, repo: str, static_dir: Path = STATIC_DIR) -
     return Starlette(
         routes=routes, middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)]
     )
-
-
-def _is_accepted(data: dict[str, object], path: str) -> bool:
-    return any(c["path"] == path for c in data["accepted"])  # type: ignore[union-attr]
 
 
 def _on_knowledge_branch(client: GitHubClient, data: dict[str, object], write) -> None:

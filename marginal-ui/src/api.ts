@@ -64,5 +64,8 @@ const write = (url: string, body: object) =>
     body: JSON.stringify(body),
   });
 
-export const rejectClaim = (path: string) => write("/api/claims/reject", { path });
+// "reject" a proposed claim (an edit to an accepted one puts its text back), or
+// "remove" an accepted one; both go into the knowledge PR.
+export const rejectClaim = (path: string, intent: "reject" | "remove") =>
+  write("/api/claims/reject", { path, intent });
 export const editClaim = (path: string, text: string) => write("/api/claims/edit", { path, text });
