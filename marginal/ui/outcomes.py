@@ -26,7 +26,7 @@ from marginal.review.cost import usage_in
 from marginal.review.render import calls_in, is_review_summary
 
 # Bumped when a record's shape changes, so an older cache is read afresh.
-_CACHE_VERSION = 2
+_CACHE_VERSION = 3
 # PRs read at once: each is a few sequential calls, so this is most of the speed-up.
 _WORKERS = 4
 
