@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: marginal doesn't review its own knowledge PR (the `marginal/knowledge`
+  branch), but only when that branch is in this repo. A fork's branch with the same
+  name is still reviewed.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:1086
+pr: 341
+author: exactml
