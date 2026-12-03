@@ -31,14 +31,18 @@ export interface Claim {
   flags: Flag[];
   evidence: Evidence | null;
   replaces: { id: string; statement: string; about: string } | null;
+  // A proposed claim: new, or an edit to an accepted one.
+  change?: "new" | "edit";
+  // An accepted claim: what the open proposal does to it.
+  pending?: "removal" | "edit" | null;
 }
 
 export interface Proposals {
   repo: string;
   default_branch: string;
-  accepted: number;
   pull_request: { number: number; title: string; url: string; branch: string; head: string } | null;
   claims: Claim[];
+  accepted: Claim[];
 }
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
