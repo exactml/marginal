@@ -338,3 +338,9 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .item.pr .meta { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.6; }
 .item.pr .t { -webkit-line-clamp: 3; }
 .item.pr .strip.thin { max-width: none; }
+
+/* Several repos: a header per repo instead of a label on every row; a long
+   name is cut with an ellipsis (the full name is the header's tooltip). */
+.repo-group { gap: 6px; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 11.5px; color: var(--ink-2); border-top: 1px solid var(--rule); }
+.repo-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.repo-group span:last-child { flex: none; color: var(--ink-3); }

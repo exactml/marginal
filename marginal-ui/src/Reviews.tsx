@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { fetchSession, type ReviewedPR } from "./api";
 import { Inline } from "./Inline";
@@ -51,13 +51,15 @@ export function Reviews(props: {
   );
   const reviewed = useMemo(() => inRepo.filter((p) => p.reviewed), [inRepo]);
   const q = query.trim().replace(/^#/, "").toLowerCase();
-  const shown = useMemo(
-    () =>
-      q
-        ? inRepo.filter((p) => String(p.number).startsWith(q) || (p.title ?? "").toLowerCase().includes(q))
-        : reviewed,
-    [inRepo, reviewed, q],
-  );
+  // With several repos shown, rows are grouped by repo (in the order they were
+  // served, newest first within each), so j/k follow what's on screen.
+  const grouped = !props.filter && props.repos.length > 1;
+  const shown = useMemo(() => {
+    const matches = q
+      ? inRepo.filter((p) => String(p.number).startsWith(q) || (p.title ?? "").toLowerCase().includes(q))
+      : reviewed;
+    return grouped ? props.repos.flatMap((r) => matches.filter((p) => p.repo === r)) : matches;
+  }, [inRepo, reviewed, q, grouped, props.repos]);
   // A selection outside the filtered repo falls back to that repo's first PR.
   const sel = props.selected && (!props.filter || props.selected.repo === props.filter) ? props.selected : null;
   const current =
@@ -176,8 +178,16 @@ export function Reviews(props: {
           {lookedUp && (!props.filter || lookedUp.repo === props.filter) && !inRepo.some((p) => keyOf(p) === keyOf(lookedUp)) && (
             <Row pr={lookedUp} selected={lookedUp === current} older onSelect={() => select(lookedUp)} />
           )}
-          {shown.map((p) => (
-            <Row key={keyOf(p)} pr={p} selected={p === current} onSelect={() => select(p)} />
+          {shown.map((p, i) => (
+            <Fragment key={keyOf(p)}>
+              {grouped && p.repo !== shown[i - 1]?.repo && (
+                <div className="group repo-group" title={p.repo}>
+                  <span className="repo-group-name">{p.repo}</span>
+                  <span>· {shown.filter((x) => x.repo === p.repo).length}</span>
+                </div>
+              )}
+              <Row pr={p} selected={p === current} onSelect={() => select(p)} />
+            </Fragment>
           ))}
         </section>
         {current ? <Detail pr={current} /> : <div className="pane" />}
@@ -200,7 +210,6 @@ function Row(props: { pr: ReviewedPR; selected: boolean; older?: boolean; onSele
       <span className="body">
         <span className="t">{pr.title}</span>
         <span className="meta">
-          <span className="repo-chip">{repoName(pr.repo)}</span>
           {props.older ? "older · " : ""}
           {pr.reviewed ? (
             <>
