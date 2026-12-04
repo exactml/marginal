@@ -26,7 +26,7 @@ from marginal.review.cost import usage_in
 from marginal.review.render import calls_in, is_review_summary
 
 # Bumped when a record's shape changes, so an older cache is read afresh.
-_CACHE_VERSION = 3
+_CACHE_VERSION = 4
 # PRs read at once: each is a few sequential calls, so this is most of the speed-up.
 _WORKERS = 4
 
@@ -38,23 +38,12 @@ def cache_path(repo: str) -> Path:
 
 def pr_record(
     client: GitHubClient, pr: dict[str, object], trusted: Callable[[dict[str, object]], bool]
-) -> dict[str, object] | None:
-    """One PR's review rounds and findings, or None if marginal never reviewed it."""
+) -> dict[str, object]:
+    """One PR's review rounds and findings. A PR marginal never reviewed keeps
+    its number, title and link (`reviewed: False`), so it can still be found."""
     number = int(pr["number"])
-    summaries = [
-        r.get("body")
-        for r in client.list_reviews(number)
-        if is_review_summary(r.get("body")) and trusted(r)
-    ]
-    if not summaries:
-        return None
-    findings = finding_rows(
-        client.list_review_comments(number), client.list_review_threads(number), trusted
-    )
     state = "merged" if pr.get("merged_at") else str(pr.get("state"))
-    # The highest running count marks the summary with the newest cost totals.
-    usage = usage_in(max(reversed(summaries), key=calls_in))
-    return {
+    base = {
         "number": number,
         "title": pr.get("title"),
         "url": pr.get("html_url"),
@@ -63,6 +52,30 @@ def pr_record(
         "created_at": pr.get("created_at"),
         "updated_at": pr.get("updated_at"),
         "merged_at": pr.get("merged_at"),
+    }
+    summaries = [
+        r.get("body")
+        for r in client.list_reviews(number)
+        if is_review_summary(r.get("body")) and trusted(r)
+    ]
+    if not summaries:
+        return {
+            **base,
+            "reviewed": False,
+            "reviews": 0,
+            "runs": [],
+            "usage": {},
+            "cost_usd": None,
+            "findings": [],
+        }
+    findings = finding_rows(
+        client.list_review_comments(number), client.list_review_threads(number), trusted
+    )
+    # The highest running count marks the summary with the newest cost totals.
+    usage = usage_in(max(reversed(summaries), key=calls_in))
+    return {
+        **base,
+        "reviewed": True,
         # Reviews before the count existed have no marker: each counts as one.
         "reviews": max(map(calls_in, summaries)) or len(summaries),
         "runs": _runs(summaries),
@@ -138,7 +151,7 @@ class OutcomesSync:
         since = (datetime.now(UTC) - timedelta(days=self.days)).isoformat()
         with self._lock:
             prs = [
-                entry["record"]
+                {**entry["record"], "repo": self.repo}
                 for entry in self._cache["prs"].values()
                 if entry["record"] and str(entry["updated_at"]) >= since[:19]
             ]
@@ -163,14 +176,14 @@ class OutcomesSync:
             self._thread.start()
             return True
 
-    def lookup(self, number: int) -> dict[str, object] | None:
+    def lookup(self, number: int) -> dict[str, object]:
         """PR `number`'s record, from the cache or, if it's not there (say,
         older than the window), read from GitHub under the throttle and cached.
-        None if marginal never reviewed it. Raises `Throttled`, `GitHubError`."""
+        Raises `Throttled`, `GitHubError`."""
         with self._lock:
             entry = self._cache["prs"].get(str(number))
-        if entry is not None:
-            return entry["record"]
+        if entry is not None and entry["record"] is not None:
+            return {**entry["record"], "repo": self.repo}
         self._throttle.take()
         client = self._client()
         pr = client.get_pull_request(number)
@@ -178,7 +191,7 @@ class OutcomesSync:
         with self._lock:
             self._cache["prs"][str(number)] = {"updated_at": pr["updated_at"], "record": record}
         self._save()
-        return record
+        return {**record, "repo": self.repo}
 
     @property
     def never_synced(self) -> bool:

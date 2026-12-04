@@ -56,8 +56,9 @@ def test_a_pr_record_holds_its_rounds_and_findings():
     assert finding["message"] == "The cap is gone."
 
 
-def test_an_unreviewed_pr_has_no_record():
-    assert pr_record(_client([], reviewed=()), _pr(3, NOW.isoformat()), lambda _: True) is None
+def test_an_unreviewed_pr_keeps_its_number_title_and_link():
+    record = pr_record(_client([], reviewed=()), _pr(3, NOW.isoformat()), lambda _: True)
+    assert record["reviewed"] is False and record["title"] == "PR 3" and record["findings"] == []
 
 
 def test_a_sync_reads_only_prs_updated_since_the_last_one_and_survives_a_restart(tmp_path):
@@ -68,13 +69,15 @@ def test_a_sync_reads_only_prs_updated_since_the_last_one_and_survives_a_restart
 
     first = OutcomesSync("acme/shop", lambda: client, path=cache)
     first.sync()
-    assert [p["number"] for p in first.snapshot()["prs"]] == [2, 1]  # 3 wasn't reviewed
+    snapshot = first.snapshot()["prs"]
+    assert [p["number"] for p in snapshot if p["reviewed"]] == [2, 1]
+    assert {p["repo"] for p in snapshot} == {"acme/shop"}
     assert client.list_reviews.call_count == 3
 
     # A restart reads the cache; only the PR updated since is read again.
     prs[1] = _pr(2, (NOW + timedelta(minutes=5)).isoformat())
     second = OutcomesSync("acme/shop", lambda: client, path=cache)
-    assert len(second.snapshot()["prs"]) == 2 and not second.never_synced
+    assert len(second.snapshot()["prs"]) == 3 and not second.never_synced
     second.sync()
     # PR 2 changed; PR 1 is unchanged but read again for its open finding; 3 is skipped.
     assert client.list_reviews.call_count == 5
@@ -152,10 +155,11 @@ def test_a_lookup_reads_an_old_pr_once_then_serves_it_from_the_cache(tmp_path):
     assert sync.snapshot()["prs"] == []  # still outside the window's list
 
 
-def test_a_lookup_of_a_pr_marginal_never_reviewed_is_none(tmp_path):
+def test_a_lookup_of_a_pr_marginal_never_reviewed_finds_it_unreviewed(tmp_path):
     client = _client([], reviewed=())
     client.get_pull_request.return_value = _pr(4, NOW.isoformat())
-    assert OutcomesSync("acme/shop", lambda: client, path=tmp_path / "c").lookup(4) is None
+    record = OutcomesSync("acme/shop", lambda: client, path=tmp_path / "c").lookup(4)
+    assert record["reviewed"] is False and record["repo"] == "acme/shop"
 
 
 def test_the_throttle_spaces_calls_and_caps_them_per_minute():
