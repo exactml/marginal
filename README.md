@@ -421,7 +421,7 @@ With the config above:
 
 Each file is reviewed once, with one model call per level that has files, run at the same time. Files where one calls a definition the other changes share the higher level. One `max_comments` limit, one `max_prompt_tokens` budget (every level's prompt counts) and one verdict cover the whole PR. If a level's model fails (a typo in its name, a missing key), its files are reviewed by `models.reviewer` and the summary says so. `--provider` and `--model` turn levels off for that run.
 
-The summary names the model and effort that reviewed each group, and `--format json` lists each file's level with the rule that decided it, and tokens and cost per level (`levels`). `effort` reaches Anthropic models only for now. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
+The summary names the model and effort that reviewed each group, and `--format json` lists each file's level with the rule that decided it, and tokens and cost per level (`levels`). `effort` reaches Anthropic and OpenAI models (as OpenAI's `reasoning_effort`); a model that doesn't support a value fails the call, and Ollama and Claude Code ignore it. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
 
 ### Review cost
 

@@ -15,6 +15,8 @@ class OllamaProvider(OpenAIProvider):
     API, so only the client differs."""
 
     _name = "ollama"
+    # A model that can't think may reject reasoning_effort, so effort stays unsent.
+    _sends_effort = False
 
     def __init__(
         self,
