@@ -166,7 +166,7 @@ export function Reviews(props: {
           {data && !shown.length && !q && (
             <p className="lookup meta">{data.syncing ? "Reading the PRs marginal reviewed…" : "No reviewed PRs in this window."}</p>
           )}
-          {lookedUp && !inRepo.some((p) => keyOf(p) === keyOf(lookedUp)) && (
+          {lookedUp && (!props.filter || lookedUp.repo === props.filter) && !inRepo.some((p) => keyOf(p) === keyOf(lookedUp)) && (
             <Row pr={lookedUp} selected={lookedUp === current} older onSelect={() => select(lookedUp)} />
           )}
           {shown.map((p) => (
