@@ -69,7 +69,28 @@ const FAMILIES: [RegExp, string][] = [
   [/sonnet/, "var(--series-3)"],
   [/^openai:|gpt|o\d/, "var(--series-4)"],
 ];
-const colorOf = (key: string) => FAMILIES.find(([re]) => re.test(key))?.[1] ?? "var(--series-5)";
+const SLOTS = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)", "var(--series-5)"];
+const familyColor = (key: string) => FAMILIES.find(([re]) => re.test(key))?.[1] ?? SLOTS[4];
+
+// The first model of a family (by name) wears the family color; another model
+// of the same family takes the next slot no one uses, so every model shown is
+// told apart while the common one-per-family case never changes.
+function assignColors(keys: string[]): Map<string, string> {
+  const colors = new Map<string, string>();
+  const taken = new Set<string>();
+  const clashing: string[] = [];
+  for (const k of keys) {
+    const c = familyColor(k);
+    if (taken.has(c)) clashing.push(k);
+    else colors.set(k, c), taken.add(c);
+  }
+  for (const k of clashing) {
+    const free = SLOTS.find((c) => !taken.has(c)) ?? "var(--ink-3)";
+    colors.set(k, free);
+    taken.add(free);
+  }
+  return colors;
+}
 // Chart geometry, in px: a slot per day, a bar inside it, a mark inside the bar.
 const SLOT = 40;
 const BAR = 24;
@@ -106,7 +127,8 @@ export function Cost() {
   const fmt = (n: number) => (metric === "usd" ? money(n) : metric === "calls" ? `${n} calls` : `${tokens(n)} tokens`);
 
   const keys = [...models.keys()].sort();
-  const color = colorOf;
+  const colors = assignColors(keys);
+  const color = (key: string) => colors.get(key) ?? "var(--ink-3)";
   const total = empty();
   models.forEach((u) =>
     add(total, {
@@ -207,7 +229,7 @@ export function Cost() {
                     let y = BASE;
                     const day = days.get(date);
                     // Room for every model's minimum slice, so the busiest day never overflows.
-                    const room = BASE - 8 - MIN_SEGMENT * keys.length;
+                    const room = Math.max(40, BASE - 8 - MIN_SEGMENT * keys.length);
                     return (
                       <g key={date} onMouseEnter={() => setHover(date)}>
                         <rect x={i * SLOT} y="0" width={SLOT} height={CHART_H} className="hit" />
