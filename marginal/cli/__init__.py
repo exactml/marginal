@@ -150,7 +150,13 @@ def main(argv: list[str] | None = None) -> int:
     ui_parser = subparsers.add_parser(
         "ui", help="Open a local web UI to triage the knowledge marginal proposes"
     )
-    ui_parser.add_argument("--repo", required=True, help="GitHub repository as owner/name")
+    ui_parser.add_argument(
+        "--repo",
+        required=True,
+        action="append",
+        dest="repos",
+        help="GitHub repository as owner/name; repeat it to show several",
+    )
     ui_parser.add_argument(
         "--port",
         type=_positive_int,
@@ -194,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
             args.repo, days=args.days, output_format=args.output_format, pr_number=args.pr_number
         )
     if args.command == "ui":
-        return run_ui(args.repo, port=args.port, days=args.days, open_browser=not args.no_browser)
+        return run_ui(args.repos, port=args.port, days=args.days, open_browser=not args.no_browser)
     if args.command == "doctor":
         return run_doctor(args.repo)
     if args.command == "init":

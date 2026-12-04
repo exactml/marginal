@@ -60,16 +60,44 @@ function collect(prs: ReviewedPR[]) {
   return { days, models, byEffort };
 }
 
-// Fixed categorical order (validated against both surfaces): a model keeps its
-// color whatever the window, because slots follow the sorted model names.
-const SLOTS = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
+// A color per model family, fixed, so a model keeps its color whatever else
+// shows up. The five slots follow the validated categorical order (adjacent
+// pairs distinguishable with color blindness, on both surfaces).
+const FAMILIES: [RegExp, string][] = [
+  [/opus/, "var(--series-1)"],
+  [/haiku/, "var(--series-2)"],
+  [/sonnet/, "var(--series-3)"],
+  [/^openai:|gpt|o\d/, "var(--series-4)"],
+];
+const SLOTS = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)", "var(--series-5)"];
+const familyColor = (key: string) => FAMILIES.find(([re]) => re.test(key))?.[1] ?? SLOTS[4];
+
+// The first model of a family (by name) wears the family color; another model
+// of the same family takes the next slot no one uses, so every model shown is
+// told apart while the common one-per-family case never changes.
+function assignColors(keys: string[]): Map<string, string> {
+  const colors = new Map<string, string>();
+  const taken = new Set<string>();
+  const clashing: string[] = [];
+  for (const k of keys) {
+    const c = familyColor(k);
+    if (taken.has(c)) clashing.push(k);
+    else colors.set(k, c), taken.add(c);
+  }
+  for (const k of clashing) {
+    const free = SLOTS.find((c) => !taken.has(c)) ?? "var(--ink-3)";
+    colors.set(k, free);
+    taken.add(free);
+  }
+  return colors;
+}
 // Chart geometry, in px: a slot per day, a bar inside it, a mark inside the bar.
 const SLOT = 40;
 const BAR = 24;
 const MARK = 14;
 const CHART_H = 170;
 const BASE = 160;
-const OTHER = "var(--ink-3)";
+const LABEL_H = 18; // the date row under the bars
 // A model that used anything gets at least a sliver (3px after the 2px gap),
 // so one costing thousands of times less than another still shows.
 const MIN_SEGMENT = 5;
@@ -83,9 +111,13 @@ const METRICS: { id: Metric; label: string }[] = [
 const valueOf = (u: Usage | undefined, metric: Metric) =>
   !u ? 0 : metric === "usd" ? u.usd ?? 0 : metric === "calls" ? u.calls : u.input + u.cacheRead + u.cacheWrite + u.output;
 
-export function Cost() {
+export function Cost(props: { filter: string | null }) {
   const { data, error, sync } = useOutcomes();
-  const prs = useMemo(() => data?.prs ?? [], [data]);
+  // Reviewed PRs of the chosen repo (all repos without a filter).
+  const prs = useMemo(
+    () => (data?.prs ?? []).filter((p) => p.reviewed && (!props.filter || p.repo === props.filter)),
+    [data, props.filter],
+  );
   const { days, models, byEffort } = useMemo(() => collect(prs), [prs]);
   const [hover, setHover] = useState<string | null>(null);
   const [metric, setMetric] = useState<Metric>("usd");
@@ -100,7 +132,8 @@ export function Cost() {
   const fmt = (n: number) => (metric === "usd" ? money(n) : metric === "calls" ? `${n} calls` : `${tokens(n)} tokens`);
 
   const keys = [...models.keys()].sort();
-  const color = (key: string) => (keys.indexOf(key) < SLOTS.length ? SLOTS[keys.indexOf(key)] : OTHER);
+  const colors = assignColors(keys);
+  const color = (key: string) => colors.get(key) ?? "var(--ink-3)";
   const total = empty();
   models.forEach((u) =>
     add(total, {
@@ -192,21 +225,29 @@ export function Cost() {
               <div className="chart-scroll">
                 <svg
                   width={Math.max(series.length * SLOT, SLOT)}
-                  height={CHART_H}
+                  height={CHART_H + LABEL_H}
                   role="img"
                   aria-label={`${metric} per day over ${series.length} days, highest ${fmt(max)}; the table below has every model's totals.`}
                 >
                   <line x1="0" x2={Math.max(series.length * SLOT, SLOT)} y1={BASE} y2={BASE} className="axis" />
+                  {/* Each date centered under its own bar: every day in a short window,
+                      else every 7th day and the last. */}
+                  {series.map((date, i) =>
+                    series.length <= 14 || i % 7 === 0 || i === series.length - 1 ? (
+                      <text key={`l${date}`} x={i * SLOT + SLOT / 2} y={CHART_H + 12} textAnchor="middle" className="day">
+                        {shortDate(date)}
+                      </text>
+                    ) : null,
+                  )}
                   {series.map((date, i) => {
                     let y = BASE;
-                    const day = days.get(date);
+                    const heights = stack(days.get(date), keys, metric, (dayValue(date) / max) * (BASE - 8));
                     return (
                       <g key={date} onMouseEnter={() => setHover(date)}>
                         <rect x={i * SLOT} y="0" width={SLOT} height={CHART_H} className="hit" />
                         {keys.map((k) => {
-                          const value = valueOf(day?.get(k), metric);
-                          if (!value) return null;
-                          const h = Math.max(MIN_SEGMENT, (value / max) * (BASE - 8));
+                          const h = heights.get(k);
+                          if (!h) return null;
                           y -= h;
                           const x = i * SLOT + (SLOT - BAR) / 2;
                           const [provider, ...model] = k.split(":");
@@ -230,10 +271,6 @@ export function Cost() {
                     );
                   })}
                 </svg>
-              </div>
-              <div className="axis-labels" style={{ width: Math.max(series.length * SLOT, SLOT) }}>
-                <span>{series[0]}</span>
-                {series.length > 1 && <span>{series[series.length - 1]}</span>}
               </div>
               {hover && (
                 <div className="tip" role="status">
@@ -343,3 +380,23 @@ function Share({ part, color, faint = false }: { part: number; color: string; fa
     </div>
   );
 }
+
+// Each model's slice of one day's bar. The bar's total is the day's share of
+// the busiest day, the same in spend, calls or tokens; a model that used
+// anything gets at least MIN_SEGMENT, taken from the largest slice, so slivers
+// never make one measure's bar taller than another's.
+function stack(day: Map<string, Usage> | undefined, keys: string[], metric: Metric, total: number): Map<string, number> {
+  const values = keys.map((k) => [k, valueOf(day?.get(k), metric)] as const).filter(([, v]) => v > 0);
+  const sum = values.reduce((n, [, v]) => n + v, 0);
+  const heights = new Map(values.map(([k, v]) => [k, Math.max(MIN_SEGMENT, (v / sum) * total)]));
+  const extra = [...heights.values()].reduce((n, h) => n + h, 0) - total;
+  if (extra > 0 && heights.size) {
+    const [largest] = [...heights.entries()].sort((a, b) => b[1] - a[1])[0];
+    heights.set(largest, Math.max(MIN_SEGMENT, heights.get(largest)! - extra));
+  }
+  return heights;
+}
+
+// "Dec 2" in the viewer's locale, for a date-only `YYYY-MM-DD`.
+const shortDate = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });

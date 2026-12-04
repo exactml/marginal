@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Knowledge } from "./Knowledge";
 import { Quality } from "./Quality";
-import { Reviews } from "./Reviews";
+import { fetchRepos } from "./api";
+import { repoName, Reviews, type Selection, setServedRepos } from "./Reviews";
 import { Cost } from "./Cost";
 
 type Section = "reviews" | "knowledge" | "quality" | "cost";
@@ -14,19 +15,62 @@ const SECTIONS: { id: Section; label: string; key: string }[] = [
   { id: "cost", label: "cost", key: "c" },
 ];
 
-// The URL keeps the place: #reviews, #reviews/341, #knowledge, #accepted, #quality, #cost.
-function parse(hash: string): { section: Section; pr: number | null } {
-  const [head, arg] = hash.replace(/^#/, "").split("/");
+// The URL keeps the place: #reviews, #reviews/owner/name/341, #knowledge,
+// #accepted, #quality, #cost.
+function parse(hash: string): { section: Section; pr: Selection | null } {
+  const [head, ...rest] = hash.replace(/^#/, "").split("/");
   if (head === "knowledge" || head === "accepted") return { section: "knowledge", pr: null };
   if (head === "quality") return { section: "quality", pr: null };
   if (head === "cost") return { section: "cost", pr: null };
-  return { section: "reviews", pr: arg && /^\d+$/.test(arg) ? Number(arg) : null };
+  const number = rest.pop();
+  const pr = rest.length >= 2 && number && /^\d+$/.test(number) ? { repo: rest.join("/"), number: Number(number) } : null;
+  return { section: "reviews", pr };
+}
+
+// The repo filter is a per-viewer convenience: kept in the browser if it can be.
+const FILTER_KEY = "marginal:repo";
+function loadFilter(): string | null {
+  try {
+    return localStorage.getItem(FILTER_KEY);
+  } catch {
+    return null;
+  }
+}
+function saveFilter(repo: string | null) {
+  try {
+    if (repo) localStorage.setItem(FILTER_KEY, repo);
+    else localStorage.removeItem(FILTER_KEY);
+  } catch {
+    /* not kept; still applies for this visit */
+  }
 }
 
 export function App() {
   const [route, setRoute] = useState(() => parse(location.hash));
   const [help, setHelp] = useState(false);
   const pendingG = useRef(false);
+  const [repos, setRepos] = useState<string[]>([]);
+  const [reposError, setReposError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<string | null>(loadFilter);
+
+  useEffect(() => {
+    fetchRepos()
+      .then(({ repos }) => {
+        setServedRepos(repos);
+        setRepos(repos);
+        setFilter((f) => (f && repos.includes(f) ? f : null)); // a repo no longer served
+      })
+      .catch((e) => {
+        setReposError((e as Error).message);
+        // Stop filtering by what the header can't show, for this visit only: the
+        // saved choice stays for when the list loads again.
+        setFilter(null);
+      });
+  }, []);
+  const choose = (repo: string | null) => {
+    setFilter(repo);
+    saveFilter(repo);
+  };
 
   useEffect(() => {
     const onHash = () => setRoute(parse(location.hash));
@@ -34,8 +78,8 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const go = useCallback((section: Section, pr: number | null = null) => {
-    const hash = section === "reviews" ? (pr ? `#reviews/${pr}` : "#reviews") : `#${section}`;
+  const go = useCallback((section: Section, pr: Selection | null = null) => {
+    const hash = section === "reviews" ? (pr ? `#reviews/${pr.repo}/${pr.number}` : "#reviews") : `#${section}`;
     history.replaceState(null, "", hash);
     setRoute({ section, pr });
   }, []);
@@ -82,6 +126,21 @@ export function App() {
           ))}
         </nav>
         <span className="sync">
+          {repos.length > 1 ? (
+            <label className="repo-filter">
+              <span className="meta">repo</span>
+              <select value={filter ?? ""} onChange={(e) => choose(e.target.value || null)} aria-label="Show one repository">
+                <option value="">all {repos.length}</option>
+                {repos.map((r) => (
+                  <option key={r} value={r}>
+                    {repoName(r)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            repos[0] && <span className="meta">{repos[0]}</span>
+          )}
           <button className="link" onClick={() => setHelp((h) => !h)} aria-label="Keyboard shortcuts">
             keys <kbd>?</kbd>
           </button>
@@ -89,10 +148,20 @@ export function App() {
       </header>
 
       {help && <Help onClose={() => setHelp(false)} />}
-      {route.section === "reviews" && <Reviews selected={route.pr} onSelect={(n) => go("reviews", n)} />}
-      {route.section === "knowledge" && <Knowledge />}
-      {route.section === "quality" && <Quality />}
-      {route.section === "cost" && <Cost />}
+      {route.section === "reviews" && (
+        <Reviews filter={filter} repos={repos} selected={route.pr} onSelect={(s) => go("reviews", s)} />
+      )}
+      {/* Knowledge is one repo's knowledge PR: the filtered one, else the first. */}
+      {route.section === "knowledge" && repos.length === 0 && (
+        <p className={reposError ? "banner" : "empty"}>
+          {reposError ? `Couldn't list the repositories: ${reposError}` : "Reading the repositories…"}
+        </p>
+      )}
+      {route.section === "knowledge" && repos.length > 0 && (
+        <Knowledge key={filter ?? repos[0]} repo={filter ?? repos[0]} repos={repos} onRepo={choose} />
+      )}
+      {route.section === "quality" && <Quality filter={filter} />}
+      {route.section === "cost" && <Cost filter={filter} />}
     </div>
   );
 }
