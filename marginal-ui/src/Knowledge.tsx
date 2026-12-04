@@ -24,7 +24,7 @@ function saveKept(key: string, kept: Set<string>) {
   }
 }
 
-export function Knowledge() {
+export function Knowledge(props: { repo: string; repos: string[]; onRepo: (repo: string) => void }) {
   const [data, setData] = useState<Proposals | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [syncedAt, setSyncedAt] = useState<Date | null>(null);
@@ -39,7 +39,7 @@ export function Knowledge() {
   const load = useCallback(async (refresh = false) => {
     setBusy(true);
     try {
-      setData(await fetchProposals(refresh));
+      setData(await fetchProposals(props.repo, refresh));
       setError(null);
       setSyncedAt(new Date());
     } catch (e) {
@@ -47,7 +47,7 @@ export function Knowledge() {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [props.repo]);
 
   useEffect(() => {
     load();
@@ -112,7 +112,7 @@ export function Knowledge() {
     setConfirming(false);
     setBusy(true);
     try {
-      await rejectClaim(current.path, view === "proposals" ? "reject" : "remove");
+      await rejectClaim(props.repo, current.path, view === "proposals" ? "reject" : "remove");
       setStatus(
         view === "proposals"
           ? current.change === "edit"
@@ -132,7 +132,7 @@ export function Knowledge() {
     if (!current || draft === null) return;
     setBusy(true);
     try {
-      await editClaim(current.path, draft);
+      await editClaim(props.repo, current.path, draft);
       setStatus(`Edit to ${current.id} committed to ${where}.`);
       setDraft(null);
       await load(true);
@@ -213,6 +213,18 @@ export function Knowledge() {
               </>
             ) : null}
           </span>
+        )}
+        {props.repos.length > 1 && (
+          <label className="repo-filter">
+            <span className="meta">knowledge of</span>
+            <select value={props.repo} onChange={(e) => props.onRepo(e.target.value)} aria-label="Repository">
+              {props.repos.map((r) => (
+                <option key={r} value={r}>
+                  {r.split("/").pop()}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         <span className="sync">
           {syncedAt && <>read {syncedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</>}

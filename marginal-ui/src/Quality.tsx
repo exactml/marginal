@@ -70,9 +70,13 @@ function byModel(prs: ReviewedPR[], findings: Finding[], perEffort = false): Mod
     .sort((a, b) => (b.key ? 1 : 0) - (a.key ? 1 : 0) || b.posted - a.posted);
 }
 
-export function Quality() {
+export function Quality(props: { filter: string | null }) {
   const { data, error, sync } = useOutcomes();
-  const prs = useMemo(() => data?.prs ?? [], [data]);
+  // Reviewed PRs of the chosen repo (all repos without a filter).
+  const prs = useMemo(
+    () => (data?.prs ?? []).filter((p) => p.reviewed && (!props.filter || p.repo === props.filter)),
+    [data, props.filter],
+  );
   const findings = useMemo(() => prs.flatMap((p) => p.findings), [prs]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (k: string) =>

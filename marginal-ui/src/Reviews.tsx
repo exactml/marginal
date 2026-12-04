@@ -16,38 +16,59 @@ const shortDay = (value: string) =>
 const time = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 
+export interface Selection {
+  repo: string;
+  number: number;
+}
+const keyOf = (pr: { repo: string; number: number }) => `${pr.repo}#${pr.number}`;
+export const repoName = (repo: string) => repo.split("/").pop() ?? repo;
+
 // One PR's reviews: every round marginal ran on it, and what happened to each
-// finding.
-export function Reviews(props: { selected: number | null; onSelect: (n: number) => void }) {
+// finding. The list shows reviewed PRs; search also finds ones marginal didn't
+// review, by number or title.
+export function Reviews(props: {
+  filter: string | null;
+  repos: string[];
+  selected: Selection | null;
+  onSelect: (s: Selection) => void;
+}) {
   const { data, error, sync } = useOutcomes();
   const [query, setQuery] = useState("");
   const [lookedUp, setLookedUp] = useState<ReviewedPR | null>(null);
   const [lookup, setLookup] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
-  const prs = useMemo(() => data?.prs ?? [], [data]);
-  const shown = useMemo(() => {
-    const q = query.trim().replace(/^#/, "").toLowerCase();
-    if (!q) return prs;
-    return prs.filter((p) => String(p.number).startsWith(q) || p.title.toLowerCase().includes(q));
-  }, [prs, query]);
+  const inRepo = useMemo(
+    () => (data?.prs ?? []).filter((p) => !props.filter || p.repo === props.filter),
+    [data, props.filter],
+  );
+  const reviewed = useMemo(() => inRepo.filter((p) => p.reviewed), [inRepo]);
+  const q = query.trim().replace(/^#/, "").toLowerCase();
+  const shown = useMemo(
+    () =>
+      q
+        ? inRepo.filter((p) => String(p.number).startsWith(q) || (p.title ?? "").toLowerCase().includes(q))
+        : reviewed,
+    [inRepo, reviewed, q],
+  );
+  const sel = props.selected;
   const current =
-    prs.find((p) => p.number === props.selected) ??
-    (lookedUp && lookedUp.number === props.selected ? lookedUp : undefined) ??
-    (props.selected === null ? shown[0] : undefined);
+    (sel && inRepo.find((p) => p.repo === sel.repo && p.number === sel.number)) ||
+    (sel && lookedUp && keyOf(lookedUp) === keyOf(sel) ? lookedUp : undefined) ||
+    (sel === null ? shown[0] : undefined);
 
-  // Each selected number is looked up once, whatever happened to the last one.
-  const tried = useRef<number | null>(null);
+  // Each selection is looked up once, whatever happened to the last one.
+  const tried = useRef<string | null>(null);
 
-  // A link or a search to a PR outside the window: ask the server, which reads
-  // it from GitHub once (throttled) and caches it.
-  const open = async (number: number) => {
-    tried.current = number; // the route change below must not look it up again
-    props.onSelect(number);
-    if (prs.some((p) => p.number === number)) return;
-    setLookup(`Looking up #${number} on GitHub…`);
+  // A PR outside the window: ask the server, which reads it from GitHub once
+  // (throttled) and caches it.
+  const open = async (target: Selection) => {
+    tried.current = keyOf(target); // the route change below must not look it up again
+    props.onSelect(target);
+    if (inRepo.some((p) => keyOf(p) === keyOf(target))) return;
+    setLookup(`Looking up ${repoName(target.repo)} #${target.number} on GitHub…`);
     try {
-      setLookedUp(await fetchSession(number));
+      setLookedUp(await fetchSession(target.repo, target.number));
       setLookup(null);
     } catch (e) {
       setLookedUp(null);
@@ -56,14 +77,13 @@ export function Reviews(props: { selected: number | null; onSelect: (n: number) 
   };
 
   useEffect(() => {
-    if (props.selected === null || !data || current || tried.current === props.selected) return;
-    tried.current = props.selected;
-    open(props.selected);
+    if (!sel || !data || current || tried.current === keyOf(sel)) return;
+    open(sel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.selected, data]);
-  const select = (number: number) => {
+  }, [sel?.repo, sel?.number, data]);
+  const select = (pr: ReviewedPR) => {
     setLookup(null);
-    props.onSelect(number);
+    props.onSelect({ repo: pr.repo, number: pr.number });
   };
 
   useEffect(() => {
@@ -76,7 +96,7 @@ export function Reviews(props: { selected: number | null; onSelect: (n: number) 
       const i = current ? shown.indexOf(current) : -1;
       const go = (step: number) => {
         const next = shown[Math.max(0, Math.min(shown.length - 1, i + step))];
-        if (next) select(next.number);
+        if (next) select(next);
       };
       const actions: Record<string, () => void> = {
         j: () => go(1),
@@ -95,18 +115,25 @@ export function Reviews(props: { selected: number | null; onSelect: (n: number) 
     return () => window.removeEventListener("keydown", onKey);
   }, [current, shown, props, sync]);
 
+  // Which repo a typed number means: the filter, or the only repo. With several
+  // and no filter, a number already in the window is found by search; an older
+  // one needs the filter to say where to look.
+  const lookupRepo = props.filter ?? (props.repos.length === 1 ? props.repos[0] : null);
+  const number = /^\d+$/.test(q) ? Number(q) : null;
+  const found = number !== null && shown.some((p) => p.number === number);
+
   const onSearch = (event: React.FormEvent) => {
     event.preventDefault();
-    const number = query.trim().replace(/^#/, "");
-    if (/^\d+$/.test(number)) open(Number(number));
-    else if (shown[0]) props.onSelect(shown[0].number);
+    if (number !== null && !found && lookupRepo) open({ repo: lookupRepo, number });
+    else if (shown[0]) select(shown[0]);
   };
 
   return (
     <>
       <div className="subbar">
         <span className="context">
-          last {data?.days ?? "…"} days · {prs.length} PRs reviewed
+          last {data?.days ?? "…"} days · {reviewed.length} PRs reviewed
+          {props.filter ? ` in ${repoName(props.filter)}` : props.repos.length > 1 ? ` across ${props.repos.length} repos` : ""}
         </span>
         <SyncLine data={data} onSync={sync} />
       </div>
@@ -120,23 +147,27 @@ export function Reviews(props: { selected: number | null; onSelect: (n: number) 
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="PR number or title"
-              aria-label="Find a reviewed PR by number or title"
+              aria-label="Find a PR by number or title"
               spellCheck={false}
             />
             <kbd>/</kbd>
           </form>
           {lookup && <p className="lookup">{lookup}</p>}
-          {query && /^#?\d+$/.test(query.trim()) && !shown.some((p) => `#${p.number}` === `#${query.trim().replace(/^#/, "")}`) && (
-            <p className="lookup meta">Not in the last {data?.days} days: press ↵ to read #{query.trim().replace(/^#/, "")} from GitHub.</p>
+          {number !== null && !found && (
+            <p className="lookup meta">
+              {lookupRepo
+                ? `Not in the last ${data?.days} days: press ↵ to read ${repoName(lookupRepo)} #${number} from GitHub.`
+                : `Not in the last ${data?.days} days: choose a repo above to look up #${number}.`}
+            </p>
           )}
-          {data && !shown.length && !query && (
+          {data && !shown.length && !q && (
             <p className="lookup meta">{data.syncing ? "Reading the PRs marginal reviewed…" : "No reviewed PRs in this window."}</p>
           )}
-          {lookedUp && !prs.includes(lookedUp) && (
-            <Row pr={lookedUp} selected={lookedUp === current} older onSelect={() => select(lookedUp.number)} />
+          {lookedUp && !inRepo.some((p) => keyOf(p) === keyOf(lookedUp)) && (
+            <Row pr={lookedUp} selected={lookedUp === current} older onSelect={() => select(lookedUp)} />
           )}
           {shown.map((p) => (
-            <Row key={p.number} pr={p} selected={p === current} onSelect={() => select(p.number)} />
+            <Row key={keyOf(p)} pr={p} selected={p === current} onSelect={() => select(p)} />
           ))}
         </section>
         {current ? <Detail pr={current} /> : <div className="pane" />}
@@ -159,9 +190,16 @@ function Row(props: { pr: ReviewedPR; selected: boolean; older?: boolean; onSele
       <span className="body">
         <span className="t">{pr.title}</span>
         <span className="meta">
+          <span className="repo-chip">{repoName(pr.repo)}</span>
           {props.older ? "older · " : ""}
-          {pr.state} · {pr.reviews} round{pr.reviews === 1 ? "" : "s"} · {n} finding{n === 1 ? "" : "s"}
-          {counts.open > 0 && <> · {counts.open} open</>}
+          {pr.reviewed ? (
+            <>
+              {pr.state} · {pr.reviews} round{pr.reviews === 1 ? "" : "s"} · {n} finding{n === 1 ? "" : "s"}
+              {counts.open > 0 && <> · {counts.open} open</>}
+            </>
+          ) : (
+            <>{pr.state} · not reviewed</>
+          )}
         </span>
         {n > 0 && (
           <span className="strip thin" aria-hidden>
@@ -180,11 +218,27 @@ function Row(props: { pr: ReviewedPR; selected: boolean; older?: boolean; onSele
 }
 
 function Detail({ pr }: { pr: ReviewedPR }) {
+  if (!pr.reviewed)
+    return (
+      <article className="pane">
+        <div className="meta">
+          <span className="repo-chip">{pr.repo}</span>
+          <a href={pr.url} target="_blank" rel="noreferrer">
+            #{pr.number}
+          </a>{" "}
+          · {pr.state}
+          {pr.author && <> · by {pr.author}</>} · opened {day(pr.created_at)}
+        </div>
+        <h1 className="statement">{pr.title}</h1>
+        <p className="hint">marginal didn't review this pull request: there are no rounds or findings to show.</p>
+      </article>
+    );
   const findings = [...pr.findings].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   const quiet = [...pr.runs].reverse().findIndex((r) => r.posted);
   return (
     <article className="pane">
       <div className="meta">
+        <span className="repo-chip">{pr.repo}</span>
         <a href={pr.url} target="_blank" rel="noreferrer">
           #{pr.number}
         </a>{" "}

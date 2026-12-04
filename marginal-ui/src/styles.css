@@ -327,3 +327,9 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .share span { font: 600 11px/16px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .share .in { color: #fff; }
 .share .out { position: absolute; top: 0; color: var(--ink-2); font-weight: 500; }
+
+/* Repositories: a label on each PR, a filter for every section */
+.repo-chip { display: inline-block; margin-right: 8px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 3px; font: 11px/16px var(--mono); color: var(--ink-2); background: var(--paper); }
+.repo-filter { display: inline-flex; align-items: center; gap: 6px; }
+.repo-filter select { font: 12px var(--mono); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; padding: 2px 6px; }
+.repo-filter select:focus-visible { outline: 2px solid var(--pen); outline-offset: 1px; }

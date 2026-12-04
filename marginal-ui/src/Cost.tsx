@@ -110,9 +110,13 @@ const METRICS: { id: Metric; label: string }[] = [
 const valueOf = (u: Usage | undefined, metric: Metric) =>
   !u ? 0 : metric === "usd" ? u.usd ?? 0 : metric === "calls" ? u.calls : u.input + u.cacheRead + u.cacheWrite + u.output;
 
-export function Cost() {
+export function Cost(props: { filter: string | null }) {
   const { data, error, sync } = useOutcomes();
-  const prs = useMemo(() => data?.prs ?? [], [data]);
+  // Reviewed PRs of the chosen repo (all repos without a filter).
+  const prs = useMemo(
+    () => (data?.prs ?? []).filter((p) => p.reviewed && (!props.filter || p.repo === props.filter)),
+    [data, props.filter],
+  );
   const { days, models, byEffort } = useMemo(() => collect(prs), [prs]);
   const [hover, setHover] = useState<string | null>(null);
   const [metric, setMetric] = useState<Metric>("usd");
@@ -227,16 +231,13 @@ export function Cost() {
                   <line x1="0" x2={Math.max(series.length * SLOT, SLOT)} y1={BASE} y2={BASE} className="axis" />
                   {series.map((date, i) => {
                     let y = BASE;
-                    const day = days.get(date);
-                    // Room for every model's minimum slice, so the busiest day never overflows.
-                    const room = Math.max(40, BASE - 8 - MIN_SEGMENT * keys.length);
+                    const heights = stack(days.get(date), keys, metric, (dayValue(date) / max) * (BASE - 8));
                     return (
                       <g key={date} onMouseEnter={() => setHover(date)}>
                         <rect x={i * SLOT} y="0" width={SLOT} height={CHART_H} className="hit" />
                         {keys.map((k) => {
-                          const value = valueOf(day?.get(k), metric);
-                          if (!value) return null;
-                          const h = Math.max(MIN_SEGMENT, (value / max) * room);
+                          const h = heights.get(k);
+                          if (!h) return null;
                           y -= h;
                           const x = i * SLOT + (SLOT - BAR) / 2;
                           const [provider, ...model] = k.split(":");
@@ -372,4 +373,20 @@ function Share({ part, color, faint = false }: { part: number; color: string; fa
       )}
     </div>
   );
+}
+
+// Each model's slice of one day's bar. The bar's total is the day's share of
+// the busiest day, the same in spend, calls or tokens; a model that used
+// anything gets at least MIN_SEGMENT, taken from the largest slice, so slivers
+// never make one measure's bar taller than another's.
+function stack(day: Map<string, Usage> | undefined, keys: string[], metric: Metric, total: number): Map<string, number> {
+  const values = keys.map((k) => [k, valueOf(day?.get(k), metric)] as const).filter(([, v]) => v > 0);
+  const sum = values.reduce((n, [, v]) => n + v, 0);
+  const heights = new Map(values.map(([k, v]) => [k, Math.max(MIN_SEGMENT, (v / sum) * total)]));
+  const extra = [...heights.values()].reduce((n, h) => n + h, 0) - total;
+  if (extra > 0 && heights.size) {
+    const [largest] = [...heights.entries()].sort((a, b) => b[1] - a[1])[0];
+    heights.set(largest, Math.max(MIN_SEGMENT, heights.get(largest)! - extra));
+  }
+  return heights;
 }

@@ -52,8 +52,12 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export const fetchProposals = (refresh = false) =>
-  call<Proposals>(`/api/proposals${refresh ? "?refresh=1" : ""}`);
+const q = (repo: string) => `repo=${encodeURIComponent(repo)}`;
+
+export const fetchRepos = () => call<{ repos: string[] }>("/api/repos");
+
+export const fetchProposals = (repo: string, refresh = false) =>
+  call<Proposals>(`/api/proposals?${q(repo)}${refresh ? "&refresh=1" : ""}`);
 
 // The header marks a write as coming from this page; another site's page
 // can't send it without a CORS preflight the server never allows.
@@ -66,9 +70,10 @@ const write = (url: string, body: object) =>
 
 // "reject" a proposed claim (an edit to an accepted one puts its text back), or
 // "remove" an accepted one; both go into the knowledge PR.
-export const rejectClaim = (path: string, intent: "reject" | "remove") =>
-  write("/api/claims/reject", { path, intent });
-export const editClaim = (path: string, text: string) => write("/api/claims/edit", { path, text });
+export const rejectClaim = (repo: string, path: string, intent: "reject" | "remove") =>
+  write("/api/claims/reject", { repo, path, intent });
+export const editClaim = (repo: string, path: string, text: string) =>
+  write("/api/claims/edit", { repo, path, text });
 
 // Outcomes: each PR marginal reviewed, from `marginal ui`'s synced cache
 // (marginal/ui/outcomes.py).
@@ -98,6 +103,9 @@ export interface Round {
 }
 
 export interface ReviewedPR {
+  repo: string;
+  // False for a PR marginal didn't review: kept so search can find it.
+  reviewed: boolean;
   number: number;
   title: string;
   url: string;
@@ -116,7 +124,7 @@ export interface ReviewedPR {
 }
 
 export interface Outcomes {
-  repo: string;
+  repos: string[];
   days: number;
   synced_at: string | null;
   syncing: { done: number; total: number | null } | null;
@@ -129,4 +137,5 @@ export const syncOutcomes = () => write("/api/outcomes/sync", {});
 
 // One PR by number: from the cache, or read from GitHub (throttled) when it's
 // outside the synced window.
-export const fetchSession = (number: number) => call<ReviewedPR>(`/api/sessions/${number}`);
+export const fetchSession = (repo: string, number: number) =>
+  call<ReviewedPR>(`/api/sessions/${number}?${q(repo)}`);
