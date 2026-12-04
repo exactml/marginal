@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: Ollama models are priced $0 by default in marginal; price can be set by
+  models.<role>.price.
+about: changelog.d/350.improvement.md
+source: changelog.d/350.improvement.md:1
+pr: 350
+author: exactml
