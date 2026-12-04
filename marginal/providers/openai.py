@@ -12,6 +12,13 @@ from marginal.providers.credentials import require_env
 from marginal.providers.errors import ProviderResponseError
 
 
+def _strict_schema(schema: type[BaseModel]) -> dict:
+    """`schema` as OpenAI's strict mode accepts it: every property in
+    `required`, a field with a default made nullable. The SDK's public
+    `pydantic_function_tool` does this conversion."""
+    return openai.pydantic_function_tool(schema)["function"]["parameters"]
+
+
 class OpenAIProvider(ModelProvider):
     """`ModelProvider` for a single OpenAI (or Codex) model."""
 
@@ -62,7 +69,7 @@ class OpenAIProvider(ModelProvider):
                         "type": "json_schema",
                         "json_schema": {
                             "name": schema.__name__,
-                            "schema": schema.model_json_schema(),
+                            "schema": _strict_schema(schema),
                             "strict": True,
                         },
                     },
