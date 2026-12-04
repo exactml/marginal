@@ -274,9 +274,23 @@ def test_a_local_model_is_not_flagged_or_compared(repo, tmp_path, capsys):
     main(["doctor"])
 
     out = capsys.readouterr().out
-    assert "ollama / qwen2.5-coder:7b, low effort (price unknown)" in out
+    assert "ollama / qwen2.5-coder:7b, low effort ($0 in / $0 out per million tokens)" in out
     assert "isn't a ollama model" not in out and "costs more" not in out
     assert "- review.levels.light.effort is set, but the ollama provider ignores it" in out
+
+
+def test_a_priced_local_model_is_compared(repo, tmp_path, capsys):
+    _write_config(
+        tmp_path,
+        _levels(
+            light="mac",
+            extra="  mac: {provider: ollama, model: qwen3, price: {input: 50, output: 50}}\n",
+        ),
+    )
+
+    main(["doctor"])
+
+    assert "costs more" in capsys.readouterr().out
 
 
 def _ollama_config(tmp_path, model="qwen3", base_url=None):

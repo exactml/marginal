@@ -253,4 +253,6 @@ def label(key: str) -> str:
 
 
 def money(usd: float) -> str:
+    if usd == 0:
+        return "$0"
     return f"${usd:,.2f}" if usd >= 0.1 else f"${usd:.4f}"

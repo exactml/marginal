@@ -19,9 +19,15 @@ def test_price_for_reads_list_prices():
 
 
 def test_unlisted_models_have_no_price():
-    assert price_for(spec("ollama", "llama3")) is None
     assert price_for(spec("anthropic", "claude-unknown")) is None
-    assert call_cost(spec("ollama", "llama3"), tokens(input_tokens=10)) is None
+    assert call_cost(spec("anthropic", "claude-unknown"), tokens(output_tokens=10)) is None
+
+
+def test_an_ollama_model_costs_nothing_unless_priced():
+    assert price_for(spec("ollama", "llama3")) == ModelPrice(0, 0)
+    assert call_cost(spec("ollama", "llama3"), tokens(output_tokens=100_000)) == 0.0
+    # Unknown token counts stay unknown, never $0.
+    assert call_cost(spec("ollama", "llama3"), {"input_tokens": None, "output_tokens": 5}) is None
 
 
 def test_each_kind_of_token_is_priced_at_its_own_rate():
