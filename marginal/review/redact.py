@@ -74,16 +74,16 @@ def redact_secrets(text: str) -> str:
 
 
 def redact_patches(files: list[dict[str, object]]) -> list[dict[str, object]]:
-    """`files` with each `patch` run through `redact_secrets` -- once per run."""
-    return [{**file, "patch": redact_secrets(str(file.get("patch", "")))} for file in files]
+    """`files` with each `patch` run through `redact_secrets` -- once per run.
+    A file whose patch changed also gets `redacted: True`."""
+    redacted = []
+    for file in files:
+        patch = str(file.get("patch", ""))
+        clean = redact_secrets(patch)
+        redacted.append({**file, "patch": clean} | ({"redacted": True} if clean != patch else {}))
+    return redacted
 
 
-def redacted_filenames(
-    files: list[dict[str, object]], redacted: list[dict[str, object]]
-) -> list[str]:
+def redacted_filenames(redacted: list[dict[str, object]]) -> list[str]:
     """Filenames whose patch `redact_patches` changed, i.e. masked a likely secret."""
-    return [
-        str(file["filename"])
-        for file, clean in zip(files, redacted, strict=True)
-        if clean["patch"] != str(file.get("patch", ""))
-    ]
+    return [str(clean["filename"]) for clean in redacted if clean.get("redacted")]

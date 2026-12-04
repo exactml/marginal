@@ -56,6 +56,15 @@ KNOWLEDGE_INSTRUCTIONS = load_prompt("knowledge").format(max_knowledge=MAX_KNOWL
 
 RECHECK_INSTRUCTIONS = load_prompt("recheck")
 
+# Only when redaction changed the diff: a `[REDACTED]` the author wrote stays theirs.
+REDACTION_NOTE = (
+    "Some values in the diff below were replaced with `[REDACTED]` by marginal before "
+    "you saw it, because they looked like secrets: the author's file has a real-looking "
+    "value there. Don't flag the placeholder, an example that now reads as a no-op, or a "
+    "line that looks unchanged because of it, and never quote `[REDACTED]` as the code's "
+    "content."
+)
+
 
 class PromptOverBudget(Exception):
     """The built prompt's estimated size exceeds `review.max_prompt_tokens`."""
@@ -119,6 +128,8 @@ def build_finding_prompt(
         sections.append(build_replies_section(replies))
     if dependencies:
         sections.append(dependencies)
+    if any(file.get("redacted") for file in files):
+        sections.append(REDACTION_NOTE)
     sections.append(diff)
     return "\n\n".join(sections)
 
