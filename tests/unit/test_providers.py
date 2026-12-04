@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock
 import anthropic
 import openai
 import pytest
-from openai.lib._pydantic import to_strict_json_schema
 from pydantic import BaseModel, Field
 
 from marginal.config import ModelSpec
@@ -22,7 +21,7 @@ from marginal.providers.anthropic import AnthropicProvider, _strict_input_schema
 from marginal.providers.base import record_usage, reset_usage, usage
 from marginal.providers.credentials import require_env
 from marginal.providers.ollama import OllamaProvider
-from marginal.providers.openai import OpenAIProvider
+from marginal.providers.openai import OpenAIProvider, _strict_schema
 from marginal.review.schema import FindingsResponse, RecheckResponse
 
 
@@ -730,7 +729,7 @@ async def test_ollama_generate_structured_sends_a_json_schema_response_format():
     assert kwargs["model"] == "qwen2.5-coder"
     # Ollama maps `json_schema.schema` onto its own grammar-constrained `format`.
     assert kwargs["response_format"]["type"] == "json_schema"
-    assert kwargs["response_format"]["json_schema"]["schema"] == to_strict_json_schema(Verdict)
+    assert kwargs["response_format"]["json_schema"]["schema"] == _strict_schema(Verdict)
 
 
 async def test_ollama_errors_name_the_ollama_provider():

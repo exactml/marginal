@@ -5,12 +5,18 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 import openai
-from openai.lib._pydantic import to_strict_json_schema
 from pydantic import BaseModel
 
 from marginal.providers.base import ModelProvider, retry_once_on_validation_error
 from marginal.providers.credentials import require_env
 from marginal.providers.errors import ProviderResponseError
+
+
+def _strict_schema(schema: type[BaseModel]) -> dict:
+    """`schema` as OpenAI's strict mode accepts it: every property in
+    `required`, a field with a default made nullable. The SDK's public
+    `pydantic_function_tool` does this conversion."""
+    return openai.pydantic_function_tool(schema)["function"]["parameters"]
 
 
 class OpenAIProvider(ModelProvider):
@@ -63,9 +69,7 @@ class OpenAIProvider(ModelProvider):
                         "type": "json_schema",
                         "json_schema": {
                             "name": schema.__name__,
-                            # Strict mode needs every property in `required`; the SDK's own
-                            # `parse()` adapts a Pydantic schema the same way.
-                            "schema": to_strict_json_schema(schema),
+                            "schema": _strict_schema(schema),
                             "strict": True,
                         },
                     },
