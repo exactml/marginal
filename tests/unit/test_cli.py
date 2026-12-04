@@ -110,7 +110,7 @@ def test_init_config_explains_models_and_levels_but_leaves_them_off(tmp_path):
     assert config["review"]["levels"] == {"light": None, "deep": None}
     assert config["models"] == {}
     assert "# Review levels, off while both are null" in text
-    assert "#   light_reviewer  optional" in text
+    assert "#   scout     optional" in text
 
 
 def test_init_levels_example_is_a_valid_config_once_uncommented(tmp_path):
@@ -122,13 +122,13 @@ def test_init_levels_example_is_a_valid_config_once_uncommented(tmp_path):
     yaml_text = (
         "models:\n"
         "  reviewer: {provider: anthropic, model: claude-opus-5-5}\n"
-        "  light_reviewer: {provider: anthropic, model: claude-haiku-5-5}\n"
+        "  scout: {provider: anthropic, model: claude-haiku-5-5}\n"
         "review:\n  levels:\n" + "\n".join(example) + "\n"
     )
 
     levels = parse_config(yaml_text, "config.yaml").review.levels
 
-    assert levels.light is not None and levels.light.model == "light_reviewer"
+    assert levels.light is not None and levels.light.model == "scout"
     assert levels.deep is not None and len(levels.deep.rules) == 2
 
 

@@ -140,8 +140,8 @@ LEVELS_HELP = """\
   # rule matches stays on models.reviewer (the "standard" level).
   # To turn one on, add its model under `models` and replace null, e.g.:
   #   light:
-  #     model: light_reviewer     # a role under models
-  #     effort: low               # low|medium|high|xhigh|max; Anthropic only
+  #     model: scout              # a role under models
+  #     effort: low               # low|medium|high|xhigh|max; Anthropic and OpenAI
   #     rules:                    # ANY rule matches -> light
   #       - paths: ["docs/*", "*.md", "*.rst"]
   #       - paths: ["tests/*", "*_test.*", "test_*.*"]
@@ -157,12 +157,13 @@ LEVELS_HELP = """\
 
 MODELS_HELP = """\
 # The models marginal calls, by role. marginal never picks one for you.
-#   reviewer        required: reviews every file no level rule takes
-#   light_reviewer  optional: a cheaper model for review.levels.light
-#   deep_reviewer   optional: a stronger model for review.levels.deep
+#   reviewer  required: reviews every file no level rule takes
+#   scout     optional: a cheaper model for review.levels.light
+#   auditor   optional: a stronger model for review.levels.deep
+# Any role name other than reviewer is yours to choose.
 # e.g.:
 #   reviewer: {provider: anthropic, model: <model id>}  # or: openai, ollama, claude-code
-#   light_reviewer: {provider: anthropic, model: <a cheaper model id>}
+#   scout: {provider: anthropic, model: <a cheaper model id>}
 # A model's cost uses its list price; to override it (USD per million tokens):
 #   reviewer: {provider: openai, model: <model id>, price: {input: 1.25, output: 10}}
 """
