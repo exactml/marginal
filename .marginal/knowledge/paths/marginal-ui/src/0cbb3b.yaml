@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: The repo filter is a per-viewer convenience kept in the browser's localStorage,
+  not on the server.
+about: marginal-ui/src/App.tsx
+source: marginal-ui/src/App.tsx:30
+pr: 345
+author: exactml
