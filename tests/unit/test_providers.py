@@ -544,6 +544,39 @@ async def test_openai_generate_structured_sends_no_effort_unless_asked():
     assert "reasoning_effort" not in kwargs
 
 
+def _rejected(message: str) -> Exception:
+    error = _sdk_error(openai.APIError, message)
+    error.status_code = 400
+    return error
+
+
+async def test_openai_runs_a_model_without_reasoning_at_its_default_effort():
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
+    client.chat.completions.create.side_effect = [
+        _rejected("Unsupported parameter: 'reasoning_effort' is not supported with this model."),
+        _openai_content_response('{"approved": true, "reason": "ok"}'),
+    ]
+
+    result = await OpenAIProvider("gpt-4o", client=client).generate_structured(
+        "review this", Verdict, effort="low"
+    )
+
+    assert result == Verdict(approved=True, reason="ok")
+    first, second = client.chat.completions.create.call_args_list
+    assert first.kwargs["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in second.kwargs
+
+
+async def test_openai_raises_any_other_bad_request():
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
+    client.chat.completions.create.side_effect = _rejected("Invalid schema for response_format")
+
+    with pytest.raises(ProviderAPIError):
+        await _openai_provider(client).generate_structured("review this", Verdict, effort="low")
+
+    assert client.chat.completions.create.call_count == 1
+
+
 async def test_ollama_generate_structured_ignores_effort():
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
     client.chat.completions.create.return_value = _openai_content_response(

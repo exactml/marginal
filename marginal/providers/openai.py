@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from marginal.providers.base import ModelProvider, retry_once_on_validation_error
 from marginal.providers.credentials import require_env
-from marginal.providers.errors import ProviderResponseError
+from marginal.providers.errors import ProviderAPIError, ProviderResponseError
 
 
 def _strict_schema(schema: type[BaseModel]) -> dict:
@@ -88,7 +88,16 @@ class OpenAIProvider(ModelProvider):
                 )
             return schema.model_validate_json(content)
 
-        return await retry_once_on_validation_error(self._name, attempt)
+        try:
+            return await retry_once_on_validation_error(self._name, attempt)
+        except ProviderAPIError as exc:
+            rejected = exc.status == 400 and "reasoning_effort" in exc.message
+            if not rejected or "reasoning_effort" not in kwargs:
+                raise
+            # A model without reasoning, such as gpt-4o, rejects the parameter:
+            # run it at its default rather than fail the call.
+            del kwargs["reasoning_effort"]
+            return await retry_once_on_validation_error(self._name, attempt)
 
     async def stream(self, prompt: str, **kwargs: object) -> AsyncIterator[str]:
         with self._api_errors():
