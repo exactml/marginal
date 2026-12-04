@@ -146,7 +146,7 @@ def test_cost_is_never_guessed():
     usage = {"model": MODEL, "input_tokens": 1_000_000, "output_tokens": 100_000}
 
     assert review_cost(usage) == pytest.approx(6.0)
-    assert review_cost(usage | {"model": "ollama:llama3"}) is None
+    assert review_cost(usage | {"model": "anthropic:claude-unknown"}) is None
     assert review_cost(usage | {"output_tokens": None}) is None
     assert review_cost(None) is None
 

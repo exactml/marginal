@@ -193,7 +193,7 @@ def _level_checks(config: MarginalConfig) -> Iterator[Check]:
                 f"review.levels.{name}.effort is set, but the {spec.provider} provider ignores it",
                 None,
             )
-        if price is None or standard is None:
+        if price is None or standard is None or "ollama" in (spec.provider, reviewer.provider):
             continue  # a local model, or one marginal doesn't know: no price to compare
         if name == "light" and _cost(price) > _cost(standard):
             yield (

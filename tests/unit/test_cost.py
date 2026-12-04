@@ -138,7 +138,7 @@ def test_a_run_marker_quoted_in_a_finding_is_not_a_round():
 def test_a_model_name_with_a_colon_keeps_it():
     totals = run_totals([call(LOCAL, "low", input_tokens=10)])
 
-    assert "- ollama / qwen3:8b, low effort: price unknown (1 call)" in cost_lines(totals)
+    assert "- ollama / qwen3:8b, low effort: $0 (1 call)" in cost_lines(totals)
 
 
 def test_a_claude_code_model_is_noted_as_a_subscription():
