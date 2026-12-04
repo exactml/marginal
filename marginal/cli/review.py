@@ -648,21 +648,28 @@ def _why_sources(
                     github.list_pull_request_commits(int(str(number))) if number is not None else []
                 )
             ),
-            "issue": lambda: "\n\n".join(
-                f"#{n} {issue.get('title') or ''}\n{issue.get('body') or ''}"
-                for n in linked_issues(body)
-                for issue in [github.get_issue(n)]
-            ),
         }
+        # One read each, so an issue that's gone doesn't cost the ones that aren't.
+        for n in linked_issues(body):
+            reads[f"issue #{n}"] = lambda n=n: _issue_text(n, github.get_issue(n))
+    issues = []
     for name, read in reads.items():
         try:
-            sources[name] = read()
+            if name.startswith("issue"):
+                issues.append(read())
+            else:
+                sources[name] = read()
         except GitHubError as exc:
             print(
                 f"marginal review: warning: couldn't read the {name} for knowledge: {exc}",
                 file=sys.stderr,
             )
+    sources["issue"] = "\n\n".join(issues)
     return sources
+
+
+def _issue_text(number: int, issue: dict[str, object]) -> str:
+    return f"#{number} {issue.get('title') or ''}\n{issue.get('body') or ''}"
 
 
 def _review_files(
@@ -1271,7 +1278,7 @@ async def _generate_findings(
     # Release notes go with the deepest call: a bump's callers can be anywhere.
     deepest = calls[0]
 
-    def build(call: LevelCall, dependencies: str) -> str:
+    def build(call: LevelCall, dependencies: str, why: str | None) -> str:
         names = {str(f["filename"]) for f in call.files}
         # The note stays when the notes are dropped, so the model never repeats a check.
         section = "\n\n".join(filter(None, [dependency_note, dependencies]))
@@ -1290,17 +1297,18 @@ async def _generate_findings(
         )
 
     # The budget bounds the whole review, so every level's prompt counts toward it.
-    notes = [dependencies if call is deepest else "" for call in calls]
-    prompts = [build(call, n) for call, n in zip(calls, notes, strict=True)]
+    # What people wrote feeds knowledge only, so one call is enough to see it.
+    prompts = [build(c, dependencies, why) if c is deepest else build(c, "", None) for c in calls]
     estimated_tokens = sum(map(estimate_tokens, prompts))
-    if estimated_tokens > max_prompt_tokens and any(notes):
-        # Release notes are extra context: drop them before giving up the review.
-        prompts = [build(c, "") if n else p for c, n, p in zip(calls, notes, prompts, strict=True)]
+    if estimated_tokens > max_prompt_tokens and (dependencies or why):
+        # Release notes and what people wrote are extra context: drop them
+        # before giving up the review.
+        prompts[0] = build(deepest, "", None)
         estimated_tokens = sum(map(estimate_tokens, prompts))
         if estimated_tokens <= max_prompt_tokens:
             print(
-                "marginal review: left out the bumped dependencies' release notes "
-                "to stay under review.max_prompt_tokens",
+                "marginal review: left out the bumped dependencies' release notes and "
+                "what people wrote about the change to stay under review.max_prompt_tokens",
                 file=sys.stderr,
             )
     if estimated_tokens > max_prompt_tokens:

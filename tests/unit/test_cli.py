@@ -12,12 +12,18 @@ from pydantic import ValidationError
 
 from marginal.cli import main
 from marginal.cli.init import WORKFLOW_TEMPLATE
-from marginal.cli.review import _changed_since_last_review, _post_review, run_review
+from marginal.cli.review import (
+    _changed_since_last_review,
+    _post_review,
+    _why_sources,
+    run_review,
+)
 from marginal.config import MarginalConfig, load_config
 from marginal.config.loader import parse_config
 from marginal.config.schema import ModelSpec, ReviewConfig
 from marginal.context import dependencies as deps
 from marginal.context import graph_and_context
+from marginal.github.client import GitHubClient
 from marginal.github.errors import (
     GitHubAPIError,
     GitHubAuthenticationError,
@@ -5495,6 +5501,57 @@ def test_review_levels_send_each_file_once_to_its_level(
     ]
     assert levels[2]["why"] == {"docs/usage.md": "review.levels.light.rules[0]: paths docs/*"}
     assert levels[1]["why"] == {"src/app.py": "no level rule matched"}
+
+
+def test_what_people_wrote_goes_to_one_level_call_only(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    providers = _providers_by_model(
+        mock_provider, {"claude-opus-5-5": empty, "claude-haiku-5-5": empty}
+    )
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".marginal").mkdir()
+    (tmp_path / ".marginal" / "config.yaml").write_text(
+        LEVELS_CONFIG + "proposals:\n  enabled: true\n"
+    )
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = {
+        **_pull_request(),
+        "number": 42,
+        "body": "Rotate tokens hourly because the auditors asked for it.",
+    }
+    client.list_pull_request_commits.return_value = []
+    client.get_pull_request_files.return_value = ROUTED_FILES
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--format", "json"]) == 0
+
+    prompts = _prompts(providers["claude-opus-5-5"]) + _prompts(providers["claude-haiku-5-5"])
+    assert len(prompts) == 3
+    assert sum("auditors asked for it" in p for p in prompts) == 1
+
+
+def test_a_linked_issue_that_cant_be_read_leaves_the_others():
+    client = MagicMock(spec=GitHubClient)
+    client.list_pull_request_commits.return_value = []
+
+    def issue(number):
+        if number == 99:
+            raise GitHubError("404 Not Found")
+        return {"title": "Free shipping", "body": "Marketing promised it."}
+
+    client.get_issue.side_effect = issue
+    pull_request = {
+        "number": 42,
+        "body": "Closes #99, closes #12",
+        "base": {"sha": "b"},
+        "head": {"sha": "h"},
+    }
+
+    sources = _why_sources(client, pull_request, [])
+
+    assert sources["issue"] == "#12 Free shipping\nMarketing promised it."
+    assert client.get_issue.call_count == 2
 
 
 def test_review_levels_name_what_ran_in_the_summary(
