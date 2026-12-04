@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: Each UI request names its repository via `?repo=` or the JSON body's `repo`,
+  and the first repository the UI was started with is the default.
+about: marginal/ui/server.py
+source: marginal/ui/server.py:41
+pr: 345
+author: exactml
