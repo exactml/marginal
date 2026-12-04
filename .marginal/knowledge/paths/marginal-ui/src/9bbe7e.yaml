@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: OpenAI models show a lettered badge instead of a brand mark, because OpenAI
+  asked for its mark to be removed from simple-icons.
+about: marginal-ui/src/Provider.tsx
+source: marginal-ui/src/Provider.tsx:3
+pr: 344
+author: exactml
