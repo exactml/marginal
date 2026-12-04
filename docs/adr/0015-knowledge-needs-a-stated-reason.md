@@ -22,14 +22,15 @@ anyone reviews them.
 
 What a team can't read off the code is **why**: a customer promise, a past
 incident, a finance rule. That is written in the PR description, the issue
-it closes, commit messages, replies, and comments, and the model was shown
-none of the first three.
+it closes, commit messages and replies, and the model was shown none of
+the first three. A code comment is next to the code, so a reviewer reading
+the file already has it.
 
 ## Decision
 
 1. **A claim is what + why, and the why is quoted.** Each rule or decision
    a review reports carries `why_quote` and `why_from` (`pr_body`,
-   `issue`, `commit`, `reply`, `code_comment`: a comment's text, never code).
+   `issue`, `commit`, `reply`; not code comments).
    It's kept only if `why_quote` is found in the source it names, with no
    model call, and the quote itself is stored as the reason: the model
    can't make one up or reword one.

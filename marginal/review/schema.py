@@ -160,7 +160,7 @@ class Knowledge(BaseModel):
     # The business reason, copied from what a person wrote, and where: without
     # one, it's the code restated, not knowledge (ADR 0015).
     why_quote: str = ""
-    why_from: Literal["pr_body", "issue", "commit", "reply", "code_comment", ""] = ""
+    why_from: Literal["pr_body", "issue", "commit", "reply", ""] = ""
 
 
 class FindingsResponse(BaseModel):

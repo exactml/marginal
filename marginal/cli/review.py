@@ -780,8 +780,7 @@ def _review_files(
         if config.proposals.enabled
         and view.has_quote(k.evidence.file, k.evidence.line, k.evidence.quote)
     ]
-    diff = "\n".join(str(f.get("patch") or "") for f in redacted)
-    knowledge = [k for k in quoted if has_stated_why(k, sources, diff)]
+    knowledge = [k for k in quoted if has_stated_why(k, sources)]
     if len(knowledge) < len(quoted):
         print(
             f"marginal review: left out {len(quoted) - len(knowledge)} rule(s) or "
