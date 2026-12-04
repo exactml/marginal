@@ -10,20 +10,23 @@ review:
   # extra model call: rules come from the diff and the code graph.
   levels:
     deep:                          # checked first
-      model: deep_reviewer
+      model: auditor
       effort: high
       rules:
         # GitHub access, secret redaction, who marginal trusts, the UI's write
-        # guards, and the workflows that run with repository tokens.
+        # guards, provider calls and API keys, the prompts, and the workflows
+        # that run with repository tokens.
         - paths:
             - "marginal/github/*"
             - "marginal/review/redact.py"
             - "marginal/cli/propose.py"
             - "marginal/ui/server.py"
+            - "marginal/providers/*"
+            - "marginal/review/prompts/*"
             - ".github/workflows/*"
         - outside_callers: true    # changes a definition called outside the diff
     light:
-      model: light_reviewer
+      model: scout
       effort: low
       rules:
         - paths: ["docs/*", "*.md", "*.rst", "changelog.d/*"]
@@ -42,10 +45,10 @@ models:
   reviewer:
     provider: openai
     model: gpt-5-mini
-  light_reviewer:
+  scout:
     provider: openai
     model: gpt-5-nano
-  deep_reviewer:
+  auditor:
     provider: anthropic
     model: claude-opus-5-5
 policies: []
