@@ -534,6 +534,8 @@ models:
 
 `ollama` talks to Ollama's OpenAI-compatible API, so any server exposing `/v1/chat/completions` with JSON-schema structured output (vLLM, for example) works the same way. Install it with `pip install 'marginal-review[ollama]'`. Its reviews cost $0; for a server that bills per token, set `models.<role>.price`. The machine running marginal must reach that URL, so in GitHub Actions that usually means a self-hosted runner on the same network.
 
+Ollama cuts a prompt longer than its context window without an error, and its OpenAI-compatible API ignores a per-request `num_ctx`, so a long PR would be reviewed only in part. Set the window on the server, for example `OLLAMA_CONTEXT_LENGTH=32768 ollama serve`, and set `review.max_prompt_tokens` no higher than it, so marginal says a prompt is too long instead of sending it ([#352](https://github.com/exactml/marginal/issues/352) tracks detecting the cut).
+
 ### Your Claude Code subscription (local runs)
 
 On a machine where you've signed in to [Claude Code](https://claude.com/claude-code), `marginal review` can use your subscription instead of an API key:
