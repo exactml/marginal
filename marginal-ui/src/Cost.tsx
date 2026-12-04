@@ -60,16 +60,22 @@ function collect(prs: ReviewedPR[]) {
   return { days, models, byEffort };
 }
 
-// Fixed categorical order (validated against both surfaces): a model keeps its
-// color whatever the window, because slots follow the sorted model names.
-const SLOTS = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
+// A color per model family, fixed, so a model keeps its color whatever else
+// shows up. The five slots follow the validated categorical order (adjacent
+// pairs distinguishable with color blindness, on both surfaces).
+const FAMILIES: [RegExp, string][] = [
+  [/opus/, "var(--series-1)"],
+  [/haiku/, "var(--series-2)"],
+  [/sonnet/, "var(--series-3)"],
+  [/^openai:|gpt|o\d/, "var(--series-4)"],
+];
+const colorOf = (key: string) => FAMILIES.find(([re]) => re.test(key))?.[1] ?? "var(--series-5)";
 // Chart geometry, in px: a slot per day, a bar inside it, a mark inside the bar.
 const SLOT = 40;
 const BAR = 24;
 const MARK = 14;
 const CHART_H = 170;
 const BASE = 160;
-const OTHER = "var(--ink-3)";
 // A model that used anything gets at least a sliver (3px after the 2px gap),
 // so one costing thousands of times less than another still shows.
 const MIN_SEGMENT = 5;
@@ -100,7 +106,7 @@ export function Cost() {
   const fmt = (n: number) => (metric === "usd" ? money(n) : metric === "calls" ? `${n} calls` : `${tokens(n)} tokens`);
 
   const keys = [...models.keys()].sort();
-  const color = (key: string) => (keys.indexOf(key) < SLOTS.length ? SLOTS[keys.indexOf(key)] : OTHER);
+  const color = colorOf;
   const total = empty();
   models.forEach((u) =>
     add(total, {
@@ -200,13 +206,15 @@ export function Cost() {
                   {series.map((date, i) => {
                     let y = BASE;
                     const day = days.get(date);
+                    // Room for every model's minimum slice, so the busiest day never overflows.
+                    const room = BASE - 8 - MIN_SEGMENT * keys.length;
                     return (
                       <g key={date} onMouseEnter={() => setHover(date)}>
                         <rect x={i * SLOT} y="0" width={SLOT} height={CHART_H} className="hit" />
                         {keys.map((k) => {
                           const value = valueOf(day?.get(k), metric);
                           if (!value) return null;
-                          const h = Math.max(MIN_SEGMENT, (value / max) * (BASE - 8));
+                          const h = Math.max(MIN_SEGMENT, (value / max) * room);
                           y -= h;
                           const x = i * SLOT + (SLOT - BAR) / 2;
                           const [provider, ...model] = k.split(":");
