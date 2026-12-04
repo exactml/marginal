@@ -33,6 +33,7 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
 
   # Knowledge proposal (ADR 0011): deterministic, no model call. marginal-action
   # runs `marginal propose` on a merged PR and skips a fork's, whose token can't
