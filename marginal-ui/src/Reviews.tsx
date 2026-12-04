@@ -51,7 +51,8 @@ export function Reviews(props: {
         : reviewed,
     [inRepo, reviewed, q],
   );
-  const sel = props.selected;
+  // A selection outside the filtered repo falls back to that repo's first PR.
+  const sel = props.selected && (!props.filter || props.selected.repo === props.filter) ? props.selected : null;
   const current =
     (sel && inRepo.find((p) => p.repo === sel.repo && p.number === sel.number)) ||
     (sel && lookedUp && keyOf(lookedUp) === keyOf(sel) ? lookedUp : undefined) ||
@@ -124,7 +125,9 @@ export function Reviews(props: {
 
   const onSearch = (event: React.FormEvent) => {
     event.preventDefault();
-    if (number !== null && !found && lookupRepo) open({ repo: lookupRepo, number });
+    const exact = number !== null ? shown.find((p) => p.number === number) : undefined;
+    if (exact) select(exact); // `34` opens #34, not #341 listed above it
+    else if (number !== null && lookupRepo) open({ repo: lookupRepo, number });
     else if (shown[0]) select(shown[0]);
   };
 

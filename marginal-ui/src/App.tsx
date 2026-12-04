@@ -50,6 +50,7 @@ export function App() {
   const [help, setHelp] = useState(false);
   const pendingG = useRef(false);
   const [repos, setRepos] = useState<string[]>([]);
+  const [reposError, setReposError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string | null>(loadFilter);
 
   useEffect(() => {
@@ -58,7 +59,7 @@ export function App() {
         setRepos(repos);
         setFilter((f) => (f && repos.includes(f) ? f : null)); // a repo no longer served
       })
-      .catch(() => setRepos([]));
+      .catch((e) => setReposError((e as Error).message));
   }, []);
   const choose = (repo: string | null) => {
     setFilter(repo);
@@ -145,6 +146,11 @@ export function App() {
         <Reviews filter={filter} repos={repos} selected={route.pr} onSelect={(s) => go("reviews", s)} />
       )}
       {/* Knowledge is one repo's knowledge PR: the filtered one, else the first. */}
+      {route.section === "knowledge" && repos.length === 0 && (
+        <p className={reposError ? "banner" : "empty"}>
+          {reposError ? `Couldn't list the repositories: ${reposError}` : "Reading the repositories…"}
+        </p>
+      )}
       {route.section === "knowledge" && repos.length > 0 && (
         <Knowledge key={filter ?? repos[0]} repo={filter ?? repos[0]} repos={repos} onRepo={choose} />
       )}

@@ -149,8 +149,10 @@ def create_app(
         return JSONResponse({"started": any([sync.start() for sync in outcomes.values()])})
 
     async def get_session(request: Request) -> JSONResponse:
+        if not outcomes:
+            return JSONResponse({"error": "sessions aren't available"}, status_code=404)
         repo = repo_of(request)
-        if not outcomes or repo is None:
+        if repo is None:
             return _unknown_repo()
         number = int(request.path_params["number"])
         try:
