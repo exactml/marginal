@@ -168,12 +168,14 @@ def decisions_from_replies(
 
 
 def knowledge_claims(
-    knowledge: Iterable[tuple[str, str, str, str, int, str, str]],
+    knowledge: Iterable[tuple[str, str, str, str, int, str, str, str]],
     files: Iterable[dict[str, object]],
 ) -> list[ProposedClaim]:
-    """A claim for each `(kind, statement, about, file, line, quote, replaces)` a review
-    reported whose quote is still on a line of `file` in the merged diff: a
-    later push may have removed what the rule or decision rested on.
+    """A claim for each `(kind, statement, about, file, line, quote, replaces, why)`
+    a review reported whose quote is still on a line of `file` in the merged
+    diff (a later push may have removed what the rule or decision rested on),
+    and whose `why` a person wrote: one without is the code restated (ADR 0015),
+    as in a marker posted before reviews checked for one.
 
     The claim is about a path in the PR, so a reviewer can look it up by the
     files a later PR changes: `about` when it names one, else `file`."""
@@ -185,10 +187,10 @@ def knowledge_claims(
     }
     relation = {"rule": Relation.CONSTRAINS, "decision": Relation.DECISION_ABOUT}
     claims = []
-    for kind, statement, about, file, line, quote, replaces in knowledge:
+    for kind, statement, about, file, line, quote, replaces, why in knowledge:
         quote = " ".join(quote.split())
         still_there = bool(quote) and any(quote in text for text in shown.get(file, []))
-        if kind in relation and still_there:
+        if kind in relation and still_there and why.strip():
             path = about if about in shown else file
             claims.append(
                 ProposedClaim(
@@ -196,6 +198,7 @@ def knowledge_claims(
                     relation[kind],
                     path,
                     f"{file}:{line}",
+                    reason=why.strip(),
                     replaces=replaces,
                 )
             )

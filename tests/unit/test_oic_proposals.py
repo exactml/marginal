@@ -197,13 +197,37 @@ def test_replies_that_explain_a_choice_become_decisions():
     assert [c.author for c in claims] == ["ann", "bo"]
 
 
+WHY = "Marketing promised it for the 2026 campaign."
+
+
 def test_review_knowledge_is_kept_only_while_its_quote_is_in_the_merged_diff():
     files = [_file("shop/pricing.py", "@@ -1,1 +1,2 @@\n x = 1\n+if total >= 100:\n")]
     pricing, refund = "shop/pricing.py", "shop/refund.py"
     knowledge = [
-        ("rule", "Orders of 100 or more ship free.", pricing, pricing, 2, "if  total >= 100:", ""),
-        ("decision", "Refunds take 3 days.", refund, refund, 9, "DAYS = 3", ""),
-        ("opinion", "Looks fine.", pricing, pricing, 1, "x = 1", ""),
+        (
+            "rule",
+            "Orders of 100 or more ship free.",
+            pricing,
+            pricing,
+            2,
+            "if  total >= 100:",
+            "",
+            WHY,
+        ),
+        ("decision", "Refunds take 3 days.", refund, refund, 9, "DAYS = 3", "", WHY),
+        ("opinion", "Looks fine.", pricing, pricing, 1, "x = 1", "", WHY),
+        # Quoted, but no reason anyone wrote: the code restated (or a marker from
+        # before reviews asked for one).
+        (
+            "rule",
+            "Totals of 100 or more qualify.",
+            pricing,
+            pricing,
+            2,
+            "if total >= 100:",
+            "",
+            " ",
+        ),
     ]
 
     claims = knowledge_claims(knowledge, files)
@@ -212,12 +236,13 @@ def test_review_knowledge_is_kept_only_while_its_quote_is_in_the_merged_diff():
         ("rule: Orders of 100 or more ship free.", Relation.CONSTRAINS, "shop/pricing.py")
     ]
     assert claims[0].source == "shop/pricing.py:2"
+    assert claims[0].reason == WHY
 
 
 def test_review_knowledge_about_something_not_a_path_points_at_its_evidence_file():
     files = [_file("shop/pricing.py", "@@ -1,1 +1,2 @@\n x = 1\n+if total >= 100:\n")]
     knowledge = [
-        ("rule", "Free shipping.", "pricing logic", "shop/pricing.py", 2, "total >= 100", "")
+        ("rule", "Free shipping.", "pricing logic", "shop/pricing.py", 2, "total >= 100", "", WHY)
     ]
 
     assert _triples(knowledge_claims(knowledge, files)) == [
