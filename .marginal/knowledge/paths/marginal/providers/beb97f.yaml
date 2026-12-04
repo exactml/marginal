@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: The Ollama provider never sends an effort setting, because a local model
+  that can't reason may reject `reasoning_effort`.
+about: marginal/providers/ollama.py
+source: marginal/providers/ollama.py:18
+pr: 351
+author: exactml
