@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: All repositories served by one `marginal ui` share a single lookup throttle,
+  because they all spend the same GitHub token's rate limit.
+about: marginal/cli/ui.py
+source: marginal/cli/ui.py:49
+pr: 345
+author: exactml
