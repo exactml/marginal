@@ -22,8 +22,8 @@ from marginal.providers.pricing import LISTED_PROVIDERS, PRICES_VERSION, ModelPr
 _LOCAL_TIMEOUT = 3
 
 _EFFORTS = ["low", "medium", "high", "xhigh", "max"]
-# The only provider that sends `effort` to its API today.
-_EFFORT_PROVIDERS = {"anthropic"}
+# The providers that send `effort` to their API.
+_EFFORT_PROVIDERS = {"anthropic", "openai"}
 
 # (passed, message, fix): passed is None for a check that was skipped.
 Check = tuple[bool | None, str, str | None]

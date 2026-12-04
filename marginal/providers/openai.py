@@ -24,6 +24,8 @@ class OpenAIProvider(ModelProvider):
 
     _name = "openai"
     _api_error = openai.APIError
+    # OpenAI's reasoning_effort takes marginal's effort names as they are.
+    _sends_effort = True
 
     def __init__(
         self,
@@ -60,6 +62,9 @@ class OpenAIProvider(ModelProvider):
     async def generate_structured(
         self, prompt: str, schema: type[BaseModel], *, effort: str | None = None, **kwargs: object
     ) -> BaseModel:
+        if effort is not None and self._sends_effort:
+            kwargs["reasoning_effort"] = effort
+
         async def attempt() -> BaseModel:
             response = await self._send(
                 self._client.chat.completions.create(

@@ -519,7 +519,7 @@ async def test_openai_generate_structured_parses_json_content():
     assert result == Verdict(approved=False, reason="missing tests")
 
 
-async def test_openai_generate_structured_ignores_effort():
+async def test_openai_generate_structured_sends_effort_as_reasoning_effort():
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
     client.chat.completions.create.return_value = _openai_content_response(
         '{"approved": true, "reason": "ok"}'
@@ -528,8 +528,34 @@ async def test_openai_generate_structured_ignores_effort():
     await _openai_provider(client).generate_structured("review this", Verdict, effort="low")
 
     _, kwargs = client.chat.completions.create.call_args
+    assert kwargs["reasoning_effort"] == "low"
     assert "effort" not in kwargs
-    assert "extra_body" not in kwargs
+
+
+async def test_openai_generate_structured_sends_no_effort_unless_asked():
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
+    client.chat.completions.create.return_value = _openai_content_response(
+        '{"approved": true, "reason": "ok"}'
+    )
+
+    await _openai_provider(client).generate_structured("review this", Verdict)
+
+    _, kwargs = client.chat.completions.create.call_args
+    assert "reasoning_effort" not in kwargs
+
+
+async def test_ollama_generate_structured_ignores_effort():
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
+    client.chat.completions.create.return_value = _openai_content_response(
+        '{"approved": true, "reason": "ok"}'
+    )
+
+    await OllamaProvider("qwen3", client=client).generate_structured(
+        "review this", Verdict, effort="high"
+    )
+
+    _, kwargs = client.chat.completions.create.call_args
+    assert "reasoning_effort" not in kwargs
 
 
 async def test_openai_generate_structured_wraps_validation_error():
