@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: When marginal masked a likely secret, the model must not flag the placeholder,
+  or code that only looks wrong because of it, and must never quote `[REDACTED]` as
+  the code's content.
+about: marginal/review/prompt.py
+source: marginal/review/prompt.py:63
+pr: 356
+author: exactml
