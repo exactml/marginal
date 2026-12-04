@@ -86,6 +86,22 @@ effect is when it happens and how likely it is to happen:
 | `medium` | Wrong only in an edge case, or it works but worse (slower, noisier) |
 | `low` | A small effect, unlikely to matter in practice |
 
+## The UI frontend
+
+`marginal ui`'s frontend lives in `marginal-ui/` (React, Vite, TypeScript) and
+needs **Node 22**. Python work doesn't: the tests run against a stub page. To
+change the UI, build it into `marginal/ui/static/`, which the wheel ships:
+
+```bash
+cd marginal-ui
+npm ci
+npm run build    # type-checks, then builds into ../marginal/ui/static
+```
+
+`npm run dev` serves it with hot reload, proxying the API to a running
+`marginal ui --repo owner/name --no-browser`. CI's `frontend` job runs the same
+build. See `marginal-ui/README.md`.
+
 ## Changelog
 
 Don't edit `CHANGELOG.md` directly. Instead, add one file to `changelog.d/`

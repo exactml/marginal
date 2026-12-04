@@ -15,7 +15,11 @@ from marginal.github.credentials import require_github_token
 from marginal.github.errors import GitHubAuthenticationError, GitHubError, GitHubNotFoundError
 from marginal.providers.errors import MissingCredentialsError, ProviderError
 from marginal.providers.factory import get_provider
+from marginal.providers.ollama import DEFAULT_OLLAMA_BASE_URL
 from marginal.providers.pricing import LISTED_PROVIDERS, PRICES_VERSION, ModelPrice, price_for
+
+# A local server answers fast or not at all.
+_LOCAL_TIMEOUT = 3
 
 _EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 # The only provider that sends `effort` to its API today.
@@ -62,6 +66,7 @@ def _checks(repo: str | None, path: Path) -> Iterator[Check]:
     config = yield from _config_check(path)
     if config is not None:
         yield from _model_checks(config)
+        yield from _local_model_checks(config)
         yield from _level_checks(config)
         yield _permissions_check(config.permissions)
     yield from _github_checks(repo, config.permissions if config else PermissionsConfig())
@@ -102,6 +107,44 @@ def _model_checks(config: MarginalConfig) -> Iterator[Check]:
             yield False, f"models.{role}: {exc}", None
         else:
             yield True, f"models.{role}: {spec.provider} / {spec.model} is ready", None
+
+
+def _local_model_checks(config: MarginalConfig) -> Iterator[Check]:
+    """For each model served by Ollama, that its server answers and has the
+    model pulled: one read-only request to the server's model list. A review
+    would fail on either, so both are failures."""
+    for role, spec in config.models.items():
+        if spec.provider != "ollama":
+            continue
+        base = (spec.base_url or DEFAULT_OLLAMA_BASE_URL).rstrip("/")
+        try:
+            response = requests.get(f"{base}/models", timeout=_LOCAL_TIMEOUT)
+        except requests.RequestException:
+            yield (
+                False,
+                f"models.{role}: no Ollama server answers at {base}",
+                f"start it with `ollama serve`, or set models.{role}.base_url to where it runs",
+            )
+            continue
+        try:
+            response.raise_for_status()
+            served = {str(m.get("id")) for m in response.json().get("data", [])}
+        except (requests.RequestException, ValueError, AttributeError, TypeError) as exc:
+            yield (
+                False,
+                f"models.{role}: a server answers at {base} but gives no model list ({exc})",
+                f"check models.{role}.base_url: Ollama serves its API under /v1",
+            )
+            continue
+        # Ollama names a model without a tag as `:latest`.
+        if spec.model in served or f"{spec.model}:latest" in served:
+            yield True, f"models.{role}: ollama / {spec.model} is pulled at {base}", None
+        else:
+            yield (
+                False,
+                f"models.{role}: the Ollama server at {base} has no model {spec.model!r}",
+                f"`ollama pull {spec.model}`, or check the spelling",
+            )
 
 
 def _level_checks(config: MarginalConfig) -> Iterator[Check]:

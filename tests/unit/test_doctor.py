@@ -1,10 +1,21 @@
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 
 from marginal.cli import main
+from marginal.cli.doctor import run_doctor
 from marginal.github.errors import GitHubAPIError, GitHubAuthenticationError, GitHubNotFoundError
+
+
+@pytest.fixture(autouse=True)
+def no_local_server():
+    """Tests never reach a real Ollama server; a test's own patch overrides this one."""
+    with patch(
+        "marginal.cli.doctor.requests.get", side_effect=requests.ConnectionError("no server")
+    ):
+        yield
+
 
 REVIEWER = "models:\n  reviewer:\n    provider: anthropic\n    model: claude-sonnet-5\n"
 
@@ -266,3 +277,59 @@ def test_a_local_model_is_not_flagged_or_compared(repo, tmp_path, capsys):
     assert "ollama / qwen2.5-coder:7b, low effort (price unknown)" in out
     assert "isn't a ollama model" not in out and "costs more" not in out
     assert "- review.levels.light.effort is set, but the ollama provider ignores it" in out
+
+
+def _ollama_config(tmp_path, model="qwen3", base_url=None):
+    config = tmp_path / ".marginal" / "config.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    base = f"\n    base_url: {base_url}" if base_url else ""
+    config.write_text(
+        f"version: 1\nmodels:\n  reviewer:\n    provider: ollama\n    model: {model}{base}\n"
+    )
+    return tmp_path
+
+
+def _served(*ids):
+    response = MagicMock()
+    response.json.return_value = {"data": [{"id": i} for i in ids]}
+    return response
+
+
+def test_doctor_finds_a_pulled_ollama_model_tagged_latest(tmp_path, capsys):
+    path = _ollama_config(tmp_path)
+    with patch("marginal.cli.doctor.requests.get", return_value=_served("qwen3:latest")) as get:
+        run_doctor(path=path)
+    get.assert_called_once_with("http://localhost:11434/v1/models", timeout=3)
+    assert "ollama / qwen3 is pulled" in capsys.readouterr().out
+
+
+def test_doctor_fails_on_an_ollama_model_that_isnt_pulled(tmp_path, capsys):
+    path = _ollama_config(tmp_path, model="qwen3:8b")
+    with patch("marginal.cli.doctor.requests.get", return_value=_served("llama3:latest")):
+        assert run_doctor(path=path) == 1
+    out = capsys.readouterr().out
+    assert "has no model 'qwen3:8b'" in out and "ollama pull qwen3:8b" in out
+
+
+def test_doctor_fails_when_no_ollama_server_answers(tmp_path, capsys):
+    path = _ollama_config(tmp_path, base_url="http://gpu-box:11434/v1")
+    with patch("marginal.cli.doctor.requests.get", side_effect=requests.ConnectionError("refused")):
+        assert run_doctor(path=path) == 1
+    assert "no Ollama server answers at http://gpu-box:11434/v1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        MagicMock(**{"raise_for_status.side_effect": requests.HTTPError("404 Not Found")}),
+        MagicMock(**{"json.return_value": {"data": None}}),
+    ],
+    ids=["http-error", "no-model-list"],
+)
+def test_doctor_says_when_an_ollama_server_answers_without_a_model_list(tmp_path, capsys, response):
+    path = _ollama_config(tmp_path)
+    with patch("marginal.cli.doctor.requests.get", return_value=response):
+        assert run_doctor(path=path) == 1
+    out = capsys.readouterr().out
+    assert "answers at http://localhost:11434/v1 but gives no model list" in out
+    assert "ollama serve" not in out
