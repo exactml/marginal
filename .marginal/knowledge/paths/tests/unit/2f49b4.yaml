@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: When a call's token counts are unknown, its cost stays unknown (None) and
+  is never reported as $0, even for a free Ollama model.
+about: tests/unit/test_pricing.py
+source: tests/unit/test_pricing.py:29
+pr: 350
+author: exactml
