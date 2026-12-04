@@ -107,10 +107,23 @@ def test_the_why_section_names_each_source_and_skips_empty_ones():
     assert why_section({"issue": "", "reply": " "}) is None
 
 
-def test_the_why_section_is_capped_however_long_the_sources():
-    section = why_section({"pr_body": "a" * 10_000, "commit": "b" * 10_000, "issue": "c" * 10_000})
+def test_the_why_section_is_capped_and_every_source_keeps_its_share():
+    long = {"reply": "r" * 10_000, "pr_body": "a" * 10_000, "commit": "b" * 10_000}
+    section = why_section({**long, "issue": "#12 the auditors asked for hourly rotation"})
 
     assert len(section) < 6_500
+    assert "(commit)" in section and "the auditors asked for hourly rotation" in section
+
+
+def test_a_statement_that_carries_its_reason_keeps_it():
+    rule = _knowledge(
+        "Totals round down because finance reconciles to the cent.",
+        "total = round_down(total)",
+        "Finance reconciles to the cent, so never round up",
+        "commit",
+    )
+
+    assert has_stated_why(rule, SOURCES)
 
 
 def test_an_accepted_claims_reason_is_shown_to_the_reviewer():
