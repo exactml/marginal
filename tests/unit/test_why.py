@@ -107,6 +107,12 @@ def test_the_why_section_names_each_source_and_skips_empty_ones():
     assert why_section({"issue": "", "reply": " "}) is None
 
 
+def test_the_why_section_is_capped_however_long_the_sources():
+    section = why_section({"pr_body": "a" * 10_000, "commit": "b" * 10_000, "issue": "c" * 10_000})
+
+    assert len(section) < 6_500
+
+
 def test_an_accepted_claims_reason_is_shown_to_the_reviewer():
     claim = AcceptedClaim(
         id="abc123",

@@ -1297,13 +1297,14 @@ async def _generate_findings(
         )
 
     # The budget bounds the whole review, so every level's prompt counts toward it.
-    # What people wrote feeds knowledge only, so one call is enough to see it.
-    prompts = [build(c, dependencies, why) if c is deepest else build(c, "", None) for c in calls]
+    # Each level is asked for knowledge about its own files, so each sees what
+    # people wrote (capped in `why_section`); release notes go to the deepest.
+    prompts = [build(c, dependencies if c is deepest else "", why) for c in calls]
     estimated_tokens = sum(map(estimate_tokens, prompts))
     if estimated_tokens > max_prompt_tokens and (dependencies or why):
         # Release notes and what people wrote are extra context: drop them
         # before giving up the review.
-        prompts[0] = build(deepest, "", None)
+        prompts = [build(c, "", None) for c in calls]
         estimated_tokens = sum(map(estimate_tokens, prompts))
         if estimated_tokens <= max_prompt_tokens:
             print(

@@ -14,9 +14,10 @@ from collections.abc import Iterable
 from marginal.review.redact import redact_secrets
 from marginal.review.schema import Knowledge
 
-# Characters kept from each source, so a long PR body or commit log can't
-# crowd the diff out of the prompt.
-_SOURCE_CHARS = 4000
+# Characters kept from each source and from all of them, so a long PR body or
+# commit log can't crowd the diff out of the prompt: every level's call gets it.
+_SOURCE_CHARS = 3000
+_SECTION_CHARS = 6000
 # Issues read from "Closes #N" in a PR body: one API call each.
 MAX_LINKED_ISSUES = 3
 # Words the quoted reason must add beyond the statement and the code line it rests on.
@@ -63,7 +64,8 @@ def why_section(sources: dict[str, str]) -> str | None:
         return None
     return (
         "What people wrote about this change. A business rule or decision's why_quote "
-        "must be copied from here: name the source in why_from.\n\n" + "\n\n".join(parts)
+        "must be copied from here: name the source in why_from.\n\n"
+        + "\n\n".join(parts)[:_SECTION_CHARS]
     )
 
 

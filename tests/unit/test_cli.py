@@ -5503,7 +5503,7 @@ def test_review_levels_send_each_file_once_to_its_level(
     assert levels[1]["why"] == {"src/app.py": "no level rule matched"}
 
 
-def test_what_people_wrote_goes_to_one_level_call_only(
+def test_every_level_call_sees_what_people_wrote(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
     empty = FindingsResponse(findings=[])
@@ -5528,7 +5528,8 @@ def test_what_people_wrote_goes_to_one_level_call_only(
 
     prompts = _prompts(providers["claude-opus-5-5"]) + _prompts(providers["claude-haiku-5-5"])
     assert len(prompts) == 3
-    assert sum("auditors asked for it" in p for p in prompts) == 1
+    # Each level reports knowledge about its own files, so each needs the reasons.
+    assert all("auditors asked for it" in p for p in prompts)
 
 
 def test_a_linked_issue_that_cant_be_read_leaves_the_others():
