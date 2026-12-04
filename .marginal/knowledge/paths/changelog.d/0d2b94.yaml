@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: OpenAI support for reasoning_effort is acknowledged in the changelog as
+  a new capability.
+about: changelog.d/351.improvement.md
+source: changelog.d/351.improvement.md:0
+pr: 351
+author: exactml
