@@ -5106,7 +5106,12 @@ def test_review_hands_on_only_knowledge_whose_quote_is_in_the_diff(
     with open(tmp_path / ".marginal" / "config.yaml", "a") as config:
         config.write("proposals:\n  enabled: true\n")
     client = mock_github_client.return_value
-    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request.return_value = {
+        **_pull_request(),
+        "number": 42,
+        "body": "Marketing promised free shipping over 100 for the 2026 campaign.",
+    }
+    client.list_pull_request_commits.return_value = []
     client.get_pull_request_files.return_value = [
         {
             "filename": "shop/pricing.py",
@@ -5118,6 +5123,9 @@ def test_review_hands_on_only_knowledge_whose_quote_is_in_the_diff(
         statement="Orders of 100 or more ship free.",
         about="shop/pricing.py",
         evidence=Evidence(file="shop/pricing.py", line=2, quote="FREE_SHIPPING_MIN = 100"),
+        why="Marketing promised it for the 2026 campaign.",
+        why_quote="Marketing promised free shipping over 100",
+        why_from="pr_body",
     )
     invented = quoted.model_copy(
         update={
@@ -5125,17 +5133,19 @@ def test_review_hands_on_only_knowledge_whose_quote_is_in_the_diff(
             "evidence": Evidence(file="shop/pricing.py", line=2, quote="REFUND_DAYS = 3"),
         }
     )
+    # Quoted in the diff, but with no reason anyone wrote: the code restated.
+    restated = quoted.model_copy(update={"why": "", "why_quote": "", "why_from": ""})
     mock_provider.return_value.generate_structured = AsyncMock(
-        return_value=FindingsResponse(findings=[], knowledge=[quoted, invented])
+        return_value=FindingsResponse(findings=[], knowledge=[quoted, invented, restated])
     )
 
     assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
 
     body = client.create_review.call_args.args[1]
     assert posted_knowledge([body]) == [quoted]
-    assert (
-        KNOWLEDGE_INSTRUCTIONS in mock_provider.return_value.generate_structured.call_args.args[0]
-    )
+    prompt = mock_provider.return_value.generate_structured.call_args.args[0]
+    assert KNOWLEDGE_INSTRUCTIONS in prompt
+    assert "Marketing promised free shipping over 100" in prompt
 
 
 def test_review_with_proposals_off_asks_for_and_posts_no_knowledge(

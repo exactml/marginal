@@ -171,6 +171,11 @@ class GitHubClient:
         self._require_read("pull_requests")
         return self._get_all_pages(f"/repos/{self._repo}/pulls/{number}/files")
 
+    def get_issue(self, number: int) -> dict[str, object]:
+        """Return issue `number`'s title and body."""
+        self._require_read("issues")
+        return self._request("GET", f"/repos/{self._repo}/issues/{number}")
+
     def list_pull_request_commits(self, number: int) -> list[dict[str, object]]:
         """The PR's commits, oldest first (GitHub lists at most 250)."""
         self._require_read("pull_requests")

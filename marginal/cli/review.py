@@ -124,6 +124,7 @@ from marginal.review.verdict import (
     step_outputs,
     with_body_marker,
 )
+from marginal.review.why import commit_text, has_stated_why, linked_issues, why_section
 
 OutputFormat = Literal["text", "json"]
 
@@ -622,6 +623,48 @@ def _override_reviewer(
     )
 
 
+def _why_sources(
+    client: GitHubClient | LocalCheckout,
+    pull_request: dict[str, object],
+    replies: list[ReplyThread],
+) -> dict[str, str]:
+    """What people wrote about the change, by `Knowledge.why_from` source. A
+    source that can't be read is left out: knowledge is a side output."""
+    sources = {"reply": "\n\n".join(r for thread in replies for r in thread.replies)}
+    base, head = str(pull_request["base"]["sha"]), str(pull_request["head"]["sha"])
+    number = pull_request.get("number")
+    body = str(pull_request.get("body") or "")
+    reads: dict[str, Callable[[], str]]
+    if isinstance(client, LocalCheckout):
+        local = client
+        reads = {"commit": lambda: commit_text(local.commit_messages(base, head))}
+    else:
+        github = client
+        reads = {
+            "pr_body": lambda: f"{pull_request.get('title') or ''}\n\n{body}",
+            "commit": lambda: commit_text(
+                str((c.get("commit") or {}).get("message") or "")
+                for c in (
+                    github.list_pull_request_commits(int(str(number))) if number is not None else []
+                )
+            ),
+            "issue": lambda: "\n\n".join(
+                f"#{n} {issue.get('title') or ''}\n{issue.get('body') or ''}"
+                for n in linked_issues(body)
+                for issue in [github.get_issue(n)]
+            ),
+        }
+    for name, read in reads.items():
+        try:
+            sources[name] = read()
+        except GitHubError as exc:
+            print(
+                f"marginal review: warning: couldn't read the {name} for knowledge: {exc}",
+                file=sys.stderr,
+            )
+    return sources
+
+
 def _review_files(
     client: GitHubClient,
     config: MarginalConfig,
@@ -694,6 +737,8 @@ def _review_files(
     # A bump's trigger names the API its release notes changed (`getheaders()`),
     # which the model was shown there, not in the diff.
     view = CodeView(path, redacted, f"{context}\n{bumps}")
+    replies = maintainer_replies(review_comments)
+    sources = _why_sources(client, pull_request, replies) if config.proposals.enabled else {}
     try:
         found, found_knowledge, reviewed_hash = asyncio.run(
             _generate_findings(
@@ -702,7 +747,7 @@ def _review_files(
                 policies,
                 graph_context,
                 path,
-                maintainer_replies(review_comments),
+                replies,
                 max_prompt_tokens=config.review.max_prompt_tokens,
                 anti_policies=anti_policies,
                 ci_conclusion=read_ci_conclusion(
@@ -710,6 +755,7 @@ def _review_files(
                 ),
                 knowledge=config.proposals.enabled,
                 accepted=accepted,
+                why=why_section(sources),
                 dependency_note=checked_note(changes),
                 dependencies=bumps,
                 last_prompt_hash=last_prompt_hash,
@@ -728,12 +774,20 @@ def _review_files(
         # No model was called, so there are no calls to report.
         return [d.finding for d in decisions if d.posted], [], redacted_files, exc, [], None, []
 
-    knowledge = [
+    quoted = [
         k
         for k in found_knowledge
         if config.proposals.enabled
         and view.has_quote(k.evidence.file, k.evidence.line, k.evidence.quote)
     ]
+    diff = "\n".join(str(f.get("patch") or "") for f in redacted)
+    knowledge = [k for k in quoted if has_stated_why(k, sources, diff)]
+    if len(knowledge) < len(quoted):
+        print(
+            f"marginal review: left out {len(quoted) - len(knowledge)} rule(s) or "
+            "decision(s) with no reason a person wrote down",
+            file=sys.stderr,
+        )
     # decide() sorts by severity; on a tie the code findings, listed first, win a slot.
     findings = [*found, *dependency_issues]
     if not findings:
@@ -1196,12 +1250,14 @@ async def _generate_findings(
     dependency_note: str = "",
     last_prompt_hash: str | None = None,
     settings: str = "",
+    why: str | None = None,
 ) -> tuple[list[Finding], list[Knowledge], str]:
     """Generate unvalidated `Finding`s, and any business `Knowledge` the diff
     states, with one model call per level in `calls` (deepest first), each
     over its own files' diffs and their `graph_context`, plus `policies`,
     maintainer `replies`, `anti_policies`, the triggering CI run's
-    `ci_conclusion`, and the team's `accepted` rules and decisions.
+    `ci_conclusion`, the team's `accepted` rules and decisions, and `why`,
+    what people wrote about the change.
 
     Returns them with the hash of every prompt together. Each call records
     its token usage, and a level whose call fails with a `ProviderError`
@@ -1231,6 +1287,7 @@ async def _generate_findings(
             knowledge,
             accepted,
             section,
+            why,
         )
 
     # The budget bounds the whole review, so every level's prompt counts toward it.
