@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from marginal.providers.base import ModelProvider, anthropic_usage, retry_once_on_validation_error
 from marginal.providers.credentials import require_env
+from marginal.providers.errors import ProviderResponseError
 
 DEFAULT_MAX_TOKENS = 4096
 # On the newest Claude models thinking is always on and counts toward
@@ -202,6 +203,9 @@ class AnthropicProvider(ModelProvider):
                     **kwargs,
                 )
             )
+            # A refusal won't change on a retry, so it fails the call at once.
+            if getattr(response, "stop_reason", None) == "refusal":
+                raise ProviderResponseError(f"{self._name} model declined to answer (refusal)")
             # A reply without the tool call validates as None, which fails like
             # malformed input and so gets the same single retry.
             return schema.model_validate(_find_tool_input(response, _STRUCTURED_OUTPUT_TOOL))

@@ -369,6 +369,16 @@ def _anthropic_tool_response(tool_input: object) -> SimpleNamespace:
     )
 
 
+async def test_anthropic_generate_structured_reports_a_refusal_without_retrying():
+    client = SimpleNamespace(messages=SimpleNamespace(create=AsyncMock()))
+    client.messages.create.return_value = SimpleNamespace(content=[], stop_reason="refusal")
+
+    with pytest.raises(ProviderResponseError, match="declined to answer"):
+        await _anthropic_provider(client).generate_structured("review this", Verdict)
+
+    assert client.messages.create.call_count == 1
+
+
 async def test_anthropic_generate_structured_retries_once_after_validation_error():
     client = SimpleNamespace(messages=SimpleNamespace(create=AsyncMock()))
     client.messages.create.side_effect = [
@@ -618,6 +628,18 @@ async def test_openai_generate_structured_sends_a_strict_mode_schema(schema):
 
 def _openai_content_response(content: str) -> SimpleNamespace:
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+
+async def test_openai_generate_structured_reports_a_refusal_without_retrying():
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
+    client.chat.completions.create.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=None, refusal="I can't help."))]
+    )
+
+    with pytest.raises(ProviderResponseError, match="declined to answer: I can't help."):
+        await _openai_provider(client).generate_structured("review this", Verdict)
+
+    assert client.chat.completions.create.call_count == 1
 
 
 async def test_openai_generate_structured_retries_once_after_validation_error():
