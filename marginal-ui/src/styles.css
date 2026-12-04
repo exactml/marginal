@@ -290,7 +290,7 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .chart .axis { stroke: var(--rule); stroke-width: 1; }
 .chart .hit { fill: transparent; }
 .chart g:hover .hit { fill: var(--rule-2); }
-.axis-labels { display: flex; justify-content: space-between; font: 11px var(--mono); color: var(--ink-3); margin-top: 4px; }
+.axis-labels { display: flex; justify-content: space-between; gap: 16px; font: 11px var(--mono); color: var(--ink-3); margin-top: 4px; }
 .tip { position: absolute; top: 0; right: 0; background: var(--sheet); border: 1px solid var(--ink); padding: 8px 10px; font: 12px/1.6 var(--mono); color: var(--ink-2); pointer-events: none; }
 .tip b { color: var(--ink); font-weight: 500; }
 .tip i, .legend.models i, .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }

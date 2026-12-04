@@ -262,9 +262,10 @@ export function Cost(props: { filter: string | null }) {
                   })}
                 </svg>
               </div>
-              <div className="axis-labels" style={{ width: Math.max(series.length * SLOT, SLOT) }}>
-                <span>{series[0]}</span>
-                {series.length > 1 && <span>{series[series.length - 1]}</span>}
+              {/* At least wide enough for both dates, so a short window never runs them together. */}
+              <div className="axis-labels" style={{ width: Math.max(series.length * SLOT, 160) }}>
+                <span>{shortDate(series[0])}</span>
+                {series.length > 1 && <span>{shortDate(series[series.length - 1])}</span>}
               </div>
               {hover && (
                 <div className="tip" role="status">
@@ -390,3 +391,7 @@ function stack(day: Map<string, Usage> | undefined, keys: string[], metric: Metr
   }
   return heights;
 }
+
+// "Dec 2" in the viewer's locale, for a date-only `YYYY-MM-DD`.
+const shortDate = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
