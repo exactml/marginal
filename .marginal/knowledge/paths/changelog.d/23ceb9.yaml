@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: When the model declines to answer, marginal reports 'declined to answer'
+  with OpenAI's reason and does not retry.
+about: changelog.d/354.improvement.md
+source: changelog.d/354.improvement.md:1
+pr: 354
+author: exactml
