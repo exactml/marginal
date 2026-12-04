@@ -193,3 +193,19 @@ def test_a_snapshot_right_after_start_already_says_a_sync_is_on(tmp_path, monkey
 
     assert sync.snapshot()["syncing"] == {"done": 0, "total": None}
     started.set()
+
+
+def test_repos_can_share_one_lookup_throttle(tmp_path):
+    now = [0.0]
+    shared = Throttle(per_minute=1, min_gap=0, clock=lambda: now[0])
+    client = _client([], reviewed=(5,))
+    client.get_pull_request.return_value = _pr(5, NOW.isoformat())
+    a = OutcomesSync("acme/a", lambda: client, path=tmp_path / "a", throttle=shared)
+    b = OutcomesSync("acme/b", lambda: client, path=tmp_path / "b", throttle=shared)
+
+    a.lookup(5)
+    try:
+        b.lookup(5)
+        raise AssertionError("the second repo's lookup must count against the same budget")
+    except Throttled:
+        pass

@@ -52,7 +52,7 @@ def create_app(
         repo = (body.get("repo") if isinstance(body, dict) else None) or request.query_params.get(
             "repo", default
         )
-        return repo if repo in repos else None
+        return repo if isinstance(repo, str) and repo in repos else None
 
     async def get_repos(request: Request) -> JSONResponse:
         return JSONResponse({"repos": list(repos)})

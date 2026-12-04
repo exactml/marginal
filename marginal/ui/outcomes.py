@@ -132,6 +132,7 @@ class OutcomesSync:
         *,
         days: int = 30,
         path: Path | None = None,
+        throttle: Throttle | None = None,
     ) -> None:
         self.repo = repo
         self.days = days
@@ -144,7 +145,8 @@ class OutcomesSync:
         self._progress: dict[str, object] | None = None
         self._error: str | None = None
         self._cache = self._load()
-        self._throttle = Throttle()
+        # Shared across repos when given: lookups spend one token's rate limit.
+        self._throttle = throttle or Throttle()
 
     def snapshot(self) -> dict[str, object]:
         """The reviewed PRs updated in the window, newest first, and the sync's state."""

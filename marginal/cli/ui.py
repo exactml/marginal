@@ -21,7 +21,7 @@ def run_ui(
     try:
         import uvicorn
 
-        from marginal.ui.outcomes import OutcomesSync
+        from marginal.ui.outcomes import OutcomesSync, Throttle
         from marginal.ui.server import create_app
     except ImportError:
         print(
@@ -46,9 +46,13 @@ def run_ui(
     if open_browser:
         webbrowser.open(url)
     # Outcomes only read; each sync worker gets its own read-only client.
+    throttle = Throttle()  # one token, one lookup budget, however many repos
     outcomes = {
         repo: OutcomesSync(
-            repo, lambda repo=repo: GitHubClient(repo, PermissionsConfig()), days=days
+            repo,
+            lambda repo=repo: GitHubClient(repo, PermissionsConfig()),
+            days=days,
+            throttle=throttle,
         )
         for repo in clients
     }

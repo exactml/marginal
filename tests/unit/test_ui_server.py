@@ -284,3 +284,11 @@ def test_a_write_goes_to_the_repo_it_names(github, tmp_path):
 
     other.delete_file.assert_called_once()
     github.delete_file.assert_not_called()
+
+
+def test_a_repo_that_isnt_text_is_an_unknown_repo_not_a_crash(ui, github):
+    client, _ = ui
+    response = client.post(
+        "/api/claims/reject", json={"path": PATH, "repo": ["acme/shop"]}, headers=WRITE
+    )
+    assert response.status_code == 404
