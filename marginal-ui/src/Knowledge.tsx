@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { type Claim, editClaim, fetchProposals, type Level, type Proposals, rejectClaim } from "./api";
 import { Inline } from "./Inline";
+import { repoName } from "./Reviews";
 
 type View = "proposals" | "accepted";
 
@@ -220,7 +221,7 @@ export function Knowledge(props: { repo: string; repos: string[]; onRepo: (repo:
             <select value={props.repo} onChange={(e) => props.onRepo(e.target.value)} aria-label="Repository">
               {props.repos.map((r) => (
                 <option key={r} value={r}>
-                  {r.split("/").pop()}
+                  {repoName(r)}
                 </option>
               ))}
             </select>

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Knowledge } from "./Knowledge";
 import { Quality } from "./Quality";
 import { fetchRepos } from "./api";
-import { repoName, Reviews, type Selection } from "./Reviews";
+import { repoName, Reviews, type Selection, setServedRepos } from "./Reviews";
 import { Cost } from "./Cost";
 
 type Section = "reviews" | "knowledge" | "quality" | "cost";
@@ -56,10 +56,14 @@ export function App() {
   useEffect(() => {
     fetchRepos()
       .then(({ repos }) => {
+        setServedRepos(repos);
         setRepos(repos);
         setFilter((f) => (f && repos.includes(f) ? f : null)); // a repo no longer served
       })
-      .catch((e) => setReposError((e as Error).message));
+      .catch((e) => {
+        setReposError((e as Error).message);
+        choose(null); // a stored filter the header can't show must not keep filtering
+      });
   }, []);
   const choose = (repo: string | null) => {
     setFilter(repo);

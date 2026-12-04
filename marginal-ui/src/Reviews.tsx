@@ -21,7 +21,14 @@ export interface Selection {
   number: number;
 }
 const keyOf = (pr: { repo: string; number: number }) => `${pr.repo}#${pr.number}`;
-export const repoName = (repo: string) => repo.split("/").pop() ?? repo;
+// A repo by its name alone, or owner/name when two served repos share a name.
+let served: string[] = [];
+export const setServedRepos = (repos: string[]) => {
+  served = repos;
+};
+const nameOf = (repo: string) => repo.split("/").pop() ?? repo;
+export const repoName = (repo: string) =>
+  served.filter((r) => nameOf(r) === nameOf(repo)).length > 1 ? repo : nameOf(repo);
 
 // One PR's reviews: every round marginal ran on it, and what happened to each
 // finding. The list shows reviewed PRs; search also finds ones marginal didn't
@@ -142,7 +149,7 @@ export function Reviews(props: {
       </div>
       {(error || data?.error) && <p className="banner">Couldn't read from GitHub: {error ?? data?.error}</p>}
 
-      <div className="split">
+      <div className="split reviews-split">
         <section className="list" aria-label="Reviewed pull requests">
           <form className="search" onSubmit={onSearch} role="search">
             <input

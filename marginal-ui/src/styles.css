@@ -332,3 +332,9 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .repo-filter select { font: 12px var(--mono); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; padding: 2px 6px; }
 .repo-filter select:focus-visible { outline: 2px solid var(--pen); outline-offset: 1px; }
 .chart text.day { font: 10.5px var(--mono); fill: var(--ink-3); }
+
+/* Reviews: a wider list, and each PR's meta line wraps rather than being cut off */
+.reviews-split { grid-template-columns: minmax(360px, 460px) minmax(0, 1fr); }
+.item.pr .meta { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.6; }
+.item.pr .t { -webkit-line-clamp: 3; }
+.item.pr .strip.thin { max-width: none; }
