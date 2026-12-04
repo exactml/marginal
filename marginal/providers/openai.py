@@ -76,7 +76,11 @@ class OpenAIProvider(ModelProvider):
                     **kwargs,
                 )
             )
-            content = response.choices[0].message.content
+            message = response.choices[0].message
+            # A refusal won't change on a retry, so it fails the call at once.
+            if refusal := getattr(message, "refusal", None):
+                raise ProviderResponseError(f"{self._name} model declined to answer: {refusal}")
+            content = message.content
             if content is None:
                 raise ProviderResponseError(
                     f"{self._name} provider returned no structured-output content"
