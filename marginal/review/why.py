@@ -42,9 +42,10 @@ SOURCE_LABELS = {
     "pr_body": "PR title and description",
     "issue": "linked issue",
     "commit": "commit messages",
-    "reply": "replies to marginal's comments",
 }
-# An equal share each, so a long one can't push the others out of the section.
+# Replies aren't repeated here: the prompt already shows them, and a quote
+# from one is checked against `sources["reply"]`. An equal share each, so a
+# long source can't push the others out of the section.
 _SOURCE_CHARS = _SECTION_CHARS // len(SOURCE_LABELS)
 
 
@@ -65,7 +66,8 @@ def why_section(sources: dict[str, str]) -> str | None:
         return None
     return (
         "What people wrote about this change. A business rule or decision's why_quote "
-        "must be copied from here: name the source in why_from.\n\n" + "\n\n".join(parts)
+        "must be copied from here or from the maintainer replies shown above (reply): "
+        "name the source in why_from.\n\n" + "\n\n".join(parts)
     )
 
 
@@ -77,11 +79,10 @@ def has_stated_why(knowledge: Knowledge, sources: dict[str, str]) -> bool:
     quote = _normalize(knowledge.why_quote)
     if len(quote) < _MIN_QUOTE_CHARS or quote not in _normalize(redact_secrets(text)):
         return False
-    # A statement may carry its reason ("round down because finance ..."): the
-    # quote's own words in it don't count as already known.
-    reason = _words(knowledge.why_quote)
-    known = _words(knowledge.evidence.quote) | (_words(knowledge.statement) - reason)
-    return len(reason - known) >= MIN_NEW_WORDS
+    # The prompt keeps the reason out of the statement; one that carries it
+    # anyway is dropped, as is a quote that only describes the change.
+    known = _words(knowledge.statement, knowledge.evidence.quote)
+    return len(_words(knowledge.why_quote) - known) >= MIN_NEW_WORDS
 
 
 def _words(*texts: str) -> set[str]:

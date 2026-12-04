@@ -108,22 +108,29 @@ def test_the_why_section_names_each_source_and_skips_empty_ones():
 
 
 def test_the_why_section_is_capped_and_every_source_keeps_its_share():
-    long = {"reply": "r" * 10_000, "pr_body": "a" * 10_000, "commit": "b" * 10_000}
+    long = {"pr_body": "a" * 10_000, "commit": "b" * 10_000}
     section = why_section({**long, "issue": "#12 the auditors asked for hourly rotation"})
 
     assert len(section) < 6_500
     assert "(commit)" in section and "the auditors asked for hourly rotation" in section
 
 
-def test_a_statement_that_carries_its_reason_keeps_it():
+def test_replies_are_checked_but_not_repeated_in_the_section():
+    # The prompt's replies section already shows them.
+    assert why_section({"reply": "we chose this for the auditors"}) is None
+
+
+def test_a_quote_that_only_describes_the_change_or_repeats_the_statement_is_dropped():
+    # The prompt keeps the reason out of the statement, so one in both adds nothing.
     rule = _knowledge(
-        "Totals round down because finance reconciles to the cent.",
-        "total = round_down(total)",
-        "Finance reconciles to the cent, so never round up",
-        "commit",
+        "Customer orders of 100 get free delivery.",
+        "FREE_SHIPPING_MIN = 100",
+        "Customer orders totaling 100 get free delivery",
+        "pr_body",
     )
 
-    assert has_stated_why(rule, SOURCES)
+    sources = {"pr_body": "Customer orders totaling 100 get free delivery"}
+    assert not has_stated_why(rule, sources)
 
 
 def test_an_accepted_claims_reason_is_shown_to_the_reviewer():
