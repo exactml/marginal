@@ -2,16 +2,23 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { fetchSession, type ReviewedPR } from "./api";
 import { Inline } from "./Inline";
-import { levelLabel, money, OUTCOMES, severityLabel, SyncLine, useOutcomes } from "./useOutcomes";
+import { LevelName, money, OUTCOMES, severityLabel, SyncLine, useOutcomes } from "./useOutcomes";
 
 const day = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "";
+// Month and day only, in any locale ("Dec 3", "3 Dec", "3. Dez."). A full
+// timestamp converts to local time; a date-only value (a round's) is that day.
+const shortDay = (value: string) =>
+  new Date(value.length === 10 ? `${value}T00:00:00` : value).toLocaleDateString([], {
+    month: "short",
+    day: "numeric",
+  });
 const time = (iso: string | null) =>
   iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 
-// A session is one PR's reviews: every round marginal ran on it, and what
-// happened to each finding.
-export function Sessions(props: { selected: number | null; onSelect: (n: number) => void }) {
+// One PR's reviews: every round marginal ran on it, and what happened to each
+// finding.
+export function Reviews(props: { selected: number | null; onSelect: (n: number) => void }) {
   const { data, error, sync } = useOutcomes();
   const [query, setQuery] = useState("");
   const [lookedUp, setLookedUp] = useState<ReviewedPR | null>(null);
@@ -77,7 +84,6 @@ export function Sessions(props: { selected: number | null; onSelect: (n: number)
         k: () => go(-1),
         ArrowUp: () => go(-1),
         o: () => current && window.open(current.url, "_blank", "noreferrer"),
-        r: () => sync(),
         "/": () => search.current?.focus(),
       };
       if (actions[event.key]) {
@@ -100,21 +106,21 @@ export function Sessions(props: { selected: number | null; onSelect: (n: number)
     <>
       <div className="subbar">
         <span className="context">
-          last {data?.days ?? "…"} days · {prs.length} sessions
+          last {data?.days ?? "…"} days · {prs.length} PRs reviewed
         </span>
         <SyncLine data={data} onSync={sync} />
       </div>
       {(error || data?.error) && <p className="banner">Couldn't read from GitHub: {error ?? data?.error}</p>}
 
       <div className="split">
-        <section className="list" aria-label="Sessions">
+        <section className="list" aria-label="Reviewed pull requests">
           <form className="search" onSubmit={onSearch} role="search">
             <input
               ref={search}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="PR number or title"
-              aria-label="Find a session by PR number or title"
+              aria-label="Find a reviewed PR by number or title"
               spellCheck={false}
             />
             <kbd>/</kbd>
@@ -124,7 +130,7 @@ export function Sessions(props: { selected: number | null; onSelect: (n: number)
             <p className="lookup meta">Not in the last {data?.days} days: press ↵ to read #{query.trim().replace(/^#/, "")} from GitHub.</p>
           )}
           {data && !shown.length && !query && (
-            <p className="lookup meta">{data.syncing ? "Reading the PRs marginal reviewed…" : "No sessions in this window."}</p>
+            <p className="lookup meta">{data.syncing ? "Reading the PRs marginal reviewed…" : "No reviewed PRs in this window."}</p>
           )}
           {lookedUp && !prs.includes(lookedUp) && (
             <Row pr={lookedUp} selected={lookedUp === current} older onSelect={() => select(lookedUp.number)} />
@@ -154,7 +160,7 @@ function Row(props: { pr: ReviewedPR; selected: boolean; older?: boolean; onSele
         <span className="t">{pr.title}</span>
         <span className="meta">
           {props.older ? "older · " : ""}
-          {pr.state} · {pr.reviews} review{pr.reviews === 1 ? "" : "s"} · {n} finding{n === 1 ? "" : "s"}
+          {pr.state} · {pr.reviews} round{pr.reviews === 1 ? "" : "s"} · {n} finding{n === 1 ? "" : "s"}
           {counts.open > 0 && <> · {counts.open} open</>}
         </span>
         {n > 0 && (
@@ -166,7 +172,7 @@ function Row(props: { pr: ReviewedPR; selected: boolean; older?: boolean; onSele
         )}
       </span>
       <span className="meta right-col">
-        {day(pr.updated_at).replace(/, \d{4}$/, "")}
+        {pr.updated_at ? shortDay(pr.updated_at) : ""}
         {pr.cost_usd !== null && <span className="cost">{money(pr.cost_usd)}</span>}
       </span>
     </button>
@@ -185,14 +191,14 @@ function Detail({ pr }: { pr: ReviewedPR }) {
         · {pr.state}
         {pr.author && <> · by {pr.author}</>} · opened {day(pr.created_at)}
         {pr.merged_at && <> · merged {day(pr.merged_at)}</>}
-        {pr.cost_usd !== null && <> · {money(pr.cost_usd)} over {pr.reviews} reviews</>}
+        {pr.cost_usd !== null && <> · {money(pr.cost_usd)} over {pr.reviews} rounds</>}
       </div>
       <h1 className="statement">{pr.title}</h1>
 
       <div className="pane-grid">
         <div>
           <h2 className="label meta">findings · {findings.length}</h2>
-          {findings.length === 0 && <p className="meta">marginal posted no inline findings in this session.</p>}
+          {findings.length === 0 && <p className="meta">marginal posted no inline findings on this PR.</p>}
           <ol className="findings">
             {findings.map((f) => (
               <li key={f.id} className={`finding ${f.outcome}`}>
@@ -215,7 +221,7 @@ function Detail({ pr }: { pr: ReviewedPR }) {
                   ) : (
                     f.path
                   )}{" "}
-                  · {levelLabel(f.by)}
+                  · <LevelName by={f.by} />
                 </div>
               </li>
             ))}
@@ -224,15 +230,15 @@ function Detail({ pr }: { pr: ReviewedPR }) {
 
         <aside className="rail rounds" aria-label="Review rounds">
           <span className="k">rounds · {pr.reviews}</span>
-          {pr.runs.length === 0 && <p>No review rounds recorded for this session.</p>}
-          <ol>
+          {pr.runs.length === 0 && <p>No review rounds recorded for this PR.</p>}
+          {/* One line per round: number, date, what it did, cost. */}
+          <ol className="round-lines">
             {pr.runs.map((r, i) => (
               <li key={i} className={r.posted ? "posted" : "quiet"}>
-                <span className="mono">
-                  {r.kind === "compact" ? "re-check" : `r${r.review ?? i + 1}`} · {r.date ?? ""}
-                </span>{" "}
-                {r.kind === "compact" ? "marginal compact" : r.posted ? "posted findings" : "nothing new"}
-                {r.cost_usd !== null && <span className="mono"> · {money(r.cost_usd)}</span>}
+                <span className="rn">{r.kind === "compact" ? "re" : `r${r.review ?? i + 1}`}</span>
+                <span className="rd">{r.date ? shortDay(r.date) : ""}</span>
+                <span className="rw">{r.kind === "compact" ? "re-check" : r.posted ? "posted" : "nothing new"}</span>
+                <span className="rc">{r.cost_usd !== null ? money(r.cost_usd) : ""}</span>
               </li>
             ))}
           </ol>

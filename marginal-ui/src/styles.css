@@ -279,7 +279,8 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 
 /* Cost */
 .chart { position: relative; margin-top: 10px; }
-.chart svg { width: 100%; height: 160px; display: block; }
+.chart-scroll { overflow-x: auto; }
+.chart svg { display: block; }
 .chart .axis { stroke: var(--rule); stroke-width: 1; }
 .chart .hit { fill: transparent; }
 .chart g:hover .hit { fill: var(--rule-2); }
@@ -290,3 +291,33 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .legend.models { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0 4px; font: 12px var(--mono); color: var(--ink-2); }
 .ledger td .swatch { margin-right: 8px; }
 .ymax { display: block; font: 11px var(--mono); color: var(--ink-3); margin-bottom: 4px; }
+
+/* Rounds: one line each, aligned in columns */
+.round-lines { list-style: none; margin: 8px 0 14px; padding: 0; font-style: normal; }
+.round-lines li { display: grid; grid-template-columns: 26px minmax(46px, max-content) 1fr auto; gap: 8px; align-items: baseline; padding: 3px 0; font: 12px/1.5 var(--mono); color: var(--ink-3); white-space: nowrap; }
+.round-lines li.posted .rn { color: var(--pen); }
+.round-lines li.posted .rw { color: var(--ink-2); }
+.round-lines .rc { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+/* Provider marks and model names */
+.model { display: inline-flex; align-items: center; gap: 6px; }
+.pmark { flex: none; color: var(--ink); vertical-align: -2px; }
+.pmark.letter { display: inline-grid; place-items: center; border: 1px solid var(--ink-2); border-radius: 3px; font-family: var(--mono); font-weight: 600; color: var(--ink-2); line-height: 1; }
+.efforts { font: 11px var(--mono); color: var(--ink-3); }
+
+/* Expandable model rows */
+.ledger tr.expandable { cursor: pointer; }
+.ledger tr.expandable:hover td { background: var(--paper); }
+.caret { display: inline-block; width: 18px; padding: 0; margin-right: 2px; border: 0; background: none; cursor: pointer; color: var(--ink-3); font-size: 11px; }
+.caret:hover { color: var(--ink); }
+.ledger tr.sub td { padding-top: 6px; padding-bottom: 6px; font-size: 12.5px; color: var(--ink-2); border-bottom-color: var(--rule-2); }
+.ledger tr.sub td:first-child { padding-left: 46px; font-family: var(--mono); font-size: 12px; }
+.chart-switch { margin: 4px 0 8px; }
+.axis-labels span { white-space: nowrap; }
+
+/* Share of spend: a bar with its percentage written into it */
+.share { position: relative; height: 16px; background: var(--rule-2); border-radius: 3px; }
+.share i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; display: flex; align-items: center; justify-content: center; }
+.share span { font: 600 11px/16px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.share .in { color: #fff; }
+.share .out { position: absolute; top: 0; color: var(--ink-2); font-weight: 500; }

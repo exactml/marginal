@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { fetchOutcomes, type Level, type Outcome, type Outcomes, syncOutcomes } from "./api";
+import { baseOf, ModelName, splitModel } from "./Provider";
 
 // The synced outcomes, polled while a sync runs (the first one fills the cache
 // in the background, a few PRs at a time).
@@ -39,6 +40,18 @@ export function useOutcomes() {
     }
   }, [load]);
 
+  // `r` syncs in every section that shows synced data, from this one place.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "r" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      event.preventDefault();
+      sync();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sync]);
+
   return { data, error, sync };
 }
 
@@ -53,24 +66,21 @@ export function severityLabel(severity: string) {
 
 // `light:anthropic:claude-haiku-5-5:low` → "light · anthropic / claude-haiku-5-5, low effort".
 // The model name may itself hold colons (`qwen3:8b`), so it's everything in between.
-export function levelLabel(by: string | null) {
-  if (!by) return "not recorded";
-  const parts = by.split(":");
-  const [level, provider] = parts;
-  const effort = parts[parts.length - 1];
-  const model = parts.slice(2, -1).join(":");
-  return `${level} · ${provider} / ${model}${effort && effort !== "-" ? `, ${effort} effort` : ""}`;
+// `light:anthropic:claude-haiku-5-5:low` → "light · [mark] claude-haiku-5-5 · low effort".
+export function LevelName({ by }: { by: string | null }) {
+  if (!by) return <span className="muted">not recorded</span>;
+  const level = by.slice(0, by.indexOf(":"));
+  const { effort } = splitModel(by.slice(by.indexOf(":") + 1));
+  return (
+    <span className="model">
+      <span>{level} ·</span>
+      <ModelName base={baseOf(by.slice(by.indexOf(":") + 1))} efforts={effort === "-" ? [] : [effort]} />
+    </span>
+  );
 }
 
 export const money = (usd: number | null | undefined) =>
   usd === null || usd === undefined ? "—" : usd >= 0.1 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(4)}`;
-
-// `anthropic:claude-opus-5-5:-` → "anthropic / claude-opus-5-5"; the model may hold colons.
-export function modelLabel(key: string) {
-  const [provider, ...rest] = key.split(":");
-  const effort = rest.pop();
-  return `${provider} / ${rest.join(":")}${effort && effort !== "-" ? `, ${effort} effort` : ""}`;
-}
 
 export function SyncLine(props: { data: Outcomes | null; onSync: () => void }) {
   const { data } = props;
