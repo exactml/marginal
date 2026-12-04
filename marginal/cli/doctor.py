@@ -119,13 +119,21 @@ def _local_model_checks(config: MarginalConfig) -> Iterator[Check]:
         base = (spec.base_url or DEFAULT_OLLAMA_BASE_URL).rstrip("/")
         try:
             response = requests.get(f"{base}/models", timeout=_LOCAL_TIMEOUT)
-            response.raise_for_status()
-            served = {str(m.get("id")) for m in response.json().get("data", [])}
-        except (requests.RequestException, ValueError, AttributeError):
+        except requests.RequestException:
             yield (
                 False,
                 f"models.{role}: no Ollama server answers at {base}",
                 f"start it with `ollama serve`, or set models.{role}.base_url to where it runs",
+            )
+            continue
+        try:
+            response.raise_for_status()
+            served = {str(m.get("id")) for m in response.json().get("data", [])}
+        except (requests.RequestException, ValueError, AttributeError, TypeError) as exc:
+            yield (
+                False,
+                f"models.{role}: a server answers at {base} but gives no model list ({exc})",
+                f"check models.{role}.base_url: Ollama serves its API under /v1",
             )
             continue
         # Ollama names a model without a tag as `:latest`.

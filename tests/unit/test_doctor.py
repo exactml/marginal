@@ -9,11 +9,8 @@ from marginal.github.errors import GitHubAPIError, GitHubAuthenticationError, Gi
 
 
 @pytest.fixture(autouse=True)
-def no_local_server(request):
-    """Tests never reach a real Ollama server; the Ollama tests patch their own answer."""
-    if "ollama" in request.node.name:
-        yield
-        return
+def no_local_server():
+    """Tests never reach a real Ollama server; a test's own patch overrides this one."""
     with patch(
         "marginal.cli.doctor.requests.get", side_effect=requests.ConnectionError("no server")
     ):
@@ -319,3 +316,20 @@ def test_doctor_fails_when_no_ollama_server_answers(tmp_path, capsys):
     with patch("marginal.cli.doctor.requests.get", side_effect=requests.ConnectionError("refused")):
         assert run_doctor(path=path) == 1
     assert "no Ollama server answers at http://gpu-box:11434/v1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        MagicMock(**{"raise_for_status.side_effect": requests.HTTPError("404 Not Found")}),
+        MagicMock(**{"json.return_value": {"data": None}}),
+    ],
+    ids=["http-error", "no-model-list"],
+)
+def test_doctor_says_when_an_ollama_server_answers_without_a_model_list(tmp_path, capsys, response):
+    path = _ollama_config(tmp_path)
+    with patch("marginal.cli.doctor.requests.get", return_value=response):
+        assert run_doctor(path=path) == 1
+    out = capsys.readouterr().out
+    assert "answers at http://localhost:11434/v1 but gives no model list" in out
+    assert "ollama serve" not in out
