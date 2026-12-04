@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: '`doctor` marks it as a failure, not a note, when a model served by Ollama
+  has no reachable server or isn''t pulled, because a review would fail in either
+  case.'
+about: marginal/cli/doctor.py
+source: marginal/cli/doctor.py:114
+pr: 347
+author: exactml
