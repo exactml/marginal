@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -6,6 +7,7 @@ from unittest.mock import AsyncMock
 import anthropic
 import openai
 import pytest
+from openai.lib._pydantic import to_strict_json_schema
 from pydantic import BaseModel, Field
 
 from marginal.config import ModelSpec
@@ -21,7 +23,7 @@ from marginal.providers.base import record_usage, reset_usage, usage
 from marginal.providers.credentials import require_env
 from marginal.providers.ollama import OllamaProvider
 from marginal.providers.openai import OpenAIProvider
-from marginal.review.schema import FindingsResponse
+from marginal.review.schema import FindingsResponse, RecheckResponse
 
 
 class Verdict(BaseModel):
@@ -557,6 +559,38 @@ async def test_openai_generate_structured_raises_on_empty_content():
     assert client.chat.completions.create.call_count == 1
 
 
+def _objects(node):
+    """Every object schema in `node`, nested ones included."""
+    if isinstance(node, dict):
+        if node.get("type") == "object":
+            yield node
+        for value in node.values():
+            yield from _objects(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _objects(item)
+
+
+@pytest.mark.parametrize("schema", [FindingsResponse, RecheckResponse])
+async def test_openai_generate_structured_sends_a_strict_mode_schema(schema):
+    """OpenAI's strict mode rejects an object whose `required` leaves out a
+    property, such as one with a default: a re-check failed on it in production."""
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock())))
+    client.chat.completions.create.return_value = _openai_content_response(
+        '{"findings": [], "results": []}'
+    )
+    with contextlib.suppress(ProviderResponseError):
+        await _openai_provider(client).generate_structured("review this", schema)
+
+    _, kwargs = client.chat.completions.create.call_args
+    sent = kwargs["response_format"]["json_schema"]["schema"]
+    objects = list(_objects(sent))
+    assert objects
+    for obj in objects:
+        assert set(obj["required"]) == set(obj["properties"]), obj.get("title")
+        assert obj["additionalProperties"] is False, obj.get("title")
+
+
 def _openai_content_response(content: str) -> SimpleNamespace:
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
 
@@ -696,7 +730,7 @@ async def test_ollama_generate_structured_sends_a_json_schema_response_format():
     assert kwargs["model"] == "qwen2.5-coder"
     # Ollama maps `json_schema.schema` onto its own grammar-constrained `format`.
     assert kwargs["response_format"]["type"] == "json_schema"
-    assert kwargs["response_format"]["json_schema"]["schema"] == Verdict.model_json_schema()
+    assert kwargs["response_format"]["json_schema"]["schema"] == to_strict_json_schema(Verdict)
 
 
 async def test_ollama_errors_name_the_ollama_provider():

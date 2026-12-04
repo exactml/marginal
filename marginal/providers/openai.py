@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 import openai
+from openai.lib._pydantic import to_strict_json_schema
 from pydantic import BaseModel
 
 from marginal.providers.base import ModelProvider, retry_once_on_validation_error
@@ -62,7 +63,9 @@ class OpenAIProvider(ModelProvider):
                         "type": "json_schema",
                         "json_schema": {
                             "name": schema.__name__,
-                            "schema": schema.model_json_schema(),
+                            # Strict mode needs every property in `required`; the SDK's own
+                            # `parse()` adapts a Pydantic schema the same way.
+                            "schema": to_strict_json_schema(schema),
                             "strict": True,
                         },
                     },
