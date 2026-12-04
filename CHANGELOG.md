@@ -2,6 +2,76 @@
 
 <!-- towncrier release notes start -->
 
+## marginal v0.5.1, 2026-12-04
+
+### Breaking Changes
+
+### Security
+
+### New Features
+
+- New `marginal ui --repo owner/name` opens a local web UI to triage the rolling
+  knowledge PR before it's merged. Each proposed rule or decision is ranked by
+  deterministic flags, with no model call: one that tells the reviewer to stand
+  down, security-sensitive code, repo-wide, replacing or possibly contradicting
+  an accepted claim, a folder-wide claim, absolute wording, or a source that no
+  longer exists. The queue shows each claim's source lines and the reasons in a
+  margin. A second view lists the accepted claims, flagged the same way. Keep
+  (your own checkmark in the browser), reject, remove and edit work from the
+  keyboard; changes commit to the knowledge PR with your `GITHUB_TOKEN`, never to
+  the default branch, and open the knowledge PR if none is open. `marginal review`,
+  and the workflow `marginal init` writes, skip the knowledge PR: it holds claims,
+  not code. It serves on `127.0.0.1`
+  only and refuses writes that don't come from its own page. Install it with
+  `pip install "marginal-review[ui]"`.
+
+  ([ISSUE-167](https://github.com/exactml/marginal/issues/167), [PR-341](https://github.com/exactml/marginal/pull/341) by [@exactml](https://github.com/exactml))
+
+- `marginal ui` gains three sections next to knowledge. **Reviews** lists each
+  PR marginal reviewed with its findings (outcome, level, a link to the thread),
+  review rounds and cost; search by PR number or title, and an older PR outside
+  the window is read from GitHub on request, at most 20 lookups a minute.
+  **Quality** shows how many of marginal's findings were fixed, dismissed or are
+  still open, by severity, by review level, and by model next to what that model
+  cost per fixed finding, plus the files whose findings get dismissed most.
+  **Cost** charts spend per day by model, with calls and input, cache and output
+  tokens. A model is one row with the efforts it ran at, and shows its
+  provider's mark. All three read a cache in `~/.cache/marginal/ui/` that a
+  background sync fills a few PRs at a time; later syncs re-read only the PRs
+  updated since or with open findings, and `--days` sets the window (default 30). Repeat `--repo` to show
+  several repositories, with PRs grouped by repo and a filter for every
+  section.
+
+  ([ISSUE-167](https://github.com/exactml/marginal/issues/167), [PR-342](https://github.com/exactml/marginal/pull/342) by [@exactml](https://github.com/exactml))
+
+### Improvements
+
+- Use the SPDX MIT expression in project metadata and include the LICENSE file in built distributions.
+
+  ([ISSUE-338](https://github.com/exactml/marginal/issues/338), [PR-340](https://github.com/exactml/marginal/pull/340) by [@fred-vu](https://github.com/fred-vu))
+
+- `marginal doctor` checks each model served by Ollama: that a server answers at
+  its `base_url` and has the model pulled (`qwen3` also matches `qwen3:latest`),
+  with the `ollama serve` or `ollama pull` that fixes it. One read-only request
+  per model, no model call.
+
+  ([PR-347](https://github.com/exactml/marginal/pull/347) by [@exactml](https://github.com/exactml))
+
+### Fixes
+
+- A finding posted before marginal recorded its review level no longer takes a
+  level from a marker its message quotes: only a marker after the finding's
+  fingerprint counts, so `marginal stats` no longer lists such a finding under a
+  made-up level and model.
+
+  ([PR-342](https://github.com/exactml/marginal/pull/342) by [@exactml](https://github.com/exactml))
+
+- With an OpenAI or Ollama reviewer, earlier findings are re-checked again. OpenAI's strict mode refused the re-check's schema because a field with a default wasn't listed as required, so a fixed finding was never resolved. marginal now sends the strict form of every schema, as the OpenAI SDK does.
+
+  ([PR-348](https://github.com/exactml/marginal/pull/348) by [@exactml](https://github.com/exactml))
+
+### Warnings
+
 ## marginal v0.5.0, 2026-12-03
 
 ### Breaking Changes
