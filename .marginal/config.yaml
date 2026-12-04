@@ -10,7 +10,7 @@ review:
   # extra model call: rules come from the diff and the code graph.
   levels:
     deep:                          # checked first
-      model: reviewer
+      model: deep_reviewer
       effort: high
       rules:
         # GitHub access, secret redaction, who marginal trusts, the UI's write
@@ -39,12 +39,17 @@ ownership:
 proposals:
   enabled: true
 models:
-  reviewer:
+  # Low-cost routing: OpenAI's small models for most files, Opus only where a
+  # miss costs most (deep). USD per million tokens, input / output.
+  reviewer:            # standard: everything no level rule claims
+    provider: openai
+    model: gpt-5-mini  # $0.25 / $2
+  light_reviewer:      # docs, changelog fragments, small test changes
+    provider: openai
+    model: gpt-5-nano  # $0.05 / $0.40
+  deep_reviewer:       # GitHub access, redaction, trust, UI write guards, workflows
     provider: anthropic
-    model: claude-opus-5-5
-  light_reviewer:
-    provider: anthropic
-    model: claude-haiku-5-5
+    model: claude-opus-5-5  # $4 / $20
 policies: []
 permissions:
   read:
