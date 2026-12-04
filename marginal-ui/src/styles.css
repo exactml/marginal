@@ -290,7 +290,6 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .chart .axis { stroke: var(--rule); stroke-width: 1; }
 .chart .hit { fill: transparent; }
 .chart g:hover .hit { fill: var(--rule-2); }
-.axis-labels { display: flex; justify-content: space-between; gap: 16px; font: 11px var(--mono); color: var(--ink-3); margin-top: 4px; }
 .tip { position: absolute; top: 0; right: 0; background: var(--sheet); border: 1px solid var(--ink); padding: 8px 10px; font: 12px/1.6 var(--mono); color: var(--ink-2); pointer-events: none; }
 .tip b { color: var(--ink); font-weight: 500; }
 .tip i, .legend.models i, .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
@@ -319,7 +318,6 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .ledger tr.sub td { padding-top: 6px; padding-bottom: 6px; font-size: 12.5px; color: var(--ink-2); border-bottom-color: var(--rule-2); }
 .ledger tr.sub td:first-child { padding-left: 46px; font-family: var(--mono); font-size: 12px; }
 .chart-switch { margin: 4px 0 8px; }
-.axis-labels span { white-space: nowrap; }
 
 /* Share of spend: a bar with its percentage written into it */
 .share { position: relative; height: 16px; background: var(--rule-2); border-radius: 3px; }
@@ -333,3 +331,4 @@ button:focus-visible, a:focus-visible, textarea:focus-visible { outline: 2px sol
 .repo-filter { display: inline-flex; align-items: center; gap: 6px; }
 .repo-filter select { font: 12px var(--mono); color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: 3px; padding: 2px 6px; }
 .repo-filter select:focus-visible { outline: 2px solid var(--pen); outline-offset: 1px; }
+.chart text.day { font: 10.5px var(--mono); fill: var(--ink-3); }

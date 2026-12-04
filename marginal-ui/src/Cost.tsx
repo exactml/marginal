@@ -97,6 +97,7 @@ const BAR = 24;
 const MARK = 14;
 const CHART_H = 170;
 const BASE = 160;
+const LABEL_H = 18; // the date row under the bars
 // A model that used anything gets at least a sliver (3px after the 2px gap),
 // so one costing thousands of times less than another still shows.
 const MIN_SEGMENT = 5;
@@ -224,11 +225,20 @@ export function Cost(props: { filter: string | null }) {
               <div className="chart-scroll">
                 <svg
                   width={Math.max(series.length * SLOT, SLOT)}
-                  height={CHART_H}
+                  height={CHART_H + LABEL_H}
                   role="img"
                   aria-label={`${metric} per day over ${series.length} days, highest ${fmt(max)}; the table below has every model's totals.`}
                 >
                   <line x1="0" x2={Math.max(series.length * SLOT, SLOT)} y1={BASE} y2={BASE} className="axis" />
+                  {/* Each date centered under its own bar: every day in a short window,
+                      else every 7th day and the last. */}
+                  {series.map((date, i) =>
+                    series.length <= 14 || i % 7 === 0 || i === series.length - 1 ? (
+                      <text key={`l${date}`} x={i * SLOT + SLOT / 2} y={CHART_H + 12} textAnchor="middle" className="day">
+                        {shortDate(date)}
+                      </text>
+                    ) : null,
+                  )}
                   {series.map((date, i) => {
                     let y = BASE;
                     const heights = stack(days.get(date), keys, metric, (dayValue(date) / max) * (BASE - 8));
@@ -261,11 +271,6 @@ export function Cost(props: { filter: string | null }) {
                     );
                   })}
                 </svg>
-              </div>
-              {/* At least wide enough for both dates, so a short window never runs them together. */}
-              <div className="axis-labels" style={{ width: Math.max(series.length * SLOT, 160) }}>
-                <span>{shortDate(series[0])}</span>
-                {series.length > 1 && <span>{shortDate(series[series.length - 1])}</span>}
               </div>
               {hover && (
                 <div className="tip" role="status">
