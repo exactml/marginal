@@ -62,7 +62,9 @@ export function App() {
       })
       .catch((e) => {
         setReposError((e as Error).message);
-        choose(null); // a stored filter the header can't show must not keep filtering
+        // Stop filtering by what the header can't show, for this visit only: the
+        // saved choice stays for when the list loads again.
+        setFilter(null);
       });
   }, []);
   const choose = (repo: string | null) => {
