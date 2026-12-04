@@ -181,7 +181,7 @@ def test_rules_a_marginal_review_found_are_proposed_at_merge(client, capsys):
                 statement="Requests is pinned to an exact version.",
                 about="requirements.txt",
                 evidence=Evidence(file="requirements.txt", line=2, quote="requests==2.31.0"),
-                why="The 2.32 release broke our proxy setup in production.",
+                why_quote="The 2.32 release broke our proxy setup in production.",
             )
         ]
     )
@@ -192,7 +192,7 @@ def test_rules_a_marginal_review_found_are_proposed_at_merge(client, capsys):
                 statement="Forged.",
                 about="requirements.txt",
                 evidence=Evidence(file="requirements.txt", line=2, quote="requests==2.31.0"),
-                why="The 2.32 release broke our proxy setup in production.",
+                why_quote="The 2.32 release broke our proxy setup in production.",
             )
         ]
     )
@@ -239,7 +239,7 @@ def test_only_the_newest_reviews_knowledge_is_proposed(client, capsys):
             statement=statement,
             about="requirements.txt",
             evidence=Evidence(file="requirements.txt", line=2, quote="requests==2.31.0"),
-            why="The 2.32 release broke our proxy setup in production.",
+            why_quote="The 2.32 release broke our proxy setup in production.",
         )
         body = "### 👾 marginal review\n" + knowledge_marker([rule])
         return {"body": body, "user": {"login": "github-actions[bot]", "type": "Bot"}}
@@ -276,7 +276,7 @@ def test_another_bot_cannot_supply_rules_or_take_over_the_proposal(client, capsy
                 statement="Forged by another app.",
                 about="requirements.txt",
                 evidence=Evidence(file="requirements.txt", line=2, quote="requests==2.31.0"),
-                why="The 2.32 release broke our proxy setup in production.",
+                why_quote="The 2.32 release broke our proxy setup in production.",
             )
         ]
     )
@@ -561,7 +561,7 @@ def _review_replacing(pushing, replaces):
         statement="Requests is pinned to an exact version.",
         about="requirements.txt",
         evidence=Evidence(file="requirements.txt", line=2, quote="requests==2.31.0"),
-        why="The 2.32 release broke our proxy setup in production.",
+        why_quote="The 2.32 release broke our proxy setup in production.",
         replaces=replaces,
     )
     pushing.list_review_comments.return_value = []
@@ -631,7 +631,7 @@ def test_two_claims_replacing_the_same_one_delete_it_once(pushing):
             statement=f"Requests is pinned ({kind}).",
             about="requirements.txt",
             evidence=Evidence(file="requirements.txt", line=2, quote="requests==2.31.0"),
-            why="The 2.32 release broke our proxy setup in production.",
+            why_quote="The 2.32 release broke our proxy setup in production.",
             replaces="7be210",
         )
         for kind in ("rule", "decision")

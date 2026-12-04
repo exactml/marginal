@@ -12,16 +12,20 @@ SOURCES = {
     "issue": "",
     "reply": "",
 }
-DIFF = "@@ -1 +1,2 @@\n+# finance reconciles to the cent\n+total = round_down(total)"
+DIFF = (
+    "@@ -1 +1,3 @@\n"
+    "+# finance reconciles every total to the cent\n"
+    "+total = round_down(total)\n"
+    "+FREE_SHIPPING_MIN = 100  # legal asked for this in the 2025 audit\n"
+)
 
 
-def _knowledge(statement, quote, why, why_quote, why_from):
+def _knowledge(statement, quote, why_quote, why_from):
     return Knowledge(
         kind="rule",
         statement=statement,
         about="shop/pricing.py",
         evidence=Evidence(file="shop/pricing.py", line=2, quote=quote),
-        why=why,
         why_quote=why_quote,
         why_from=why_from,
     )
@@ -31,8 +35,7 @@ def test_a_reason_quoted_from_the_pr_body_is_kept():
     rule = _knowledge(
         "Orders of 100 or more ship free.",
         "if order.total >= 100:",
-        "Marketing promised it for the 2026 campaign.",
-        "marketing promised   free shipping over 100",  # case and spacing don't matter
+        "marketing promised   free shipping over 100 for the 2026",  # case and spacing don't matter
         "pr_body",
     )
 
@@ -40,15 +43,15 @@ def test_a_reason_quoted_from_the_pr_body_is_kept():
 
 
 @pytest.mark.parametrize(
-    "why",
+    "why_quote",
     [
-        "x has to exceed 20.",  # a synonym of the code
+        "x has to exceed 20 here.",  # a synonym of the code
         "Because x must be greater than 20.",  # the statement again
     ],
 )
-def test_a_reason_that_only_restates_the_code_is_dropped(why):
-    sources = {**SOURCES, "pr_body": f"Validate input. {why}"}
-    rule = _knowledge("x must be greater than 20.", "if x > 20:", why, why, "pr_body")
+def test_a_reason_that_only_restates_the_code_is_dropped(why_quote):
+    sources = {**SOURCES, "pr_body": f"Validate input. {why_quote}"}
+    rule = _knowledge("x must be greater than 20.", "if x > 20:", why_quote, "pr_body")
 
     assert not has_stated_why(rule, sources, DIFF)
 
@@ -58,8 +61,7 @@ def test_a_reason_not_found_in_the_source_it_names_is_dropped():
     rule = _knowledge(
         "Totals round down.",
         "total = round_down(total)",
-        "Finance reconciles to the cent.",
-        "Finance reconciles to the cent",
+        "Finance reconciles to the cent, so never round up",
         "pr_body",
     )
 
@@ -67,28 +69,33 @@ def test_a_reason_not_found_in_the_source_it_names_is_dropped():
     assert has_stated_why(rule.model_copy(update={"why_from": "commit"}), SOURCES, DIFF)
 
 
-def test_a_reason_from_a_comment_in_the_diff_is_kept():
-    rule = _knowledge(
-        "Totals round down.",
-        "total = round_down(total)",
-        "Finance reconciles every total to the cent.",
-        "finance reconciles to the cent",
-        "code_comment",
-    )
+@pytest.mark.parametrize(
+    "why_quote",
+    ["finance reconciles every total to the cent", "legal asked for this in the 2025 audit"],
+)
+def test_a_reason_from_a_comment_in_the_diff_is_kept(why_quote):
+    rule = _knowledge("Totals round down.", "total = round_down(total)", why_quote, "code_comment")
 
     assert has_stated_why(rule, SOURCES, DIFF)
 
 
+def test_a_code_comment_quote_must_come_from_a_comment_not_the_code():
+    # The line is in the diff, but it's code: nobody wrote a reason there.
+    rule = _knowledge("Totals round down.", "if x:", "total = round_down(total)", "code_comment")
+
+    assert not has_stated_why(rule, SOURCES, DIFF)
+
+
 @pytest.mark.parametrize(
-    ("why", "why_quote", "why_from"),
+    ("why_quote", "why_from"),
     [
-        ("", "", ""),  # no reason at all
-        ("Marketing promised it for 2026.", "promised", "pr_body"),  # quote too short to tell
-        ("Marketing promised it for 2026.", "Marketing promised free shipping", ""),  # no source
+        ("", ""),  # no reason at all
+        ("promised", "pr_body"),  # too short to tell where it's from
+        ("Marketing promised free shipping over 100", ""),  # no source
     ],
 )
-def test_knowledge_without_a_usable_quote_is_dropped(why, why_quote, why_from):
-    rule = _knowledge("Orders of 100 ship free.", "if total >= 100:", why, why_quote, why_from)
+def test_knowledge_without_a_usable_quote_is_dropped(why_quote, why_from):
+    rule = _knowledge("Orders of 100 ship free.", "if total >= 100:", why_quote, why_from)
 
     assert not has_stated_why(rule, SOURCES, DIFF)
 
@@ -96,11 +103,7 @@ def test_knowledge_without_a_usable_quote_is_dropped(why, why_quote, why_from):
 def test_code_names_count_as_the_words_they_are_made_of():
     # `maxRetries`/`MAX_RETRIES` already say "max" and "retries".
     rule = _knowledge(
-        "Requests are retried.",
-        "maxRetries = MAX_RETRIES",
-        "Max retries for requests.",
-        "max retries for requests are",
-        "pr_body",
+        "Requests are retried.", "maxRetries = MAX_RETRIES", "max retries for requests", "pr_body"
     )
 
     assert not has_stated_why(rule, {"pr_body": "max retries for requests are"}, DIFF)

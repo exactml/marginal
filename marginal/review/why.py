@@ -19,11 +19,13 @@ from marginal.review.schema import Knowledge
 _SOURCE_CHARS = 4000
 # Issues read from "Closes #N" in a PR body: one API call each.
 MAX_LINKED_ISSUES = 3
-# Words `why` must add beyond the statement and the code line it rests on.
+# Words the quoted reason must add beyond the statement and the code line it rests on.
 MIN_NEW_WORDS = 3
 # Shorter quotes ("the", "because") match almost any text.
 _MIN_QUOTE_CHARS = 12
 
+# The text of a comment: after `#`, `//`, `/*`, `*` or `--` on a diff line.
+_COMMENT = re.compile(r"(?:#|//|/\*|\*|--)\s?(.*)$")
 _LINKED_ISSUE = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+#(\d+)\b", re.IGNORECASE
 )
@@ -62,21 +64,32 @@ def why_section(sources: dict[str, str]) -> str | None:
     if not parts:
         return None
     return (
-        "What people wrote about this change. A business rule or decision's `why` "
-        "must be quoted from here (or from a comment in the diff): name the source "
+        "What people wrote about this change. A business rule or decision's why_quote "
+        "must be copied from here (or from a comment in the diff): name the source "
         "in why_from.\n\n" + "\n\n".join(parts)
     )
 
 
 def has_stated_why(knowledge: Knowledge, sources: dict[str, str], diff: str) -> bool:
     """Whether `knowledge` quotes its reason from the source it names, and the
-    reason says more than the statement and the code line already do."""
-    text = diff if knowledge.why_from == "code_comment" else sources.get(knowledge.why_from, "")
+    quote says more than the statement and the code line already do. The
+    quote itself is what's kept as the reason, so the model can't reword it."""
+    text = (
+        _comments(diff)
+        if knowledge.why_from == "code_comment"
+        else sources.get(knowledge.why_from, "")
+    )
     quote = _normalize(knowledge.why_quote)
     if len(quote) < _MIN_QUOTE_CHARS or quote not in _normalize(redact_secrets(text)):
         return False
     known = _words(knowledge.statement, knowledge.evidence.quote)
-    return len(_words(knowledge.why) - known) >= MIN_NEW_WORDS
+    return len(_words(knowledge.why_quote) - known) >= MIN_NEW_WORDS
+
+
+def _comments(diff: str) -> str:
+    """The comments on the diff's lines, without the code around them."""
+    found = (_COMMENT.search(line[1:]) for line in diff.splitlines() if line[:1] in "+- ")
+    return "\n".join(m.group(1) for m in found if m)
 
 
 def _words(*texts: str) -> set[str]:

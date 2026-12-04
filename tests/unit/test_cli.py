@@ -5123,8 +5123,7 @@ def test_review_hands_on_only_knowledge_whose_quote_is_in_the_diff(
         statement="Orders of 100 or more ship free.",
         about="shop/pricing.py",
         evidence=Evidence(file="shop/pricing.py", line=2, quote="FREE_SHIPPING_MIN = 100"),
-        why="Marketing promised it for the 2026 campaign.",
-        why_quote="Marketing promised free shipping over 100",
+        why_quote="Marketing promised free shipping over 100 for the 2026 campaign",
         why_from="pr_body",
     )
     invented = quoted.model_copy(
@@ -5134,7 +5133,7 @@ def test_review_hands_on_only_knowledge_whose_quote_is_in_the_diff(
         }
     )
     # Quoted in the diff, but with no reason anyone wrote: the code restated.
-    restated = quoted.model_copy(update={"why": "", "why_quote": "", "why_from": ""})
+    restated = quoted.model_copy(update={"why_quote": "", "why_from": ""})
     mock_provider.return_value.generate_structured = AsyncMock(
         return_value=FindingsResponse(findings=[], knowledge=[quoted, invented, restated])
     )

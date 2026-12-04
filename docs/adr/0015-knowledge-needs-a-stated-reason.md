@@ -28,11 +28,12 @@ none of the first three.
 ## Decision
 
 1. **A claim is what + why, and the why is quoted.** Each rule or decision
-   a review reports carries `why`, `why_quote` and `why_from` (`pr_body`,
-   `issue`, `commit`, `reply`, `code_comment`). It's kept only if
-   `why_quote` is found in the source it names, with no model call. A
-   reason the model made up has nothing to match.
-2. **The why must add something.** It needs at least 3 content words that
+   a review reports carries `why_quote` and `why_from` (`pr_body`,
+   `issue`, `commit`, `reply`, `code_comment`: a comment's text, never code).
+   It's kept only if `why_quote` is found in the source it names, with no
+   model call, and the quote itself is stored as the reason: the model
+   can't make one up or reword one.
+2. **The quote must add something.** It needs at least 3 content words that
    neither the statement nor the evidence line has (code names split at `_`
    and case, common words ignored). "x has to exceed 20" for `if x > 20`
    adds one, so it's dropped.
@@ -43,7 +44,7 @@ none of the first three.
    messages only.
 4. **Nothing is the usual answer.** The prompt says most changes state no
    business reason and an empty list is correct. A PR proposes nothing then.
-5. **The why is kept.** A proposed claim's file holds `why`, and reviews see
+5. **The reason is kept.** A proposed claim's file holds it as `why`, and reviews see
    it next to the statement.
 
 Knowledge in a review posted before this has no `why`, so it's not proposed

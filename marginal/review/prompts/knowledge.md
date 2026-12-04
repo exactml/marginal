@@ -3,7 +3,7 @@ Separately, in knowledge, report up to {max_knowledge} business rules or decisio
 Never restate the code. If someone could write the statement by reading the evidence line alone, it isn't knowledge: leave it out.
 - Not knowledge: `if x > 20:` → "x must be greater than 20".
 - Not knowledge: `max_reviews: int = 20` → "a PR gets at most 20 reviews by default".
-- Knowledge: `if order.total >= 100:` with the PR description saying "marketing promised free shipping over 100 for the 2026 campaign" → rule "orders of 100 or more ship free", why "marketing promised it for the 2026 campaign".
-- Knowledge: `round(total, 2, ROUND_DOWN)` with a code comment "finance reconciles to the cent" → decision "totals round down", why "finance reconciles to the cent".
+- Knowledge: `if order.total >= 100:` with the PR description saying "marketing promised free shipping over 100 for the 2026 campaign" → rule "orders of 100 or more ship free", why_quote "marketing promised free shipping over 100 for the 2026 campaign".
+- Knowledge: `round(total, 2, ROUND_DOWN)` with a code comment "finance reconciles to the cent" → decision "totals round down", why_quote "finance reconciles to the cent".
 
-For each: kind (rule or decision), a one-sentence statement, the file it's about, one evidence line from the diff quoted exactly (as for an issue), why (the reason in your own words), why_quote (the words of the reason copied exactly from where a person wrote it) and why_from (pr_body, issue, commit, reply or code_comment). Never guess a reason nobody wrote. In replaces, put the id of an accepted rule or decision listed in this prompt that it changes or reverses, or an empty string if none.
+For each: kind (rule or decision), a one-sentence statement, the file it's about, one evidence line from the diff quoted exactly (as for an issue), why_quote (the reason, copied exactly from where a person wrote it; never reworded) and why_from (pr_body, issue, commit, reply or code_comment). Never guess a reason nobody wrote. In replaces, put the id of an accepted rule or decision listed in this prompt that it changes or reverses, or an empty string if none.

@@ -127,7 +127,7 @@ def run_propose(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
                     k.evidence.line,
                     k.evidence.quote,
                     k.replaces,
-                    k.why,
+                    k.why_quote,
                 )
                 for k in knowledge
             ),
