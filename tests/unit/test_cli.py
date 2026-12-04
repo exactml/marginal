@@ -47,6 +47,7 @@ from marginal.review.prompt import (
     KNOWLEDGE_INSTRUCTIONS,
     MAX_GRAPH_CONTEXT_CALLERS,
     MAX_REPLY_THREADS,
+    REDACTION_NOTE,
     build_finding_prompt,
     build_graph_context_section,
     build_replies_section,
@@ -719,13 +720,24 @@ def test_build_finding_prompt_redacts_a_secret_in_the_patch():
     assert prompt.endswith("--- marginal/config.py ---\n+api_key = '[REDACTED]'")
 
 
+def test_build_finding_prompt_says_when_marginal_redacted_the_diff():
+    redacted = [{"filename": "docs/redaction.md", "patch": "+`https://user:s3cr3t@host`"}]
+    clean = [{"filename": "a.py", "patch": "+x = 1"}]
+    # The author's own placeholder is theirs: no note.
+    written = [{"filename": "redact.py", "patch": '+_REDACTED = "[REDACTED]"'}]
+
+    assert REDACTION_NOTE in build_finding_prompt(redact_patches(redacted), [], [], ".")
+    assert REDACTION_NOTE not in build_finding_prompt(redact_patches(clean), [], [], ".")
+    assert REDACTION_NOTE not in build_finding_prompt(redact_patches(written), [], [], ".")
+
+
 def test_redacted_filenames_returns_only_files_whose_patch_changed():
     files = [
         {"filename": "clean.py", "patch": "+x = 1"},
         {"filename": "marginal/config.py", "patch": "+api_key = 'AKIAIOSFODNN7EXAMPLE'"},
     ]
 
-    assert redacted_filenames(files, redact_patches(files)) == ["marginal/config.py"]
+    assert redacted_filenames(redact_patches(files)) == ["marginal/config.py"]
 
 
 def test_redaction_warning_lines_empty_when_nothing_redacted():

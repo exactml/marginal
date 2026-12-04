@@ -657,7 +657,7 @@ def _review_files(
     if reviewer_model is None or not files:
         return [], [], [], None, [], None, []
     redacted = redact_patches(files)
-    redacted_files = redacted_filenames(files, redacted)
+    redacted_files = redacted_filenames(redacted)
     graph, graph_context = graph_and_context(path, files, enabled=config.context.code_graph)
     calls = level_calls(redacted, config.review.levels, config.models, graph, graph_context)
     try:
