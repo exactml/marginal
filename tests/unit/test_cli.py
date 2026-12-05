@@ -76,6 +76,7 @@ from marginal.review.render import (
     findings_table,
     footer_lines,
     is_ignored,
+    is_review_summary,
     partial_coverage_lines,
     redaction_warning_lines,
     review_limit_marker,
@@ -5801,3 +5802,7 @@ def test_an_empty_diff_says_nothing_was_reviewed(
     out = capsys.readouterr().out
     assert out.startswith("### 👾 marginal review · ⏭️ Nothing to review: no files changed")
     assert "No issues found" not in out
+
+
+def test_the_review_limit_notice_is_not_a_review_summary():
+    assert not is_review_summary(review_limit_notice(20))

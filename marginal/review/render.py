@@ -88,7 +88,9 @@ def review_limit_notice(max_reviews: int) -> str:
     """The one notice posted once a PR has had `max_reviews` reviews."""
     return "\n".join(
         [
-            summary_heading("⏸️ Not reviewed: review limit reached"),
+            # Not `summary_heading`: a notice isn't a review summary, so cost and
+            # run records never land on it.
+            "### 👾 marginal · ⏸️ Not reviewed: review limit reached",
             *alert(
                 "WARNING",
                 f"This PR has had {max_reviews} reviews",
