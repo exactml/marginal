@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: Rejecting a proposed edit to an accepted claim puts the accepted text back
+  on the knowledge branch instead of deleting the file, so the accepted claim stays.
+about: marginal/ui/server.py
+source: marginal/ui/server.py:67
+pr: 341
+author: exactml
