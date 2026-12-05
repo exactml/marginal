@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: 'The knowledge section shows one repo''s knowledge PR: the filtered repo,
+  otherwise the first served repo.'
+about: marginal-ui/src/App.tsx
+source: marginal-ui/src/App.tsx:152
+pr: 345
+author: exactml
