@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A model served by Ollama costs $0 unless the team sets a price for it in
+  `models.<role>.price`.
+about: marginal/providers/pricing.py
+source: marginal/providers/pricing.py:30
+pr: 350
+author: exactml
