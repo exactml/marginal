@@ -94,6 +94,7 @@ from marginal.review.render import (
     build_inline_comments,
     calls_in,
     calls_marker,
+    comment_body,
     config_change_lines,
     coverage_warning_lines,
     finding_lines,
@@ -813,6 +814,16 @@ def _post_review(
     inline = posted_fingerprints([c.get("body") for c in review_comments])
     inline |= current_fingerprints(review_comments, patches)
     posted_inline = {id(f) for f in new_findings if anchorable(f, patches)}
+    # One with no line in the diff gets a thread on its whole file instead of
+    # a summary entry, as long as the file is in the PR.
+    on_file = _post_file_comments(
+        client,
+        pr_number,
+        str(pull_request["head"]["sha"]),
+        [f for f in new_findings if id(f) not in posted_inline and f.file in patches],
+        patches,
+    )
+    posted_inline |= on_file
     in_body = [
         (f.severity, finding_tag(f))
         for f in findings
@@ -852,7 +863,7 @@ def _post_review(
         + [
             line
             for f in new_findings
-            if not anchorable(f, patches)
+            if not anchorable(f, patches) and id(f) not in on_file
             for line in [
                 *finding_lines(f),
                 fingerprint_marker(fingerprint_of(f, patches)),
@@ -877,6 +888,32 @@ def _post_review(
         ),
     )
     return True, already_reviewed, in_body
+
+
+def _post_file_comments(
+    client: GitHubClient,
+    pr_number: int,
+    head_sha: str,
+    findings: list[Finding],
+    patches: dict[str, str | None],
+) -> set[int]:
+    """Post each of `findings` as a comment on its whole file; the ids of the
+    ones posted. One GitHub refuses stays out, so it goes in the summary."""
+    posted = set()
+    for finding in findings:
+        try:
+            client.create_file_comment(
+                pr_number, comment_body(finding, patches), head_sha, finding.file
+            )
+        except GitHubError as error:
+            print(
+                f"marginal review: couldn't post a finding on {finding.file} ({error}), "
+                "so it's in the summary",
+                file=sys.stderr,
+            )
+            continue
+        posted.add(id(finding))
+    return posted
 
 
 def _record_calls(

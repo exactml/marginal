@@ -263,6 +263,18 @@ class GitHubClient:
         payload = {"body": body, "event": event, "comments": comments or []}
         return self._request("POST", f"/repos/{self._repo}/pulls/{number}/reviews", json=payload)
 
+    def create_file_comment(
+        self, number: int, body: str, commit_id: str, path: str
+    ) -> dict[str, object]:
+        """Post `body` as a review comment on the whole of `path`, not one line.
+
+        GitHub's "create a review" `comments` can't be file-level, so this is
+        its own call. Requires `permissions.write.comments`, like `create_review`.
+        """
+        self._require_write("comments")
+        payload = {"body": body, "commit_id": commit_id, "path": path, "subject_type": "file"}
+        return self._request("POST", f"/repos/{self._repo}/pulls/{number}/comments", json=payload)
+
     def update_review(self, number: int, review_id: int, body: str) -> dict[str, object]:
         """Replace the body of review `review_id`, one this token's account posted.
 

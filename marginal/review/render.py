@@ -276,21 +276,27 @@ def build_inline_comments(
         {
             "path": finding.file,
             **_span_fields(comment_span(finding, patches)),
-            "body": "\n".join(
-                [
-                    finding_badge(finding, with_location=False),
-                    "",
-                    finding.message,
-                    *why_lines(finding),
-                    "",
-                    fingerprint_marker(fingerprint_of(finding, patches)),
-                    *([by_marker(finding.by)] if finding.by else []),
-                ]
-            ),
+            "body": comment_body(finding, patches),
         }
         for finding in findings
         if finding.line is not None
     ]
+
+
+def comment_body(finding: Finding, patches: dict[str, str | None]) -> str:
+    """A finding's review comment, inline or on its whole file: the comment
+    already sits on the file, so its badge skips the location."""
+    return "\n".join(
+        [
+            finding_badge(finding, with_location=False),
+            "",
+            finding.message,
+            *why_lines(finding),
+            "",
+            fingerprint_marker(fingerprint_of(finding, patches)),
+            *([by_marker(finding.by)] if finding.by else []),
+        ]
+    )
 
 
 def anchorable(finding: Finding, patches: dict[str, str | None]) -> bool:
