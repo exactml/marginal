@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: 'A PR marginal never reviewed still gets an outcomes record (number, title,
+  link, `reviewed: False`) so the UI''s search can find it.'
+about: marginal/ui/outcomes.py
+source: marginal/ui/outcomes.py:43
+pr: 345
+author: exactml
