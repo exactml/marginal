@@ -5785,3 +5785,19 @@ def test_the_footer_links_the_reviewed_commit_and_how_marginal_reviews():
         "<sub>[`f6bbd55`](https://github.com/acme/widgets/commit/f6bbd55fefc17e63e6c5ed1b57794982aea8ee56)"
     )
     assert "Reply to a finding to dispute it" in line and "#how-it-works" in line
+
+
+def test_an_empty_diff_says_nothing_was_reviewed(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    monkeypatch.chdir(tmp_path)
+    _write_reviewer_config(tmp_path)
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = []
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
+
+    out = capsys.readouterr().out
+    assert out.startswith("### 👾 marginal review · ⏭️ Nothing to review: no files changed")
+    assert "No issues found" not in out
