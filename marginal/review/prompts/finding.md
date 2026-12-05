@@ -8,4 +8,5 @@ Then show your work, which is checked against the code before anything is posted
 - evidence: 1-3 lines of code the issue rests on, each with its file, its line number in the new version, and the line's text copied exactly. Quote only lines shown below (the diff or the caller context).
 - assumptions: what must be true for this to be a problem that you couldn't see; an empty list if none.
 - pre_existing: true only if the issue was already there before this pull request and the diff neither causes it nor makes it reachable; false otherwise.
+- cites: the id of the accepted rule or decision listed in this prompt that the issue breaks or reverses; an empty string if none.
 Don't report an issue you can't quote evidence for, or a stylistic nitpick.

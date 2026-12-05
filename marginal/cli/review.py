@@ -781,6 +781,11 @@ def _review_files(
         # No model was called, so there are no calls to report.
         return [d.finding for d in decisions if d.posted], [], redacted_files, exc, [], None, []
 
+    # A cited id the prompt didn't list would count a citation that never happened.
+    listed = {claim.id for claim in accepted}
+    for finding in found:
+        if finding.cites not in listed:
+            finding.cites = ""
     quoted = [
         k
         for k in found_knowledge

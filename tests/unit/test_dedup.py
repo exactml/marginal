@@ -1,6 +1,8 @@
 from marginal.review.dedup import (
     by_in,
     by_marker,
+    cites_in,
+    cites_marker,
     current_fingerprints,
     finding_fingerprint,
     fingerprint_marker,
@@ -281,3 +283,11 @@ def test_a_by_marker_quoted_in_an_older_findings_message_isnt_its_level():
 
     assert by_in(older) is None
     assert by_in(newer) == "light:anthropic:claude-haiku-5-5:low"
+
+
+def test_a_cites_marker_reads_back_only_after_the_fingerprint():
+    quoted = cites_marker("abc123")
+    older = f"🟡 **Medium**\n\nSee {quoted}.\n{fingerprint_marker('0' * 16)}"
+
+    assert cites_in(older) is None
+    assert cites_in(f"{older}\n{cites_marker('free-shipping')}") == "free-shipping"

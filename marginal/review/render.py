@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Sequence
 
 from marginal.graph.diff import _hunk_ranges
-from marginal.review.dedup import by_marker, fingerprint_marker, fingerprint_of
+from marginal.review.dedup import by_marker, cites_marker, fingerprint_marker, fingerprint_of
 from marginal.review.prompt import PromptOverBudget
 from marginal.review.redact import redact_secrets
 from marginal.review.schema import Finding, Severity
@@ -297,6 +297,7 @@ def comment_body(
             "",
             fingerprint_marker(fingerprint_of(finding, patches)),
             *([by_marker(finding.by)] if finding.by else []),
+            *([cites_marker(finding.cites)] if finding.cites else []),
         ]
     )
 

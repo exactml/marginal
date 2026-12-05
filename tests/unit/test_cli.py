@@ -42,6 +42,7 @@ from marginal.review import Checks, Evidence, Finding, Severity
 from marginal.review.cost import runs_in, usage_in, with_cost
 from marginal.review.dedup import (
     by_marker,
+    cites_in,
     finding_fingerprint,
     fingerprint_marker,
     fingerprint_of,
@@ -2614,6 +2615,7 @@ def test_review_format_json_includes_surviving_findings(
             ],
             "assumptions": [],
             "pre_existing": False,
+            "cites": "",
             "reviewed_before": False,
             "checks": {
                 "quotes_verified": 1,
@@ -2962,6 +2964,49 @@ def test_review_loads_accepted_knowledge_from_the_base_commit(
     assert "loaded 1 accepted rule(s) and decision(s)" in capsys.readouterr().err
 
 
+def test_a_finding_citing_an_accepted_claim_carries_its_id_and_an_unlisted_id_is_dropped(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    monkeypatch.chdir(tmp_path)
+    base = {".marginal/config.yaml": _BASE_CONFIG, _KNOWLEDGE_FILE: _KNOWLEDGE}
+    client = mock_github_client.return_value
+    client.get_file.side_effect = _base_commit(base)
+    client.list_files.side_effect = lambda path, ref: [f for f in base if f.startswith(path)]
+    client.get_files.side_effect = lambda paths, ref: {p: base[p] for p in paths if p in base}
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = [
+        {
+            "filename": "shop/selection.py",
+            "patch": "@@ -0,0 +1,2 @@\n+levels.reverse()\n+top = levels.pop()",
+        }
+    ]
+    client.list_review_comments.return_value = []
+
+    def finding(line, quote, cites):
+        found = _evidenced(
+            file="shop/selection.py",
+            line=line,
+            severity=Severity.HIGH,
+            message=f"m{line}",
+            quote=quote,
+        )
+        return found.model_copy(update={"cites": cites})
+
+    mock_provider.return_value.generate_structured = AsyncMock(
+        return_value=_findings_response(
+            finding(1, "levels.reverse()", "a3f91c"),
+            # An id the prompt never listed: made up, so not a citation.
+            finding(2, "top = levels.pop()", "ffffff"),
+        )
+    )
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
+
+    bodies = {c["line"]: c["body"] for c in client.create_review.call_args.kwargs["comments"]}
+    assert cites_in(bodies[1]) == "a3f91c"
+    assert cites_in(bodies[2]) is None
+
+
 def test_review_ignores_knowledge_the_pr_adds_or_about_other_files(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):
@@ -3139,6 +3184,7 @@ def test_review_of_two_commits_reviews_the_compare_diff_with_base_config(
                 ],
                 "assumptions": [],
                 "pre_existing": False,
+                "cites": "",
                 "reviewed_before": False,
                 "checks": {
                     "quotes_verified": 1,
