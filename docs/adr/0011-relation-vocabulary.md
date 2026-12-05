@@ -69,6 +69,10 @@ affected if this changes*, *why is this like this*, and *who should review this*
 | `decisionAbout` | decision → component | | maintainer reply to a finding, review |
 | `constrains` (`constrainedBy`) | rule → component | | review |
 
+Since ADR 0015, a pull request proposes only `constrains` and
+`decisionAbout`, from its review; the evidence column above is where the
+other relations could come from, not what is proposed.
+
 The first seven are the **structural layer**: what the code is made of. The
 last two are the **business layer**: what the organization requires and why,
 which is what nobody can read off the code later. `rule` and `decision` are

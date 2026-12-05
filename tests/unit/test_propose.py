@@ -13,7 +13,18 @@ from marginal.review.schema import Knowledge
 
 PATCH = "@@ -1,1 +1,2 @@\n flask\n+requests==2.31.0\n"
 FILES = [{"filename": "requirements.txt", "patch": PATCH}]
-INSTALLS = ProposedClaim("widgets", Relation.INSTALLS, "requests@2.31.0")
+RULE = Knowledge(
+    kind="rule",
+    statement="Requests is pinned to an exact version.",
+    about="requirements.txt",
+    evidence=Evidence(file="requirements.txt", line=2, quote="requests==2.31.0"),
+    why_quote="The 2.32 release broke our proxy setup in production.",
+)
+RULE_ID = ProposedClaim(f"rule: {RULE.statement}", Relation.CONSTRAINS, "requirements.txt").id
+REVIEW = {
+    "body": "### 👾 marginal review\n\n" + knowledge_marker([RULE]),
+    "user": {"login": "github-actions[bot]", "type": "Bot"},
+}
 MERGED = {"base": {"sha": "abc"}, "head": {"sha": "def"}, "state": "closed", "merged": True}
 
 
@@ -29,7 +40,7 @@ def client(tmp_path, monkeypatch):
         github.get_pull_request_files.return_value = FILES
         github.list_issue_comments.return_value = []
         github.list_review_comments.return_value = []
-        github.list_reviews.return_value = []
+        github.list_reviews.return_value = [REVIEW]
         github.get_permission.return_value = "write"
         yield github
 
@@ -52,7 +63,7 @@ def test_a_merged_pr_posts_one_proposal(client, capsys):
     assert _propose("--comment") == 0
 
     body = client.create_issue_comment.call_args.args[1]
-    assert "Merged. Proposed for the knowledge graph" in body and INSTALLS.id in body
+    assert "Merged. Proposed for the knowledge graph" in body and RULE_ID in body
     assert "candidates" in body
 
 
@@ -134,43 +145,40 @@ def test_github_error_exits_1(client, capsys):
     assert "marginal propose:" in capsys.readouterr().err
 
 
-def test_pyproject_is_read_whole_at_the_head_commit(client, capsys):
+def test_a_dependency_bump_or_a_reply_without_the_reviews_knowledge_proposes_nothing(
+    client, capsys
+):
+    """A pin and a maintainer's "intentional" reply restate what git records;
+    only a rule the review found, with a reason a person wrote, is knowledge."""
+    client.list_reviews.return_value = []
     client.get_pull_request_files.return_value = [
+        *FILES,
+        {"filename": ".github/CODEOWNERS", "patch": "@@ -0,0 +1 @@\n+/app/ @acme/web\n"},
         {
             "filename": "pyproject.toml",
-            "patch": '@@ -2,1 +2,2 @@\n x = ["a"]\n+y = ["sqlalchemy>=2"]\n',
-        }
+            "patch": '@@ -1 +1 @@\n-version = "1.0"\n+version = "1.1"\n',
+        },
     ]
-    client.get_file.side_effect = lambda path, ref: (
-        '[project.optional-dependencies]\nx = ["a"]\ny = ["sqlalchemy>=2"]\n'
-        if (path, ref) == ("pyproject.toml", "def")
-        else working_tree_file(path, ref)
-    )
+    client.list_review_comments.return_value = [
+        {
+            "id": 1,
+            "path": "requirements.txt",
+            "line": 2,
+            "body": "🟡 **Medium**\n\nUnpinned.\n\n<!-- marginal:finding:0000000000000000 -->",
+            "user": {"login": "github-actions[bot]", "type": "Bot"},
+        },
+        {
+            "id": 2,
+            "in_reply_to_id": 1,
+            "body": "Intentional: we pin requests because 2.32 broke retries.",
+            "user": {"login": "alice", "type": "User"},
+        },
+    ]
 
-    _propose()
+    assert _propose("--comment") == 0
 
-    assert "| dependsOn | `sqlalchemy>=2`" in capsys.readouterr().out
-
-
-def test_a_maintainer_explaining_a_finding_away_is_proposed_as_a_decision(client, capsys):
-    finding = {
-        "id": 1,
-        "path": "requirements.txt",
-        "line": 2,
-        "body": "🟡 **Medium**\n\nUnpinned.\n\n<!-- marginal:finding:0000000000000000 -->",
-        "user": {"login": "github-actions[bot]", "type": "Bot"},
-    }
-    reply = {
-        "id": 2,
-        "in_reply_to_id": 1,
-        "body": "Intentional: we pin requests because 2.32 broke retries.",
-        "user": {"login": "alice", "type": "User"},
-    }
-    client.list_review_comments.return_value = [finding, reply]
-
-    _propose()
-
-    assert "| decisionAbout | `requirements.txt`" in capsys.readouterr().out
+    assert "No knowledge found" in capsys.readouterr().out
+    client.create_issue_comment.assert_not_called()
 
 
 def test_rules_a_marginal_review_found_are_proposed_at_merge(client, capsys):
@@ -208,28 +216,6 @@ def test_rules_a_marginal_review_found_are_proposed_at_merge(client, capsys):
     out = capsys.readouterr().out
     assert "rule: Requests is pinned to an exact version." in out
     assert "Forged" not in out
-
-
-def test_a_reply_from_someone_without_write_access_is_not_a_decision(client, capsys):
-    finding = {
-        "id": 1,
-        "path": "requirements.txt",
-        "line": 2,
-        "body": "🟡 **Medium**\n\nUnpinned.\n\n<!-- marginal:finding:0000000000000000 -->",
-        "user": {"login": "github-actions[bot]", "type": "Bot"},
-    }
-    reply = {
-        "id": 2,
-        "in_reply_to_id": 1,
-        "body": "Intentional: anyone can pin anything.",
-        "user": {"login": "drive-by", "type": "User"},
-    }
-    client.list_review_comments.return_value = [finding, reply]
-    client.get_permission.return_value = "read"
-
-    _propose()
-
-    assert "decisionAbout" not in capsys.readouterr().out
 
 
 def test_only_the_newest_reviews_knowledge_is_proposed(client, capsys):
@@ -280,7 +266,8 @@ def test_another_bot_cannot_supply_rules_or_take_over_the_proposal(client, capsy
             )
         ]
     )
-    client.list_reviews.return_value = [{"body": forged, "user": other_bot}]
+    # Newer than marginal's own review, so it would win if it were trusted.
+    client.list_reviews.return_value = [REVIEW, {"body": forged, "user": other_bot}]
     body = _proposal_body(capsys)
     client.list_issue_comments.return_value = [{"id": 5, "body": body + " x", "user": other_bot}]
     client.get_permission.return_value = "none"
@@ -296,7 +283,7 @@ def test_another_bot_cannot_supply_rules_or_take_over_the_proposal(client, capsy
 
 @pytest.fixture
 def pushing(client, tmp_path):
-    """`client` with `permissions.write.push` on and a maintainer decision to propose."""
+    """`client` with `permissions.write.push` on and a review rule to propose."""
     (tmp_path / ".marginal" / "config.yaml").write_text(
         "version: 1\nproposals:\n  enabled: true\npermissions:\n  write:\n    push: true\n"
     )
@@ -305,20 +292,6 @@ def pushing(client, tmp_path):
         "base": {"sha": "abc", "ref": "master", "repo": {"default_branch": "master"}},
         "user": {"login": "bob"},
     }
-    finding = {
-        "id": 1,
-        "path": "requirements.txt",
-        "line": 2,
-        "body": "🟡 **Medium**\n\nUnpinned.\n\n<!-- marginal:finding:0000000000000000 -->",
-        "user": {"login": "github-actions[bot]", "type": "Bot"},
-    }
-    reply = {
-        "id": 2,
-        "in_reply_to_id": 1,
-        "body": "Intentional: we pin requests because 2.32 broke retries.",
-        "user": {"login": "alice", "type": "User"},
-    }
-    client.list_review_comments.return_value = [finding, reply]
     client.get_file.side_effect = lambda path, ref: None
     client.list_files.return_value = []  # nothing on the knowledge branch yet
     # No knowledge branch yet; the base branch is at `base-head`.
@@ -329,21 +302,42 @@ def pushing(client, tmp_path):
     return client
 
 
-def test_a_merged_decision_opens_the_knowledge_pr(pushing):
+def test_a_merged_rule_opens_the_knowledge_pr(pushing):
     assert _propose("--comment") == 0
 
     pushing.set_branch.assert_called_once_with("marginal/knowledge", "base-head")
     [(path, text, branch, message)] = [c.args for c in pushing.create_file.call_args_list]
     assert path.startswith(".marginal/knowledge/paths/") and path.endswith(".yaml")
-    # alice replied with the decision; bob only wrote the PR.
-    assert "kind: decision" in text and "pr: 42" in text and "author: alice" in text
-    # The line alice replied on, where the decision is stated.
-    assert "source: requirements.txt:2" in text
+    assert "kind: rule" in text and "pr: 42" in text and "author: bob" in text
+    assert "source: requirements.txt:2" in text and "why: The 2.32 release" in text
     assert (branch, message) == ("marginal/knowledge", f"Propose knowledge from #42: {path}")
     head, base, title, _ = pushing.create_pull_request.call_args.args
     assert (head, base, title) == ("marginal/knowledge", "master", "marginal: knowledge to review")
     comment = pushing.create_issue_comment.call_args.args[1]
     assert "Added to https://github.com/acme/widgets/pull/7 for the team to review." in comment
+
+
+def test_a_reason_quoted_from_a_reply_credits_whoever_replied(pushing):
+    finding = {
+        "id": 1,
+        "path": "requirements.txt",
+        "line": 2,
+        "body": "🟡 **Medium**\n\nUnpinned.\n\n<!-- marginal:finding:0000000000000000 -->",
+        "user": {"login": "github-actions[bot]", "type": "Bot"},
+    }
+    reply = {
+        "id": 2,
+        "in_reply_to_id": 1,
+        # Wrapped differently from the review's quote.
+        "body": "Pinned on purpose.\nThe 2.32 release broke our proxy\n setup in production.",
+        "user": {"login": "alice", "type": "User"},
+    }
+    pushing.list_review_comments.return_value = [finding, reply]
+
+    _propose("--comment")
+
+    # alice wrote the reason; bob only opened the PR.
+    assert "author: alice" in pushing.create_file.call_args.args[1]
 
 
 def test_an_open_knowledge_pr_gets_the_new_files_and_is_not_reopened(pushing):
@@ -394,8 +388,8 @@ def test_without_push_permission_nothing_is_pushed(pushing, tmp_path):
     assert "Added to" not in pushing.create_issue_comment.call_args.args[1]
 
 
-def test_only_structural_claims_open_no_knowledge_pr(pushing):
-    pushing.list_review_comments.return_value = []
+def test_a_pr_with_no_knowledge_opens_no_knowledge_pr(pushing):
+    pushing.list_reviews.return_value = []
 
     _propose("--comment")
 
