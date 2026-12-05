@@ -707,25 +707,9 @@ def test_default_proposals_ignore_paths_drops_release_notes_and_marginal_files(
     assert "Pricing rule." in text and ignored_file not in path
 
 
-def test_proposals_ignore_paths_drops_decisions_and_stops_empty_push(pushing, capsys):
-    pushing.get_pull_request_files.return_value = [
-        {"filename": ".marginal/config.yaml", "patch": "@@ -1 +1 @@\n+x"}
-    ]
-    pushing.list_review_comments.return_value = [
-        {
-            "id": 1,
-            "path": ".marginal/config.yaml",
-            "line": None,
-            "body": "🟡 **Medium**\n\nNote.\n\n<!-- marginal:finding:0000000000000000 -->",
-            "user": {"login": "github-actions[bot]", "type": "Bot"},
-        },
-        {
-            "id": 2,
-            "in_reply_to_id": 1,
-            "body": "Intentional: kept for backwards compatibility.",
-            "user": {"login": "alice", "type": "User"},
-        },
-    ]
+def test_only_ignored_claims_post_nothing_and_push_nothing(pushing, capsys):
+    pushing.list_review_comments.return_value = []
+    _mixed_knowledge_pr(pushing, [(".marginal/config.yaml", "Config rule.")])
 
     assert _propose("--comment") == 0
 
