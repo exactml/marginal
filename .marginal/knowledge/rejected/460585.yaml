@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A finding counts as no longer applying when its line was restored to what
+  it was before the pull request.
+about: marginal/review/prompts/recheck.md
+source: marginal/review/prompts/recheck.md:1
+pr: 335
+author: exactml
