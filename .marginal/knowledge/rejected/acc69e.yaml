@@ -1,0 +1,7 @@
+repo: marginal
+kind: decision
+statement: This is the trade-off this PR takes on purpose, and the PR body says so.
+about: marginal/review/dedup.py
+source: marginal/review/dedup.py:171
+pr: 331
+author: exactml
