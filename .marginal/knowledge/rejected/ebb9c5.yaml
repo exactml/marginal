@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: The marginal verdict fails while a finding that this PR introduced, rated
+  high or worse, is still open.
+about: .marginal/config.yaml
+source: .marginal/config.yaml:8
+pr: 343
+author: exactml
