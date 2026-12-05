@@ -421,26 +421,19 @@ With the config above:
 
 Each file is reviewed once, with one model call per level that has files, run at the same time. Files where one calls a definition the other changes share the higher level. One `max_comments` limit, one `max_prompt_tokens` budget (every level's prompt counts) and one verdict cover the whole PR. If a level's model fails (a typo in its name, a missing key), its files are reviewed by `models.reviewer` and the summary says so. `--provider` and `--model` turn levels off for that run.
 
-The summary names the model and effort that reviewed each group, and `--format json` lists each file's level with the rule that decided it, and tokens and cost per level (`levels`). `effort` reaches Anthropic and OpenAI models (as OpenAI's `reasoning_effort`); a model that doesn't support a value fails the call, and Ollama and Claude Code ignore it. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
+The summary's "What marginal looked at" table names the model and effort that reviewed each group (Close look, Standard, Quick look), and every file it skipped and why, and `--format json` lists each file's level with the rule that decided it, and tokens and cost per level (`levels`). `effort` reaches Anthropic and OpenAI models (as OpenAI's `reasoning_effort`); a model that doesn't support a value fails the call, and Ollama and Claude Code ignore it. `marginal doctor` lists each level with its price, and notes a model marginal doesn't know (often a typo) or levels the wrong way round, such as a pricier model on `light` than on `standard`.
 
 ### Review cost
 
-Each summary ends with one collapsed footer: what its own review cost, with each model's tokens, and what marginal's reviews of the PR have cost so far:
+Each summary has one cost line: what its own push cost, and what marginal's reviews of the PR have cost so far:
 
 ```
-▶ This review: $0.09 over 2 model calls · Cost so far: $0.71 over 8 model calls
-
-  This review
-  - anthropic / claude-opus-5-5, high effort: 14,200 in · 2,100 out · $0.0840 (1 call)
-  - openai / gpt-5-mini: 9,000 in · 300 out · $0.0060 (1 call)
-
-  Cost so far
-  - anthropic / claude-opus-5-5, high effort: $0.35 (2 calls)
-  - anthropic / claude-opus-5-5: $0.36 (5 calls)
-  - openai / gpt-5-mini: $0.0060 (1 call)
+💸 $0.09 for this push · $0.71 for the whole PR
 ```
 
-Every model call counts: each level, and the re-check of earlier findings. A push that posts nothing still adds its calls: the newest summary is updated in place, with a "later pushes with nothing new" line under its own review. `marginal compact --comment` adds its re-check call to that summary the same way, on a "later re-check (marginal compact)" line; it doesn't count as a review. Cache reads and writes are priced at their own rates, and a long prompt at its tier. Prices come from Pydantic's [genai-prices](https://github.com/pydantic/genai-prices) data, bundled with the package: a review makes no network call for them, and new prices arrive with a new genai-prices version. For a negotiated rate, a model newer than that data, or a model you host, set `models.<role>.price` (USD per million tokens; a cache price you leave out is charged at `input`). A model with no price shows as "price unknown", never as $0. The exception is a model Ollama serves: it runs on your own hardware, so it costs $0 unless you set its `price`. The tokens are kept with the dollars, in hidden markers in the summary, so the cost can be worked out again: one per review round (its number, its date without a time, whether it posted, and its calls by model) and one for the PR's total. `--format json` reports `cost_usd` per level and in total. `marginal stats` sums it across PRs by model and effort, and its `--format json` lists each PR's dates, model breakdown and review rounds, enough to graph cost per day or per round; `marginal stats --pr N` shows one PR's rounds. Each posted finding records, hidden, the level, provider, model and effort that found it, and `marginal stats` lists how many each one posted and how many were fixed or dismissed. It also divides the cost of the PRs whose every call has a price by the findings fixed on them, as the cost per fixed finding.
+The breakdown by model, effort and tokens is kept in hidden markers in the summary, for `marginal stats` and `marginal ui`.
+
+Every model call counts: each level, and the re-check of earlier findings. A push that posts nothing still adds its calls to the newest summary's total, and so does `marginal compact --comment`'s re-check, which doesn't count as a review. Cache reads and writes are priced at their own rates, and a long prompt at its tier. Prices come from Pydantic's [genai-prices](https://github.com/pydantic/genai-prices) data, bundled with the package: a review makes no network call for them, and new prices arrive with a new genai-prices version. For a negotiated rate, a model newer than that data, or a model you host, set `models.<role>.price` (USD per million tokens; a cache price you leave out is charged at `input`). A model with no price shows as "price unknown", never as $0. The exception is a model Ollama serves: it runs on your own hardware, so it costs $0 unless you set its `price`. The tokens are kept with the dollars, in hidden markers in the summary, so the cost can be worked out again: one per review round (its number, its date without a time, whether it posted, and its calls by model) and one for the PR's total. `--format json` reports `cost_usd` per level and in total. `marginal stats` sums it across PRs by model and effort, and its `--format json` lists each PR's dates, model breakdown and review rounds, enough to graph cost per day or per round; `marginal stats --pr N` shows one PR's rounds. Each posted finding records, hidden, the level, provider, model and effort that found it, and `marginal stats` lists how many each one posted and how many were fixed or dismissed. It also divides the cost of the PRs whose every call has a price by the findings fixed on them, as the cost per fixed finding.
 
 ### Policies
 
