@@ -1,0 +1,7 @@
+repo: marginal
+kind: decision
+statement: 'Leaving as is: every consumer filters on `reviewed` already.'
+about: marginal/ui/outcomes.py
+source: marginal/ui/outcomes.py:158
+pr: 345
+author: exactml
