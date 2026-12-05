@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: marginal requires Python 3.11 or newer, dropping 3.10 because it reaches
+  end of life in October 2026.
+about: pyproject.toml
+source: changelog.d/326.breaking.md:1
+pr: 327
+author: exactml
