@@ -93,6 +93,9 @@ class Finding(BaseModel):
     # The issue was on the base branch already and this PR doesn't cause it.
     # `decide` clears it when a verified quote is on a line the PR added.
     pre_existing: bool = False
+    # The id of the accepted rule or decision it rests on; marginal clears one
+    # that wasn't in the prompt, so `marginal stats` counts real citations only.
+    cites: str = ""
 
     # Set by `marginal.review.evidence.decide`; never part of the model's output.
     _checks: Checks | None = PrivateAttr(default=None)

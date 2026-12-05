@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { type Claim, editClaim, fetchProposals, type Level, type Proposals, rejectClaim } from "./api";
+import {
+  type Claim,
+  editClaim,
+  fetchOutcomes,
+  fetchProposals,
+  type Level,
+  type Outcome,
+  type Outcomes,
+  type Proposals,
+  rejectClaim,
+} from "./api";
 import { Inline } from "./Inline";
 import { repoName } from "./Reviews";
 
 type View = "proposals" | "accepted";
+// A finding that cited an accepted claim, from the synced reviews.
+type Citation = { pr: number; outcome: Outcome; url: string | null };
 
 const SHORT: Record<Level, string> = { critical: "crit", high: "high", medium: "med", low: "low" };
 
@@ -36,6 +48,7 @@ export function Knowledge(props: { repo: string; repos: string[]; onRepo: (repo:
   const [confirming, setConfirming] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [outcomes, setOutcomes] = useState<Outcomes | null>(null);
 
   const load = useCallback(async (refresh = false) => {
     setBusy(true);
@@ -53,6 +66,21 @@ export function Knowledge(props: { repo: string; repos: string[]; onRepo: (repo:
   useEffect(() => {
     load();
   }, [load]);
+
+  // Citations come from the reviews' synced cache; without it, none are shown.
+  useEffect(() => {
+    fetchOutcomes().then(setOutcomes, () => setOutcomes(null));
+  }, []);
+  const citations = useMemo(() => {
+    const byClaim = new Map<string, Citation[]>();
+    for (const p of outcomes?.prs ?? []) {
+      if (p.repo !== props.repo) continue;
+      for (const f of p.findings) {
+        if (f.cites) byClaim.set(f.cites, [...(byClaim.get(f.cites) ?? []), { pr: p.number, outcome: f.outcome, url: f.url }]);
+      }
+    }
+    return byClaim;
+  }, [outcomes, props.repo]);
 
   const pr = data?.pull_request ?? null;
   // Per PR, not per commit: each reject or edit moves the head.
@@ -268,6 +296,7 @@ export function Knowledge(props: { repo: string; repos: string[]; onRepo: (repo:
                 claim={c}
                 selected={current === c}
                 kept={view === "proposals" && kept.has(c.path)}
+                cited={view === "accepted" ? citations.get(c.id)?.length ?? 0 : null}
                 onSelect={() => setSelected(i)}
               />
             ))}
@@ -287,6 +316,7 @@ export function Knowledge(props: { repo: string; repos: string[]; onRepo: (repo:
                 claim={c}
                 selected={current === c}
                 kept={view === "proposals" && kept.has(c.path)}
+                cited={view === "accepted" ? citations.get(c.id)?.length ?? 0 : null}
                 onSelect={() => setSelected(flagged.length + i)}
               />
             ))}
@@ -309,6 +339,8 @@ export function Knowledge(props: { repo: string; repos: string[]; onRepo: (repo:
               onEdit={() => setDraft(draftFor(current))}
               onDraft={setDraft}
               onSave={save}
+              citations={view === "accepted" ? citations.get(current.id) ?? [] : null}
+              days={outcomes?.days ?? null}
             />
           )}
         </div>
@@ -326,8 +358,8 @@ export function Knowledge(props: { repo: string; repos: string[]; onRepo: (repo:
   );
 }
 
-function Item(props: { claim: Claim; selected: boolean; kept: boolean; onSelect: () => void }) {
-  const { claim, selected, kept, onSelect } = props;
+function Item(props: { claim: Claim; selected: boolean; kept: boolean; cited: number | null; onSelect: () => void }) {
+  const { claim, selected, kept, cited, onSelect } = props;
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: "nearest" });
@@ -355,6 +387,7 @@ function Item(props: { claim: Claim; selected: boolean; kept: boolean; onSelect:
           {claim.pr && <> · #{claim.pr}</>}
           {claim.change === "edit" && <> · edits an accepted claim</>}
           {claim.pending === "edit" && <> · edit pending</>}
+          {cited ? <> · cited {cited}×</> : null}
         </span>
       </span>
       <span className={`sev ${claim.level ?? ""}`}>{mark}</span>
@@ -378,8 +411,10 @@ function Pane(props: {
   onEdit: () => void;
   onDraft: (text: string | null) => void;
   onSave: () => void;
+  citations: Citation[] | null;
+  days: number | null;
 }) {
-  const { claim, draft, view } = props;
+  const { claim, draft, view, citations } = props;
   const github = `https://github.com/${props.repo}`;
   const into = props.prNumber ? `#${props.prNumber}` : "a new knowledge PR";
   const fileRef = view === "proposals" ? "marginal/knowledge" : props.defaultBranch;
@@ -393,6 +428,26 @@ function Pane(props: {
       <h1 className={`statement${claim.pending === "removal" ? " gone" : ""}`}>
         <Inline text={claim.statement} />
       </h1>
+      {citations && props.days !== null && (
+        <p className="meta">
+          {citations.length ? (
+            <>
+              Cited by {citations.length} finding{citations.length === 1 ? "" : "s"}:{" "}
+              {citations.map((c, i) => (
+                <span key={i}>
+                  {i > 0 && ", "}
+                  <a href={c.url ?? `https://github.com/${props.repo}/pull/${c.pr}`} target="_blank" rel="noreferrer">
+                    #{c.pr}
+                  </a>{" "}
+                  {c.outcome}
+                </span>
+              ))}
+            </>
+          ) : (
+            <>No finding cited it in the last {props.days} days of reviews.</>
+          )}
+        </p>
+      )}
       {claim.pending && (
         <p className="pending">
           {claim.pending === "removal" ? "Removal" : "An edit"} pending in {into}: merging it{" "}

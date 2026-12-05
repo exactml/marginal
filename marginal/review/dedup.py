@@ -19,6 +19,7 @@ _HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _SEVERITY = re.compile(r"^\S+ \*\*(Critical|High|Medium|Low)\*\*")
 _PROMPT_MARKER = re.compile(r"<!-- marginal:prompt:([0-9a-f]{16}) -->")
 _BY_MARKER = re.compile(r"<!-- marginal:by:(.+?) -->")
+_CITES_MARKER = re.compile(r"<!-- marginal:cites:([\w.-]+) -->")
 
 
 def finding_fingerprint(
@@ -86,6 +87,23 @@ def by_in(body: str | None) -> str | None:
         body = body[fingerprints[-1].end() :]
     matches = _BY_MARKER.findall(body)
     return matches[-1].replace(chr(92) + "u003e", ">") if matches else None
+
+
+def cites_marker(claim_id: str) -> str:
+    """The hidden HTML comment naming the accepted claim a posted finding rests on."""
+    return f"<!-- marginal:cites:{claim_id} -->"
+
+
+def cites_in(body: str | None) -> str | None:
+    """The claim id `cites_marker` left in `body`, or None. Like `by_in`, only
+    a marker after the last fingerprint counts, so a quoted one can't add a
+    citation."""
+    body = body or ""
+    fingerprints = list(_MARKER.finditer(body))
+    if fingerprints:
+        body = body[fingerprints[-1].end() :]
+    matches = _CITES_MARKER.findall(body)
+    return matches[-1] if matches else None
 
 
 def posted_fingerprints(bodies: Iterable[str | None]) -> set[str]:

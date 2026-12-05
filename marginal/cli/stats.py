@@ -18,7 +18,7 @@ from marginal.config.schema import PermissionsConfig
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
 from marginal.review.cost import Totals, add, label, money, runs_in, total_usd, usage_in
-from marginal.review.dedup import by_in
+from marginal.review.dedup import by_in, cites_in
 from marginal.review.render import SEVERITY_EMOJI, calls_in, is_review_summary
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 
@@ -112,6 +112,8 @@ def finding_rows(
                 "severity": PRE_EXISTING if match.group("pre") else match.group(1).lower(),
                 "outcome": outcome,
                 "by": by_in(body),
+                # The accepted claim it rests on, None for most.
+                "cites": cites_in(body),
                 "path": comment.get("path"),
                 # An outdated comment (its line pushed out of the diff) keeps `original_line`.
                 "line": comment.get("line") or comment.get("original_line"),
@@ -152,9 +154,10 @@ def summarize(repo: str, days: int, prs: list[dict[str, object]]) -> dict[str, o
             **{f"{o}_rate": round(outcomes[o] / posted, 2) if posted else None for o in OUTCOMES},
             "by_level": _by_level(prs),
         },
+        "citations": _citations(prs),
         "cost": _cost(prs),
         "prs": [
-            {k: v for k, v in pr.items() if k not in ("severities", "by", "usage")}
+            {k: v for k, v in pr.items() if k not in ("severities", "by", "cited", "usage")}
             | {"cost_usd": _pr_cost(pr["usage"]), "by_model": pr["usage"]}
             for pr in prs
         ],
@@ -174,6 +177,22 @@ def _by_level(prs: list[dict[str, object]]) -> dict[str, dict[str, object]]:
             **{f"{o}_rate": round(counts[key, o] / n, 2) for o in ("fixed", "dismissed")},
         }
         for key, n in posted.most_common()
+    }
+
+
+def _citations(prs: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    """Per accepted claim, the findings that cited it, by outcome, and on
+    which PRs, most cited first: a claim cited by fixed findings earns its
+    place in the knowledge folder; one never cited may not."""
+    counts = Counter((claim, outcome) for pr in prs for claim, outcome in pr["cited"])
+    cited = Counter(claim for pr in prs for claim, _ in pr["cited"])
+    return {
+        claim: {
+            "cited": n,
+            **{o: counts[claim, o] for o in OUTCOMES},
+            "prs": [pr["number"] for pr in prs if any(c == claim for c, _ in pr["cited"])],
+        }
+        for claim, n in cited.most_common()
     }
 
 
@@ -219,9 +238,10 @@ def _pr_stats(
     ]
     if not summaries:
         return None
-    outcomes = finding_outcomes(
+    rows = finding_rows(
         client.list_review_comments(number), client.list_review_threads(number), trusted
     )
+    outcomes = [(r["severity"], r["outcome"], r["by"]) for r in rows]
     counts = Counter(outcome for _, outcome, _ in outcomes)
     # The highest running count marks the summary with the newest cost.
     latest = max(reversed(summaries), key=calls_in)
@@ -237,6 +257,7 @@ def _pr_stats(
         **{o: counts[o] for o in OUTCOMES},
         "severities": [s for s, _, _ in outcomes],
         "by": [(by, outcome) for _, outcome, by in outcomes],
+        "cited": [(r["cites"], r["outcome"]) for r in rows if r["cites"]],
         "usage": usage_in(latest),
         "runs": _runs(summaries),
     }
@@ -288,6 +309,7 @@ def _text(result: dict[str, object]) -> list[str]:
         f"Findings: {findings['posted']} posted · {by_severity}",
         f"Outcome: {outcome}",
         *_by_level_text(findings["by_level"]),
+        *_citations_text(result["citations"]),
     ]
 
 
@@ -305,6 +327,15 @@ def _by_level_text(by_level: dict[str, dict[str, object]]) -> list[str]:
                 f" · {entry[o]} {o} ({entry[f'{o}_rate']:.0%})" for o in ("fixed", "dismissed")
             )
         )
+    return lines
+
+
+def _citations_text(citations: dict[str, dict[str, object]]) -> list[str]:
+    lines = ["Accepted knowledge cited:"] if citations else []
+    for claim, entry in citations.items():
+        prs = ", ".join(f"#{n}" for n in entry["prs"])
+        outcome = " · ".join(f"{entry[o]} {o}" for o in OUTCOMES if entry[o])
+        lines.append(f"  {claim}: {entry['cited']} finding(s) · {outcome} · {prs}")
     return lines
 
 

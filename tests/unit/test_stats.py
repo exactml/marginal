@@ -8,7 +8,7 @@ from marginal.cli import main
 from marginal.cli.compact import DISMISSED_SUFFIX, _resolution
 from marginal.cli.stats import _cost, finding_outcomes, finding_rows
 from marginal.review.cost import cost_block, new_run, with_cost
-from marginal.review.dedup import by_marker, fingerprint_marker
+from marginal.review.dedup import by_marker, cites_marker, fingerprint_marker
 from marginal.review.render import calls_marker
 from marginal.review.replies import RESOLVED_MARKER
 from marginal.review.schema import Recheck
@@ -20,12 +20,14 @@ _SUMMARY = "### 👾 marginal review\n\n**1 finding**"
 _EMOJI = {"Critical": "🔴", "High": "🟠", "Medium": "🟡", "Low": "⚪"}
 
 
-def _finding(id, severity="High", pre_existing=False, by=None):
+def _finding(id, severity="High", pre_existing=False, by=None, cites=None):
     marker = fingerprint_marker("0123456789abcdef")
     tag = " · 🟣 pre-existing" if pre_existing else ""
     body = f"{_EMOJI[severity]} **{severity}**{tag}\n\nx\n{marker}"
     if by:
         body += f"\n{by_marker(by)}"
+    if cites:
+        body += f"\n{cites_marker(cites)}"
     return {"id": id, "body": body, "user": _BOT}
 
 
@@ -346,6 +348,36 @@ def test_the_cost_per_pr_averages_only_prs_whose_calls_all_have_a_price():
 
 _LIGHT = "light:anthropic:claude-haiku-5-5:low"
 _DEEP = "deep:ollama:qwen3:8b:-"
+
+
+def test_stats_counts_the_findings_that_cite_each_accepted_claim(client, capsys):
+    _github(client)
+    client.list_review_comments.return_value = [
+        _finding(1, cites="a3f91c"),
+        _resolved(2, 1),
+        _finding(3, cites="a3f91c"),
+        _finding(4, cites="free-shipping"),
+        _finding(5),
+        # A look-alike from someone else doesn't count as a citation.
+        _finding(6, cites="a3f91c") | {"user": {"login": "agent", "type": "User"}},
+    ]
+
+    main(["stats", "--repo", "acme/widgets", "--format", "json"])
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["citations"] == {
+        "a3f91c": {"cited": 2, "fixed": 1, "dismissed": 0, "open": 1, "prs": [1]},
+        "free-shipping": {"cited": 1, "fixed": 0, "dismissed": 0, "open": 1, "prs": [1]},
+    }
+    assert "cited" not in result["prs"][0]
+
+    main(["stats", "--repo", "acme/widgets"])
+
+    assert capsys.readouterr().out.splitlines()[-3:] == [
+        "Accepted knowledge cited:",
+        "  a3f91c: 2 finding(s) · 1 fixed · 1 open · #1",
+        "  free-shipping: 1 finding(s) · 1 open · #1",
+    ]
 
 
 def test_stats_breaks_finding_outcomes_down_by_level(client, capsys):
