@@ -43,6 +43,8 @@ class AcceptedClaim(BaseModel):
     applies_to: list[str] = []
     kind: Literal["rule", "decision"]
     statement: str
+    # The business reason, quoted from what was written about its change (ADR 0015).
+    why: str | None = None
     # A file, or a folder ending in `/`; a repo-wide claim needs none.
     about: str = ""
     # Where it's stated (`path:line`), for a person to check; reviews don't read it.

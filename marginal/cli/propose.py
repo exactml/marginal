@@ -127,6 +127,7 @@ def run_propose(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
                     k.evidence.line,
                     k.evidence.quote,
                     k.replaces,
+                    k.why_quote,
                 )
                 for k in knowledge
             ),
@@ -179,6 +180,7 @@ def _add_to_knowledge_pr(
             repo=repo.split("/")[-1],
             kind=kinds[claim.relation],
             statement=claim.subject.split(": ", 1)[-1],
+            why=claim.reason or None,
             about=claim.object,
             source=claim.source or None,
             pr=pr_number,

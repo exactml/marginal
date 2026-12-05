@@ -53,6 +53,11 @@ class LocalCheckout:
     def head(self) -> str:
         return self._git("rev-parse", "HEAD").strip()
 
+    def commit_messages(self, base: str, head: str) -> list[str]:
+        """The messages of the commits after `base` up to `head`, oldest first."""
+        log = self._git("log", "--reverse", "--format=%B%x00", f"{base}..{head}")
+        return [m.strip() for m in log.split("\0") if m.strip()]
+
     def get_file(self, path: str, ref: str) -> str | None:
         """The text of `path` as of commit `ref`, or `None` if it isn't a file there."""
         try:

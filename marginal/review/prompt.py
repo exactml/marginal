@@ -87,11 +87,13 @@ def build_finding_prompt(
     knowledge: bool = False,
     accepted: list[AcceptedClaim] | None = None,
     dependencies: str = "",
+    why: str | None = None,
 ) -> str:
     """The reviewer prompt. `files` must already be `redact_patches` output.
     With `knowledge`, it also asks for the business rules and decisions the
     diff states; `accepted` are the ones the team already accepted.
-    `dependencies` is the section on bumped packages, if any."""
+    `dependencies` is the section on bumped packages, if any, and `why` the
+    section with what people wrote about the change (`why_section`)."""
     diff = "\n\n".join(f"--- {file['filename']} ---\n{file['patch']}" for file in files)
     sections = [FINDING_PROMPT_INSTRUCTIONS]
     if knowledge:
@@ -128,6 +130,8 @@ def build_finding_prompt(
         sections.append(build_replies_section(replies))
     if dependencies:
         sections.append(dependencies)
+    if knowledge and why:
+        sections.append(why)
     if any(file.get("redacted") for file in files):
         sections.append(REDACTION_NOTE)
     sections.append(diff)
@@ -142,7 +146,8 @@ def build_accepted_section(accepted: list[AcceptedClaim]) -> str:
         source = f"PR #{claim.pr}, " if claim.pr else ""
         # Redacted like the replies and caller snippets, before the cut, which
         # could split a key so it no longer looks like one.
-        statement = redact_secrets(" ".join(claim.statement.split()))[:_ACCEPTED_STATEMENT_CHARS]
+        text = f"{claim.statement} Why: {claim.why}" if claim.why else claim.statement
+        statement = redact_secrets(" ".join(text.split()))[:_ACCEPTED_STATEMENT_CHARS]
         rows.append(
             f"- {claim.kind} {claim.id} ({source}{claim.about or 'repo-wide'}): {statement}"
         )

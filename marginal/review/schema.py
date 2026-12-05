@@ -157,6 +157,10 @@ class Knowledge(BaseModel):
     evidence: Evidence
     # The id of an accepted rule or decision this one replaces, or "" for none.
     replaces: str = ""
+    # The business reason, copied from what was written about the change, and
+    # where: without one, it's the code restated, not knowledge (ADR 0015).
+    why_quote: str = ""
+    why_from: Literal["pr_body", "issue", "commit", "reply", ""] = ""
 
 
 class FindingsResponse(BaseModel):
