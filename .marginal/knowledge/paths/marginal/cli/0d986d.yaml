@@ -1,0 +1,14 @@
+repo: marginal
+kind: decision
+statement: Proposals come only from the rules and decisions the PR's review reported.
+  Dependency, CODEOWNERS, version-bump and keyword-matched reply claims are no longer
+  proposed.
+why: 'Dependency, CODEOWNERS and version claims restate what git records, and
+
+  reply decisions came from an English keyword match with no reason
+
+  attached.'
+about: marginal/cli/propose.py
+source: marginal/cli/propose.py:99
+pr: 364
+author: exactml
