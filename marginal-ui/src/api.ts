@@ -86,6 +86,8 @@ export interface Finding {
   outcome: Outcome;
   // `level:provider:model:effort`, or null before marginal recorded it.
   by: string | null;
+  // The id of the accepted claim it rests on; absent on records synced before.
+  cites?: string | null;
   path: string | null;
   line: number | null;
   url: string | null;
