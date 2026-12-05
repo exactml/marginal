@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: A finding that can't be posted on a line in the diff gets a comment thread
+  on its whole file instead of a summary entry; it goes in the summary only if GitHub
+  refuses the comment on the file.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:817
+pr: 357
+author: exactml
