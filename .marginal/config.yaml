@@ -6,6 +6,23 @@ review:
   tone: concise
   # The verdict fails while a finding this PR introduced, high or worse, is open.
   fail_on: high
+  # The defaults plus release notes: a fragment restates the PR, so the model
+  # would review the prose instead of the code it describes.
+  ignore_paths:
+    - "*.lock"
+    - "package-lock.json"
+    - "pnpm-lock.yaml"
+    - "go.sum"
+    - "*.min.js"
+    - "*.min.css"
+    - "*_pb2.py"
+    - "*_pb2_grpc.py"
+    - "*.pb.go"
+    - "*.snap"
+    - "__snapshots__/*"
+    - "*/__snapshots__/*"
+    - "changelog.d/*"
+    - "CHANGELOG.md"
   # Cheap where a miss costs little, a closer look where it costs a lot. No
   # extra model call: rules come from the diff and the code graph.
   levels:
@@ -29,7 +46,7 @@ review:
       model: scout
       effort: low
       rules:
-        - paths: ["docs/*", "*.md", "*.rst", "changelog.d/*"]
+        - paths: ["docs/*", "*.md", "*.rst"]
         - paths: ["tests/*"]
           max_changed_lines: 50    # small test changes
 context:
