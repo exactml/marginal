@@ -2,6 +2,32 @@
 
 <!-- towncrier release notes start -->
 
+## marginal v0.6.0, 2026-12-05
+
+### Breaking Changes
+
+- `marginal propose` now proposes only the business rules and decisions a review found, each with a reason a person wrote down. It no longer proposes dependencies, installs, owners or releases from `pyproject.toml`, `requirements*.txt` and `CODEOWNERS`, or decisions from replies that match words like "intentional". A dependency or ownership change with a stated reason is still proposed, through the review. A reply that explains a choice is too, since the review reads replies to marginal.
+
+  ([ISSUE-362](https://github.com/exactml/marginal/issues/362), [PR-364](https://github.com/exactml/marginal/pull/364) by [@exactml](https://github.com/exactml))
+
+### Security
+
+### New Features
+
+- `proposals.ignore_paths` lets teams skip files whose rules or decisions never make useful knowledge, defaulting to release-note fragments (`changelog.d/*`, `.changeset/*`, `CHANGELOG*`) and `.marginal/*`.
+
+  ([ISSUE-359](https://github.com/exactml/marginal/issues/359), [PR-363](https://github.com/exactml/marginal/pull/363) by [@Ankith2923](https://github.com/Ankith2923))
+
+- A finding that rests on an accepted rule or decision now records that claim's id as a hidden marker on its PR comment. marginal drops an id the prompt didn't list. `marginal stats` counts, per accepted claim, the findings that cited it, with their outcomes and PRs (`citations` in `--format json`). `marginal ui` shows the count on each accepted claim and links the citing PRs, so a team can see which knowledge earns its place.
+
+  ([PR-367](https://github.com/exactml/marginal/pull/367) by [@exactml](https://github.com/exactml))
+
+### Improvements
+
+### Fixes
+
+### Warnings
+
 ## marginal v0.5.2, 2026-12-05
 
 ### Breaking Changes
