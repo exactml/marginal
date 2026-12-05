@@ -3925,7 +3925,8 @@ def test_same_prompt_rerun_keeps_failing_on_an_open_summary_body_finding(
         severity=Severity.MEDIUM,
         message="Consider adding a backoff cap.",
         quote="time.sleep(1)",
-        quote_line=2,
+        quote_line=10,  # outside the diff, so nothing anchors it inline
+        in_tree=tmp_path,
     )
     _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [in_body], [])
     first_post = client.create_review.call_args

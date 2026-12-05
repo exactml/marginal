@@ -236,6 +236,25 @@ def test_a_finding_on_a_diff_line_isnt_moved_out_of_the_diff(tmp_path):
     assert finding.checks.caller_shown is False  # a numbering slip isn't a caller
 
 
+def test_a_finding_with_no_line_takes_its_quote_in_the_diff(tmp_path):
+    finding = _finding([("other.py", 3, "x = 1"), ("pk.py", 11, QUOTE)])
+    finding.line = None
+
+    decide([finding], _view(tmp_path), max_comments=5)
+
+    assert finding.line == 12
+
+
+def test_a_finding_with_no_line_stays_unanchored_without_a_quote_in_the_diff(tmp_path):
+    (tmp_path / "pk.py").write_text("\n" * 13 + "not_in_diff = True\n")
+    finding = _finding([("pk.py", 14, "not_in_diff = True")])
+    finding.line = None
+
+    decide([finding], _view(tmp_path), max_comments=5)
+
+    assert finding.line is None
+
+
 def _checked(finding, tmp_path):
     decide([finding], _view(tmp_path), max_comments=8)
     return finding
