@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: 'Not a bug: since #351 the OpenAI provider sends `effort` as `reasoning_effort`
+  (`marginal/providers/openai.py:66`), so the comment is now accurate.'
+about: marginal/cli/init.py
+source: marginal/cli/init.py:144
+pr: 357
+author: exactml
