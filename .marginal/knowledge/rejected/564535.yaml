@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: A PR's recorded cost is what its calls cost at the price marginal had when
+  they ran, so a later price change doesn't rewrite it.
+about: marginal/review/cost.py
+source: marginal/review/cost.py:6
+pr: 328
+author: exactml
