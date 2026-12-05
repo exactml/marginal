@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: marginal ui serves only on 127.0.0.1 and refuses writes that don't carry
+  its own header, because it acts with the user's GitHub token.
+about: marginal/cli/ui.py
+source: marginal/cli/ui.py:18
+pr: 341
+author: exactml
