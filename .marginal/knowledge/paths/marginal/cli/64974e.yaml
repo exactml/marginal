@@ -1,0 +1,12 @@
+repo: marginal
+kind: decision
+statement: '`marginal stats` counts how often each accepted claim is cited by reading
+  the cites markers already on PR comments. It keeps no separate store and makes no
+  extra model call.'
+why: Whether the knowledge folder pays off is still unknown. ADR 0015 counted citations
+  by hand ("one of 27 was cited in 21 PRs"). This makes the count automatic, from
+  what's already on the PRs, with no new storage and no extra model call.
+about: marginal/cli/stats.py
+source: marginal/cli/stats.py:157
+pr: 367
+author: exactml
