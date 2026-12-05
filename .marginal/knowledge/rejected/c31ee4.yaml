@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: A `--provider`/`--model` override turns review levels off for that run
+  and sends every file to the override model, because an override is for trying one
+  model.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:593
+pr: 324
+author: exactml
