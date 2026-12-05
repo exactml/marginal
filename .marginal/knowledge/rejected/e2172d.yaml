@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: Knowledge with no stated reason, including markers posted before reviews
+  asked for one, is not proposed as a claim at merge.
+about: marginal/oic/services/proposals.py
+source: marginal/oic/services/proposals.py:193
+pr: 355
+author: exactml
