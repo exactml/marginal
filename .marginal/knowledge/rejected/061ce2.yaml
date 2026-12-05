@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: When marginal replaces a likely secret with [REDACTED], the review prompt
+  now indicates the redaction, and the model will not flag redaction examples or lines
+  that appear unchanged because of the placeholder.
+about: changelog.d/178.fix.md
+source: changelog.d/178.fix.md:1
+pr: 356
+author: exactml
