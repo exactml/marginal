@@ -15,6 +15,7 @@ from marginal.cli.init import WORKFLOW_TEMPLATE
 from marginal.cli.review import (
     _changed_since_last_review,
     _post_review,
+    _Summary,
     _why_sources,
     run_review,
 )
@@ -63,20 +64,26 @@ from marginal.review.prompt import (
 )
 from marginal.review.redact import redact_patches, redacted_filenames
 from marginal.review.render import (
-    NO_REVIEWER_NOTICE,
+    DISPUTE_HINT,
+    NO_DIFF_REASON,
+    NO_REVIEWER_HEADING,
+    NO_REVIEWER_LINES,
+    PARTIAL_MARKER,
     REVIEW_HEADING,
     build_inline_comments,
     calls_marker,
-    coverage_warning_lines,
     finding_badge,
-    header_lines,
+    findings_table,
+    footer_lines,
     is_ignored,
-    missing_patch_filenames,
+    partial_coverage_lines,
     redaction_warning_lines,
     review_limit_marker,
     review_limit_notice,
     severity_labels,
-    verdict_line,
+    skipped_files,
+    summary_heading,
+    verdict_text,
     why_lines,
 )
 from marginal.review.replies import ReplyThread
@@ -406,10 +413,9 @@ def test_review_prints_pr_summary_and_posts_nothing(
     assert args[0] == "acme/widgets"
 
     out = capsys.readouterr().out
-    assert "### 👾 marginal review" in out
-    assert "**PR #42: Fix flaky retry logic** · open · `abc123` → `def456` · 2 files changed" in out
-    assert "- `marginal/retry.py`" in out
-    assert "- `tests/test_retry.py`" in out
+    assert out.startswith("### 👾 marginal review · ")
+    # GitHub already shows the PR's title and files.
+    assert "Fix flaky retry logic" not in out
     client.create_review.assert_not_called()
 
 
@@ -430,26 +436,7 @@ def test_review_default_output_is_byte_for_byte_markdown(
 
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert out == (
-        "\n".join(
-            [
-                "### 👾 marginal review",
-                "",
-                "**PR #42: Fix flaky retry logic** · open · `abc123` → `def456` · 2 files changed",
-                "",
-                "<details>",
-                "<summary>Changed files (2)</summary>",
-                "",
-                "- `marginal/retry.py`",
-                "- `tests/test_retry.py`",
-                "",
-                "</details>",
-                "",
-                NO_REVIEWER_NOTICE,
-            ]
-        )
-        + "\n"
-    )
+    assert out == "\n".join([summary_heading(NO_REVIEWER_HEADING), *NO_REVIEWER_LINES]) + "\n"
 
 
 @pytest.mark.parametrize(
@@ -494,7 +481,10 @@ def test_review_with_comment_flag_posts_the_printed_summary(
     assert exit_code == 0
     out = capsys.readouterr().out
 
-    client.create_review.assert_called_once_with(42, out.rstrip("\n"), event="COMMENT", comments=[])
+    # What's printed opens the posted summary; the footer is only on GitHub.
+    client.create_review.assert_called_once()
+    body = client.create_review.call_args.args[1]
+    assert body.startswith(out.rstrip("\n")) and "Reply to a finding to dispute it" in body
 
 
 def test_review_without_comment_flag_posts_nothing(tmp_path, monkeypatch, mock_github_client):
@@ -557,12 +547,12 @@ def test_build_inline_comments_builds_one_entry_per_anchored_finding():
         {
             "path": "a.py",
             "line": 10,
-            "body": f"🟠 **High**\n\nissue in a\n\n{marker_a}",
+            "body": f"🟠 **High**\n\nissue in a\n\n{DISPUTE_HINT}\n\n{marker_a}",
         },
         {
             "path": "c.py",
             "line": 3,
-            "body": f"🟡 **Medium**\n\nissue in c\n\n{marker_c}",
+            "body": f"🟡 **Medium**\n\nissue in c\n\n{DISPUTE_HINT}\n\n{marker_c}",
         },
     ]
 
@@ -657,29 +647,6 @@ def test_finding_badge_with_location_omits_the_line_when_absent():
     assert finding_badge(finding, with_location=True) == "⚪ **Low** — `a.py`"
 
 
-def test_base_lines_collapses_the_file_list_behind_details():
-    rendered = "\n".join(
-        header_lines(42, _pull_request(), ["marginal/retry.py", "tests/test_retry.py"])
-    )
-
-    assert "### 👾 marginal review" in rendered
-    assert (
-        "**PR #42: Fix flaky retry logic** · open · `abc123` → `def456` · 2 files changed"
-        in rendered
-    )
-    assert "<details>" in rendered
-    assert "<summary>Changed files (2)</summary>" in rendered
-    assert "- `marginal/retry.py`" in rendered
-    assert "- `tests/test_retry.py`" in rendered
-
-
-def test_base_lines_skips_the_details_block_with_no_files():
-    rendered = "\n".join(header_lines(42, _pull_request(), []))
-
-    assert "0 files changed" in rendered
-    assert "<details>" not in rendered
-
-
 # -- review: policy prompt folding ----------------------------------------
 
 
@@ -754,65 +721,12 @@ def test_redaction_warning_lines_empty_when_nothing_redacted():
 def test_redaction_warning_lines_names_every_redacted_file():
     rendered = "\n".join(redaction_warning_lines(["config.py", "settings.py"]))
 
-    assert "⚠️ **Redacted a likely secret**" in rendered
+    assert "> [!WARNING]\n> **Redacted a likely secret**" in rendered
     assert "`config.py`" in rendered
     assert "`settings.py`" in rendered
 
 
 # -- review: coverage warnings --------------------------------------------
-
-
-def test_missing_patch_filenames_returns_only_files_without_a_patch():
-    files = [
-        {"filename": "has_patch.py", "patch": "+x = 1"},
-        {"filename": "no_patch.py"},
-        {"filename": "empty_patch.py", "patch": ""},
-    ]
-
-    assert missing_patch_filenames(files) == ["no_patch.py", "empty_patch.py"]
-
-
-def test_coverage_warning_lines_empty_when_fully_covered():
-    pull_request = {"changed_files": 1}
-    files = [{"filename": "a.py", "patch": "+x = 1"}]
-
-    assert coverage_warning_lines(pull_request, files) == []
-
-
-def test_coverage_warning_lines_empty_when_changed_files_is_absent():
-    files = [{"filename": "a.py", "patch": "+x = 1"}]
-
-    assert coverage_warning_lines({}, files) == []
-
-
-def test_coverage_warning_lines_warns_on_file_count_mismatch():
-    pull_request = {"changed_files": 3}
-    files = [{"filename": "a.py", "patch": "+x = 1"}]
-
-    rendered = "\n".join(coverage_warning_lines(pull_request, files))
-
-    assert "⚠️ **Incomplete review coverage**" in rendered
-    assert "reviewed 1 of 3 changed files" in rendered
-
-
-def test_coverage_warning_lines_warns_on_missing_patch():
-    pull_request = {"changed_files": 1}
-    files = [{"filename": "huge.bin"}]
-
-    rendered = "\n".join(coverage_warning_lines(pull_request, files))
-
-    assert "⚠️ **No diff available**" in rendered
-    assert "`huge.bin`" in rendered
-
-
-def test_coverage_warning_lines_can_report_both_gaps_at_once():
-    pull_request = {"changed_files": 2}
-    files = [{"filename": "huge.bin"}]
-
-    rendered = "\n".join(coverage_warning_lines(pull_request, files))
-
-    assert "⚠️ **Incomplete review coverage**" in rendered
-    assert "⚠️ **No diff available**" in rendered
 
 
 # -- review: LLM finding -------------------------------------------------
@@ -906,27 +820,17 @@ def test_review_with_anchored_finding_posts_it_as_inline_comment(
     # The anchored finding stays in the printed summary above for local
     # visibility, but isn't duplicated into the posted review body -- it
     # only rides along as an inline `comments` entry.
-    expected_body = "\n".join(
-        [
-            "### 👾 marginal review",
-            "",
-            "**1 finding** · 🟠 1 high",
-            "",
-            "**PR #42: Fix flaky retry logic** · open · `abc123` → `def456` · 1 file changed",
-            "",
-            "<details>",
-            "<summary>Changed files (1)</summary>",
-            "",
-            "- `marginal/retry.py`",
-            "",
-            "</details>",
-            _posted_prompt_marker(client),
-            calls_marker(1),
-        ]
+    body = client.create_review.call_args.args[1]
+    assert body.startswith("### 👾 marginal review · 💬 1 finding\n")
+    # One row in the summary; the full text is only in the inline comment.
+    assert (
+        "| 🟠 **High** | This introduces a blocking sleep in an async retry loop. "
+        "| `marginal/retry.py:2` |" in body
     )
+    assert body.count("This introduces a blocking sleep") == 1
     client.create_review.assert_called_once_with(
         42,
-        expected_body,
+        body,
         event="COMMENT",
         comments=[
             {
@@ -938,6 +842,8 @@ def test_review_with_anchored_finding_posts_it_as_inline_comment(
                         "",
                         "This introduces a blocking sleep in an async retry loop.",
                         *why_lines(finding),
+                        "",
+                        DISPUTE_HINT,
                         "",
                     ]
                 )
@@ -1052,22 +958,18 @@ def test_review_puts_a_finding_github_refuses_on_its_file_in_the_summary_body(
             "marginal/retry.py", None, "medium", "Consider adding a backoff cap.", None
         )
     )
-    client.create_review.assert_called_once_with(
-        42,
-        "\n".join(
-            [
-                out.rstrip("\n"),
-                marker,
-                by_marker("standard:anthropic:claude-3-5-sonnet:-"),
-                _posted_prompt_marker(client),
-                calls_marker(1),
-            ]
-        )
-        # The finding has no thread, so the summary records it for the verdict.
-        + "\n<!-- marginal:open-in-body:medium -->",
-        event="COMMENT",
-        comments=[],
+    body = client.create_review.call_args.args[1]
+    # GitHub took no comment for it: a row says so, and its full text folds below.
+    assert (
+        "| 🟡 **Medium** | Consider adding a backoff cap. | `marginal/retry.py` · not attached |"
+        in body
     )
+    assert "<summary>🟡 **Medium** — `marginal/retry.py`: full finding</summary>" in body
+    assert marker in body
+    assert by_marker("standard:anthropic:claude-3-5-sonnet:-") in body
+    # The finding has no thread, so the summary records it for the verdict.
+    assert "<!-- marginal:open-in-body:medium -->" in body
+    assert client.create_review.call_args.kwargs["comments"] == []
 
 
 def test_review_drops_a_finding_whose_quote_is_not_in_the_code(
@@ -1101,12 +1003,10 @@ def test_review_drops_a_finding_whose_quote_is_not_in_the_code(
     captured = capsys.readouterr()
     assert "dropped 1 finding(s): 1 quoted line not found" in captured.err
     # Dropped entirely, same as if no finding had been generated at all.
-    client.create_review.assert_called_once_with(
-        42,
-        "\n".join([captured.out.rstrip("\n"), _posted_prompt_marker(client), calls_marker(1)]),
-        event="COMMENT",
-        comments=[],
-    )
+    body = client.create_review.call_args.args[1]
+    assert body.startswith("### 👾 marginal review · ✅ No issues found\n")
+    assert _posted_prompt_marker(client) in body and calls_marker(1) in body
+    assert client.create_review.call_args.kwargs["comments"] == []
 
 
 # -- review: multiple findings ---------------------------------------------
@@ -1130,12 +1030,10 @@ def test_review_with_zero_findings_stays_metadata_only(
     assert exit_code == 0
     out = capsys.readouterr().out
     assert "confidence" not in out
-    client.create_review.assert_called_once_with(
-        42,
-        "\n".join([out.rstrip("\n"), _posted_prompt_marker(client), calls_marker(1)]),
-        event="COMMENT",
-        comments=[],
-    )
+    body = client.create_review.call_args.args[1]
+    assert body.startswith("### 👾 marginal review · ✅ No issues found\n")
+    assert _posted_prompt_marker(client) in body and calls_marker(1) in body
+    assert client.create_review.call_args.kwargs["comments"] == []
 
 
 def test_review_with_multiple_findings_posts_all_of_them(
@@ -1423,7 +1321,7 @@ def test_review_at_the_review_limit_posts_one_notice_without_calling_the_model(
     client = mock_github_client.return_value
     client.create_review.assert_called_once()
     body = client.create_review.call_args.args[1]
-    assert "Review limit reached" in body
+    assert "Not reviewed: review limit reached" in body
     assert "review.max_reviews_per_pr" in body
     assert review_limit_marker(2) in body
     assert "review.max_reviews_per_pr (2)" in capsys.readouterr().err
@@ -1523,15 +1421,13 @@ def test_a_review_adds_its_cost_to_the_prs_cost_so_far(
     assert totals["calls"] == 2
     assert totals["input_tokens"] == 1_000_000
     assert totals["usd"] == pytest.approx(4.60)
-    assert body.count("<details>\n<summary>Cost so far") == 1
-    assert "<summary>Cost so far: $4.60 over 2 model calls</summary>" in body
+    assert body.count("💸") == 1
+    assert "$4.60 for the whole PR" in body
     # A run that posted nothing records its own round in the newest summary.
-    assert "1 later push with nothing new: $4.50 over 1 model call" in body
     [run] = runs_in(body)
     assert run["review"] == 2 and run["posted"] is False
     assert run["date"] == datetime.now(UTC).date().isoformat()
     assert run["models"]["anthropic:claude-3-5-sonnet:-"]["output_tokens"] == 100_000
-    assert "- anthropic / claude-3-5-sonnet: $4.60 (2 calls)" in body
 
 
 def test_a_posted_review_shows_its_own_cost_with_tokens(
@@ -1553,9 +1449,7 @@ def test_a_posted_review_shows_its_own_cost_with_tokens(
     assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
 
     body = client.create_review.call_args.args[1]
-    summary = "This review: $4.50 over 1 model call · Cost so far: $4.50 over 1 model call"
-    assert f"<summary>{summary}</summary>" in body
-    assert "- anthropic / claude-3-5-sonnet: 1,000,000 in · 100,000 out · $4.50 (1 call)" in body
+    assert "💸 **$4.50** for this push · $4.50 for the whole PR" in body
     [run] = runs_in(body)
     assert run["review"] == 1 and run["posted"] is True
 
@@ -1649,7 +1543,7 @@ def test_review_posts_its_first_review_when_only_a_pasted_heading_is_there(
     assert exit_code == 0
     client = mock_github_client.return_value
     client.update_review.assert_not_called()
-    assert client.create_review.call_args.args[1].endswith(calls_marker(1))
+    assert calls_marker(1) in client.create_review.call_args.args[1]
 
 
 def test_review_limit_ignores_reviews_an_untrusted_author_posted(
@@ -2244,7 +2138,7 @@ def test_review_warns_in_the_summary_when_a_secret_is_redacted(
 
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert "⚠️ **Redacted a likely secret** in `marginal/config.py`" in out
+    assert "**Redacted a likely secret**\n> In `marginal/config.py`" in out
 
     prompt = provider.generate_structured.call_args.args[0]
     assert "AKIAIOSFODNN7EXAMPLE" not in prompt
@@ -2267,7 +2161,7 @@ def test_review_with_comment_flag_posts_the_redaction_warning_in_the_body(
 
     assert exit_code == 0
     body = client.create_review.call_args.args[1]
-    assert "⚠️ **Redacted a likely secret** in `marginal/config.py`" in body
+    assert "**Redacted a likely secret**\n> In `marginal/config.py`" in body
 
 
 def test_review_omits_the_redaction_warning_when_nothing_is_redacted(
@@ -2330,7 +2224,7 @@ def test_review_warns_in_the_summary_on_a_missing_patch(
 
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert "⚠️ **No diff available** for `huge.bin`" in out
+    assert f"| ⏭️ **Skipped** | `huge.bin` | {NO_DIFF_REASON} |" in out
 
 
 def test_review_warns_in_the_summary_on_a_file_count_mismatch(
@@ -2352,7 +2246,7 @@ def test_review_warns_in_the_summary_on_a_file_count_mismatch(
 
     assert exit_code == 0
     out = capsys.readouterr().out
-    assert "⚠️ **Incomplete review coverage** -- reviewed 1 of 3 changed files" in out
+    assert "**Partial review**\n> GitHub returned 1 of 3 changed files" in out
 
 
 def test_review_with_comment_flag_posts_the_coverage_warning_in_the_body(
@@ -2372,7 +2266,8 @@ def test_review_with_comment_flag_posts_the_coverage_warning_in_the_body(
 
     assert exit_code == 0
     body = client.create_review.call_args.args[1]
-    assert "⚠️ **No diff available** for `huge.bin`" in body
+    assert f"| ⏭️ **Skipped** | `huge.bin` | {NO_DIFF_REASON} |" in body
+    assert PARTIAL_MARKER in body
 
 
 @pytest.mark.parametrize(
@@ -2434,8 +2329,8 @@ def test_review_keeps_ignored_files_from_the_model_and_says_so(
     assert "poetry.lock" not in prompt
     assert "package-lock.json" not in prompt
     out = capsys.readouterr().out
-    assert "- `poetry.lock`" in out
-    assert "2 file(s) not reviewed" in out
+    assert "`poetry.lock`" in out and "lockfile" in out
+    assert "1 of 3 files · 2 skipped" in out
     assert "No diff available" not in out
 
 
@@ -2457,10 +2352,11 @@ def test_review_with_only_ignored_files_posts_without_calling_the_model(
     assert exit_code == 0
     mock_provider.assert_not_called()
     body = client.create_review.call_args.args[1]
-    assert "1 file(s) not reviewed" in body
+    assert "Nothing to review: every changed file was skipped" in body
+    assert "| ⏭️ **Skipped** |" in body
     # Nothing was reviewed, so no "No issues found" verdict.
     assert "No issues found" not in body
-    assert "- `poetry.lock`" in capsys.readouterr().out
+    assert "`poetry.lock`" in capsys.readouterr().out
 
 
 def test_review_ignore_paths_setting_replaces_the_defaults(
@@ -2608,6 +2504,7 @@ def test_review_format_json_includes_surviving_findings(
             "file": "marginal/retry.py",
             "line": 2,
             "severity": "high",
+            "title": "",
             "message": "This introduces a blocking sleep in an async retry loop.",
             "trigger": "reaching `time.sleep(1)`",
             "evidence": [
@@ -3172,6 +3069,7 @@ def test_review_of_two_commits_reviews_the_compare_diff_with_base_config(
                 "file": "marginal/retry.py",
                 "line": 2,
                 "severity": "high",
+                "title": "",
                 "message": "Blocks the retry loop.",
                 "trigger": "reaching `time.sleep(1)`",
                 "evidence": [
@@ -3990,9 +3888,8 @@ def _body_findings_after_posting(finding, reviews, review_comments, patch=_RETRY
         client,
         42,
         _pull_request(),
-        ["marginal/retry.py"],
         [finding],
-        [],
+        _Summary(heading=None, fail_on=None, notes=[], coverage=[], read=(1, 1)),
         review_comments,
         patches,
         summaries=reviews,
@@ -4546,9 +4443,9 @@ def test_review_over_the_prompt_budget_never_calls_the_model(
         f"{estimated:,} tokens, over review.max_prompt_tokens ({estimated - 1:,})"
     ) in captured.err
     assert "Traceback" not in captured.err
-    # Metadata summary still prints, flagged so it can't read as "nothing found".
-    assert "**PR #42: Fix flaky retry logic**" in captured.out
-    assert "⚠️ **Review skipped**" in captured.out
+    # It still prints, flagged so it can't read as "nothing found".
+    assert "Not reviewed: the diff is too big" in captured.out
+    assert "**Nothing in this diff was reviewed**" in captured.out
     assert "confidence" not in captured.out
 
 
@@ -4569,7 +4466,7 @@ def test_review_budget_counts_every_prompt_section_not_just_the_diff(
 
     assert exit_code == 0
     mock_provider.return_value.generate_structured.assert_not_awaited()
-    assert "⚠️ **Review skipped**" in capsys.readouterr().out
+    assert "**Nothing in this diff was reviewed**" in capsys.readouterr().out
 
 
 def test_review_over_the_prompt_budget_posts_the_skip_notice_with_comment(
@@ -4585,8 +4482,11 @@ def test_review_over_the_prompt_budget_posts_the_skip_notice_with_comment(
 
     assert exit_code == 0
     out = capsys.readouterr().out
-    client.create_review.assert_called_once_with(42, out.rstrip("\n"), event="COMMENT", comments=[])
-    assert "⚠️ **Review skipped**" in client.create_review.call_args.args[1]
+    # What's printed opens the posted summary; the footer is only on GitHub.
+    client.create_review.assert_called_once()
+    body = client.create_review.call_args.args[1]
+    assert body.startswith(out.rstrip("\n")) and "Reply to a finding to dispute it" in body
+    assert "**Nothing in this diff was reviewed**" in client.create_review.call_args.args[1]
 
 
 def test_review_over_the_prompt_budget_posts_even_after_an_earlier_review(
@@ -4606,7 +4506,7 @@ def test_review_over_the_prompt_budget_posts_even_after_an_earlier_review(
 
     assert exit_code == 0
     client.create_review.assert_called_once()
-    assert "⚠️ **Review skipped**" in client.create_review.call_args.args[1]
+    assert "**Nothing in this diff was reviewed**" in client.create_review.call_args.args[1]
     assert "nothing was posted" not in capsys.readouterr().err
 
 
@@ -4646,43 +4546,6 @@ def _finding_of(severity):
     return Finding(file="a.py", line=1, severity=severity, message="x")
 
 
-def test_verdict_counts_findings_by_severity_most_serious_first():
-    findings = [
-        _finding_of(Severity.MEDIUM),
-        _finding_of(Severity.CRITICAL),
-        _finding_of(Severity.HIGH),
-        _finding_of(Severity.HIGH),
-    ]
-
-    assert verdict_line(findings) == "**4 findings** · 🔴 1 critical · 🟠 2 high · 🟡 1 medium"
-
-
-def test_verdict_with_one_finding_is_singular():
-    assert verdict_line([_finding_of(Severity.LOW)]) == "**1 finding** · ⚪ 1 low"
-
-
-def test_verdict_with_no_findings_says_so():
-    assert verdict_line([]) == "✅ **No issues found**"
-
-
-def test_verdict_mentions_findings_already_flagged_earlier():
-    assert verdict_line([_finding_of(Severity.MEDIUM)], already_posted=2) == (
-        "**1 finding** · 🟡 1 medium · 2 already flagged earlier on this PR"
-    )
-    assert verdict_line([], already_posted=2) == (
-        "✅ **No new issues** · 2 already flagged earlier on this PR"
-    )
-
-
-def test_verdict_counts_pre_existing_findings_on_their_own():
-    old = _finding_of(Severity.CRITICAL)
-    old.pre_existing = True
-
-    assert verdict_line([_finding_of(Severity.HIGH), old]) == (
-        "**2 findings** · 🟠 1 high · 🟣 1 pre-existing"
-    )
-
-
 def test_a_pre_existing_finding_is_tagged_and_earns_no_label():
     old = _finding_of(Severity.CRITICAL)
     old.pre_existing = True
@@ -4696,9 +4559,7 @@ def test_a_finding_on_code_reviewed_before_is_tagged_in_badge_and_verdict():
     old._reviewed_before = True
 
     assert finding_badge(old, with_location=False) == ("🟡 **Medium** · 🔁 on code reviewed before")
-    assert verdict_line([_finding_of(Severity.HIGH), old]) == (
-        "**2 findings** · 🟠 1 high · 🔁 1 on code reviewed before"
-    )
+    assert verdict_text([_finding_of(Severity.HIGH), old], Severity.HIGH) == ("⚠️ 1 to fix · 1 more")
 
 
 def test_review_with_no_findings_leads_with_no_issues_found(
@@ -4709,7 +4570,8 @@ def test_review_with_no_findings_leads_with_no_issues_found(
     _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [], [])
 
     body = mock_github_client.return_value.create_review.call_args.args[1]
-    assert body.startswith("### 👾 marginal review\n\n✅ **No issues found**\n\n**PR #42")
+    assert body.startswith("### 👾 marginal review · ✅ No issues found\n")
+    assert "found nothing it could back with evidence" in body
 
 
 def test_review_without_a_reviewer_model_gives_no_verdict(
@@ -4728,17 +4590,6 @@ def test_review_without_a_reviewer_model_gives_no_verdict(
     assert "finding" not in out
 
 
-def test_base_lines_shortens_shas_to_seven_characters():
-    pull_request = {
-        "title": "t",
-        "state": "open",
-        "base": {"sha": "22e1206bdd694ad1579ffb69d9bb942da71605ef"},
-        "head": {"sha": "f6bbd55fefc17e63e6c5ed1b57794982aea8ee56"},
-    }
-
-    assert "`22e1206` → `f6bbd55`" in header_lines(1, pull_request, [])[2]
-
-
 def test_review_over_the_prompt_budget_gives_no_verdict(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):
@@ -4749,7 +4600,7 @@ def test_review_over_the_prompt_budget_gives_no_verdict(
     assert _run_budgeted_review(mock_github_client, mock_provider) == 0
 
     out = capsys.readouterr().out
-    assert "⚠️ **Review skipped**" in out
+    assert "**Nothing in this diff was reviewed**" in out
     assert "No issues found" not in out
 
 
@@ -5070,7 +4921,9 @@ def test_a_finding_outside_the_diff_hunks_goes_on_its_file_not_inline(
     client = mock_github_client.return_value
     call = client.create_review.call_args
     assert [c["line"] for c in call.kwargs["comments"]] == [2]
-    assert "retry() further down never caps its attempts." not in call.args[1]
+    # Its row links to the file; its full text is only in the file comment.
+    assert call.args[1].count("retry() further down never caps its attempts.") == 1
+    assert "full finding" not in call.args[1]
     _, body, _, path = client.create_file_comment.call_args.args
     assert path == "marginal/retry.py"
     assert body.startswith("🟠 **High** — `marginal/retry.py:40`")  # keeps its line
@@ -5637,17 +5490,11 @@ def test_review_levels_name_what_ran_in_the_summary(
 
     assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
 
-    assert (
-        "<details>\n"
-        "<summary>Review levels: deep 1 · standard 1 · light 1</summary>\n\n"
-        "- 🔴 **deep**: anthropic / claude-opus-5-5, high effort\n"
-        "  - `src/auth/token.py`\n"
-        "- 🟡 **standard**: anthropic / claude-opus-5-5\n"
-        "  - `src/app.py`\n"
-        "- 🟢 **light**: anthropic / claude-haiku-5-5, low effort\n"
-        "  - `docs/usage.md`\n\n"
-        "</details>"
-    ) in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "<summary>What marginal looked at · 3 of 3 files</summary>" in out
+    assert "| 🔬 **Close look** | `src/auth/token.py` | claude-opus-5-5 · high effort |" in out
+    assert "| 🔍 **Standard** | `src/app.py` | claude-opus-5-5 |" in out
+    assert "| 👀 **Quick look** | `docs/usage.md` | claude-haiku-5-5 · low effort |" in out
 
 
 def test_a_failing_level_hands_its_files_to_the_reviewer(
@@ -5683,9 +5530,13 @@ def test_a_fallback_is_named_for_the_level_it_replaced(
     assert _run_routed(tmp_path, monkeypatch, mock_github_client, "--format", "text") == 0
 
     out = capsys.readouterr().out
-    assert "- 🟡 **standard (for light)**: anthropic / claude-opus-5-5\n  - `docs/usage.md`" in out
-    assert "**light**" not in out
-    assert "⚠️ review.levels.light (anthropic / claude-haiku-5-5) failed" in out
+    assert (
+        "| 👀 **Quick look** | `docs/usage.md` "
+        "| ~~claude-haiku-5-5~~ → claude-opus-5-5 · stand-in |" in out
+    )
+    # Something unexpected happened, so the table opens by itself.
+    assert "<details open>" in out
+    assert "**Quick look's model failed**" in out
 
 
 def test_the_prompt_budget_covers_every_level_together(
@@ -5847,3 +5698,86 @@ def test_a_provider_override_turns_review_levels_off(
 
     [prompt] = _prompts(providers["claude-sonnet-5-5"])
     assert all(f["filename"] in prompt for f in ROUTED_FILES)
+
+
+# -- review: the summary's parts ---------------------------------------------
+
+
+def test_the_heading_says_how_many_findings_block_under_fail_on():
+    high, low = _finding_of(Severity.HIGH), _finding_of(Severity.LOW)
+
+    assert verdict_text([], Severity.HIGH) == "✅ No issues found"
+    assert verdict_text([high, low], Severity.HIGH) == "⚠️ 1 to fix · 1 more"
+    assert verdict_text([low], Severity.HIGH) == "✅ Nothing blocking · 1 finding"
+    assert verdict_text([low], Severity.LOW) == "⚠️ 1 to fix"
+    # Without fail_on nothing blocks, so it only counts.
+    assert verdict_text([high, low], None) == "💬 2 findings"
+    assert verdict_text([], Severity.HIGH, already_posted=2) == (
+        "✅ No new issues · 2 flagged earlier on this PR"
+    )
+
+
+def test_a_tagged_finding_never_blocks_the_heading():
+    old = _finding_of(Severity.CRITICAL)
+    old.pre_existing = True
+
+    assert verdict_text([old], Severity.LOW) == "✅ Nothing blocking · 1 finding"
+
+
+def test_the_findings_table_links_each_row_to_its_line_in_the_diff():
+    found = Finding(
+        file="a.py", line=3, severity=Severity.HIGH, title="Refund | rounding", message="m"
+    )
+    loose = Finding(
+        file="b.py", line=None, severity=Severity.LOW, message="Pins TLS 1.0. More text."
+    )
+    pull_request = {"html_url": "https://github.com/acme/widgets/pull/42"}
+
+    rows = findings_table([found, loose], pull_request, {id(found)})
+
+    anchor = "diff-" + __import__("hashlib").sha256(b"a.py").hexdigest()
+    assert rows[3] == (
+        f"| 🟠 **High** | Refund \\| rounding | "
+        f"[`a.py:3`](https://github.com/acme/widgets/pull/42/files#{anchor}R3) |"
+    )
+    # No title: the message's first sentence. No comment: it says so.
+    assert rows[4] == "| ⚪ **Low** | Pins TLS 1.0. | `b.py` · not attached |"
+
+
+def test_skipped_files_name_each_reason():
+    files = [
+        {"filename": "poetry.lock", "patch": "+x"},
+        {"filename": "web/vendor/chart.js", "patch": "+x"},
+        {"filename": "logo.png"},
+        {"filename": "app.py", "patch": "+x"},
+    ]
+
+    assert skipped_files(files, ["*.lock", "web/vendor/*"]) == [
+        ("poetry.lock", "lockfile"),
+        ("web/vendor/chart.js", "matches `web/vendor/*`"),
+        ("logo.png", NO_DIFF_REASON),
+    ]
+
+
+def test_partial_coverage_warns_only_when_github_returned_fewer_files():
+    files = [{"filename": "a.py", "patch": "+x"}]
+
+    assert partial_coverage_lines({"changed_files": 1}, files) == []
+    assert partial_coverage_lines({}, files) == []
+    rendered = "\n".join(partial_coverage_lines({"changed_files": 3}, files))
+    assert "> [!WARNING]" in rendered and "GitHub returned 1 of 3 changed files" in rendered
+    assert PARTIAL_MARKER in rendered
+
+
+def test_the_footer_links_the_reviewed_commit_and_how_marginal_reviews():
+    pull_request = {
+        "head": {"sha": "f6bbd55fefc17e63e6c5ed1b57794982aea8ee56"},
+        "base": {"repo": {"html_url": "https://github.com/acme/widgets"}},
+    }
+
+    [_, line] = footer_lines(pull_request)
+
+    assert line.startswith(
+        "<sub>[`f6bbd55`](https://github.com/acme/widgets/commit/f6bbd55fefc17e63e6c5ed1b57794982aea8ee56)"
+    )
+    assert "Reply to a finding to dispute it" in line and "#how-it-works" in line

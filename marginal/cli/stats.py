@@ -129,7 +129,7 @@ def _message(body: str) -> str:
     """A finding comment's message: the paragraphs between its badge line and
     the collapsed details or hidden markers."""
     text = body.split("\n", 1)[1] if "\n" in body else ""
-    for end in ("<details>", "<!--"):
+    for end in ("<details>", "<sub>", "<!--"):
         text = text.split(end, 1)[0]
     return text.strip()
 

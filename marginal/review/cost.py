@@ -17,7 +17,6 @@ import re
 from datetime import UTC, datetime
 
 from marginal.providers.base import USAGE_KEYS
-from marginal.providers.pricing import PRICES_VERSION
 from marginal.review.routing import LevelCall
 
 Totals = dict[str, dict[str, float | int | None]]
@@ -94,47 +93,37 @@ def total_usd(totals: Totals) -> tuple[float, int]:
 
 
 def cost_lines(totals: Totals, runs: list[Run] | None = None) -> list[str]:
-    """One collapsed footer: what this summary's own review cost, with each
-    model's tokens, the pushes after it that posted nothing (they have no
-    summary of their own), the `marginal compact` re-checks after it, then
-    the PR's total by provider, model and effort."""
+    """One line: what this summary's own review cost, if it posted one, and
+    the PR's total. The breakdown by model and tokens stays in the hidden
+    marker, for `marginal stats` and `marginal ui`."""
     if not totals:
         return []
     runs = runs or []
-    own = runs[:1] if runs and runs[0].get("posted") else []
-    later = [run for run in runs[len(own) :] if run.get("kind") != "compact"]
-    rechecks = [run for run in runs[len(own) :] if run.get("kind") == "compact"]
-    titles = [f"This review: {_spend(own[0]['models'])}"] if own else []
-    titles.append(f"Cost so far: {_spend(totals)}")
-    lines = ["", "<details>", f"<summary>{' · '.join(titles)}</summary>", ""]
-    if own:
-        lines += ["**This review**", *_token_rows(own[0]["models"]), ""]
-    if later:
-        lines += [_later(later), ""]
-    if rechecks:
-        noun = "re-check" if len(rechecks) == 1 else "re-checks"
-        lines += [
-            f"{len(rechecks)} later {noun} (marginal compact): {_spend(_summed(rechecks))}",
-            "",
-        ]
-    lines.append("**Cost so far**")
-    for key, entry in _by_cost(totals):
-        lines.append(f"- {label(key)}: {_price(entry)} ({_n_calls(entry.get('calls') or 0)})")
-    note = f"List prices from genai-prices {PRICES_VERSION}, or `models.<role>.price`."
-    if any(key.startswith("claude-code:") for key in totals):
-        note += " A `claude-code` model runs on a Claude subscription, not billed per token."
-    return [*lines, "", note, "", "</details>"]
+    own = runs[0]["models"] if runs and runs[0].get("posted") else None
+    total = _short(totals)
+    line = (
+        f"💸 **{_short(own)}** for this push · {total} for the whole PR"
+        if own
+        else f"💸 {total} for the whole PR"
+    )
+    # A `claude-code` model has no per-token price: its own note says why.
+    unpriced = sorted(
+        label(k)
+        for k, e in totals.items()
+        if e.get("usd") is None and not k.startswith("claude-code:")
+    )
+    if unpriced:
+        line += f" · price unknown for {', '.join(unpriced)}: set `models.<role>.price`"
+    if any(k.startswith("claude-code:") for k in totals):
+        line += " · `claude-code` runs on a Claude subscription, not billed per token"
+    elif all(k.startswith("ollama:") for k in totals):
+        line += " · local model, no API cost"
+    return ["", line]
 
 
-def _token_rows(models: Totals) -> list[str]:
-    rows = []
-    for key, entry in _by_cost(models):
-        tokens = (
-            f"{_count(entry.get('input_tokens'))} in · {_count(entry.get('output_tokens'))} out"
-        )
-        calls = _n_calls(entry.get("calls") or 0)
-        rows.append(f"- {label(key)}: {tokens} · {_price(entry)} ({calls})")
-    return rows
+def _short(totals: Totals) -> str:
+    """The priced calls' dollars, for the one cost line."""
+    return money(total_usd(totals)[0])
 
 
 def new_run(review: int, models: Totals, *, posted: bool) -> Run:
@@ -166,41 +155,6 @@ def _block(body: str) -> tuple[int, int] | None:
     end = body.rfind(_END)
     start = body.rfind(_START, 0, end) if end != -1 else -1
     return None if start == -1 else (start, end + len(_END))
-
-
-def _summed(runs: list[Run]) -> Totals:
-    totals: Totals = {}
-    for run in runs:
-        totals = add(totals, run["models"])
-    return totals
-
-
-def _later(runs: list[Run]) -> str:
-    push = "push" if len(runs) == 1 else "pushes"
-    return f"{len(runs)} later {push} with nothing new: {_spend(_summed(runs))}"
-
-
-def _by_cost(totals: Totals) -> list[tuple[str, dict]]:
-    return sorted(totals.items(), key=lambda kv: -(kv[1].get("usd") or 0))
-
-
-def _price(entry: dict) -> str:
-    return "price unknown" if entry.get("usd") is None else money(entry["usd"])
-
-
-def _count(tokens: object) -> str:
-    return "?" if tokens is None else f"{tokens:,}"
-
-
-def _n_calls(n: int) -> str:
-    return f"{n} call{'s' if n != 1 else ''}"
-
-
-def _spend(totals: Totals) -> str:
-    usd, unpriced = total_usd(totals)
-    calls = sum(e.get("calls") or 0 for e in totals.values())
-    text = f"{money(usd)} over {calls} model call{'s' if calls != 1 else ''}"
-    return text + (f" ({unpriced} not priced)" if unpriced else "")
 
 
 def _marker(name: str, data: object) -> str:

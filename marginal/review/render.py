@@ -4,8 +4,8 @@ comments, and the warning lines that name what wasn't reviewed."""
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import re
-from collections import Counter
 from collections.abc import Sequence
 
 from marginal.graph.diff import _hunk_ranges
@@ -21,9 +21,12 @@ SEVERITY_EMOJI = {
     Severity.LOW: "⚪",
 }
 PRE_EXISTING_EMOJI = "🟣"
-# Open the summary lines saying the review didn't see all of the diff.
+# Opened the summary lines saying the review didn't see all of the diff, up
+# to 0.6.0; `_partial` still reads them on older summaries.
 INCOMPLETE_COVERAGE = "⚠️ **Incomplete review coverage**"
 NO_DIFF = "⚠️ **No diff available**"
+# Hidden: this summary's review left part of the diff out.
+PARTIAL_MARKER = "<!-- marginal:partial -->"
 REVIEWED_BEFORE_EMOJI = "🔁"
 
 
@@ -71,107 +74,154 @@ def with_calls_marker(body: str, calls: int) -> str:
     return f"{_CALLS_MARKER.sub('', body).rstrip()}\n{calls_marker(calls)}"
 
 
+def summary_heading(text: str) -> str:
+    """The summary's first line: marginal's heading and what it found."""
+    return f"{REVIEW_HEADING} · {text}"
+
+
+def alert(kind: str, title: str, text: str) -> list[str]:
+    """A GitHub alert box (`NOTE`, `WARNING` or `CAUTION`) with a bold title."""
+    return ["", f"> [!{kind}]", f"> **{title}**", f"> {text}"]
+
+
 def review_limit_notice(max_reviews: int) -> str:
     """The one notice posted once a PR has had `max_reviews` reviews."""
-    return (
-        f"⚠️ **Review limit reached**: marginal has reached its limit of {max_reviews} "
-        "reviews on this PR, so later pushes are not reviewed. Raise "
-        "`review.max_reviews_per_pr` in `.marginal/config.yaml` on the base branch to "
-        f"allow more.\n{review_limit_marker(max_reviews)}"
+    return "\n".join(
+        [
+            summary_heading("⏸️ Not reviewed: review limit reached"),
+            *alert(
+                "WARNING",
+                f"This PR has had {max_reviews} reviews",
+                "That's the limit (`review.max_reviews_per_pr`), so this push and later ones "
+                "aren't reviewed. Findings already open still count. Raise it in "
+                "`.marginal/config.yaml` on the base branch to allow more.",
+            ),
+            review_limit_marker(max_reviews),
+        ]
     )
 
 
-# Shown when no model reviewed the diff; without it, a fresh `marginal init`
-# setup posts just a title and file list with nothing pointing at the gap.
-NO_REVIEWER_NOTICE = (
-    "ℹ️ **No reviewer model configured**, so only the PR's metadata is shown. Set "
-    "`models.reviewer` in `.marginal/config.yaml` to have a model review the diff."
+# Shown when no model reviewed the diff, so a half-done setup points at the gap.
+NO_REVIEWER_HEADING = "ℹ️ Set up a model to review"
+NO_REVIEWER_LINES = alert(
+    "NOTE",
+    "No reviewer model",
+    "marginal is installed but `models.reviewer` isn't set, so it only read the PR. "
+    "Add one to `.marginal/config.yaml`.",
 )
+BUDGET_HEADING = "⏸️ Not reviewed: the diff is too big"
 
 
 def config_change_lines(filenames: list[str], base_sha: str | None) -> list[str]:
     """Say so when the PR edits `.marginal/`, since this review didn't use its edits."""
     if base_sha is None or not any(name.startswith(".marginal/") for name in filenames):
         return []
-    return [
-        "",
-        "ℹ️ This PR changes `.marginal/`. Review settings and policies come from the base "
-        "branch, so the changes apply after it merges.",
-    ]
+    return alert(
+        "NOTE",
+        "This PR changes `.marginal/`",
+        "This review used the settings on the base branch. Yours apply once this PR is merged.",
+    )
 
 
-def header_lines(
-    pr_number: int | None,
-    pull_request: dict[str, object],
-    filenames: list[str],
-    verdict: str | None = None,
-) -> list[str]:
-    """Render the review header: the `verdict` line (if any), a title line,
-    and a collapsed file list.
-
-    The verdict leads so the outcome is readable without opening a single
-    inline thread. The file list sits behind a `<details>` block so it
-    doesn't dominate the review on larger PRs -- expanding it is one click,
-    not a wall of text.
-    """
-    file_word = "file" if len(filenames) == 1 else "files"
-    lines = [REVIEW_HEADING, ""]
-    if verdict is not None:
-        lines += [verdict, ""]
-    base_sha = str(pull_request["base"]["sha"])[:7]
-    head_sha = str(pull_request["head"]["sha"])[:7]
-    if pr_number is None:
-        repo = pull_request["base"]["repo"]["full_name"]
-        lines.append(f"**{repo} {base_sha}...{head_sha}** · {len(filenames)} {file_word} changed")
-    else:
-        lines.append(
-            f"**PR #{pr_number}: {pull_request['title']}** · {pull_request['state']} · "
-            f"`{base_sha}` → `{head_sha}` · {len(filenames)} {file_word} changed"
-        )
-    if filenames:
-        lines += [
-            "",
-            "<details>",
-            f"<summary>Changed files ({len(filenames)})</summary>",
-            "",
-            *(f"- `{filename}`" for filename in filenames),
-            "",
-            "</details>",
-        ]
-    return lines
-
-
-def verdict_line(findings: list[Finding], *, already_posted: int = 0) -> str:
-    """One line summing up a review's findings by severity, most serious first,
-    e.g. `**3 findings** · 🔴 1 critical · 🟠 2 high`, or that there were none.
+def verdict_text(
+    findings: list[Finding], fail_on: Severity | None, *, already_posted: int = 0
+) -> str:
+    """What the summary's heading says about `findings`: how many block under
+    `fail_on` (a tagged one never does), or that none were found.
 
     `already_posted` counts findings left out because an earlier run on this
     PR already flagged them, so "nothing new" isn't read as "nothing wrong".
     """
-    if findings:
-        # A tagged finding is counted on its own, not by severity: it doesn't block.
-        counts = Counter(f.severity for f in findings if not (f.pre_existing or f.reviewed_before))
-        pre_existing = sum(f.pre_existing for f in findings)
-        reviewed_before = sum(f.reviewed_before and not f.pre_existing for f in findings)
-        noun = "finding" if len(findings) == 1 else "findings"
-        verdict = f"**{len(findings)} {noun}** · " + " · ".join(
-            [
-                f"{emoji} {counts[severity]} {severity.value}"
-                for severity, emoji in SEVERITY_EMOJI.items()
-                if counts[severity]
-            ]
-            + ([f"{PRE_EXISTING_EMOJI} {pre_existing} pre-existing"] if pre_existing else [])
-            + (
-                [f"{REVIEWED_BEFORE_EMOJI} {reviewed_before} on code reviewed before"]
-                if reviewed_before
-                else []
-            )
-        )
-    else:
-        verdict = "✅ **No new issues**" if already_posted else "✅ **No issues found**"
-    if already_posted:
-        verdict += f" · {already_posted} already flagged earlier on this PR"
-    return verdict
+    order = list(SEVERITY_EMOJI)
+    blocking = [
+        f
+        for f in findings
+        if fail_on is not None
+        and not (f.pre_existing or f.reviewed_before)
+        and order.index(f.severity) <= order.index(fail_on)
+    ]
+    earlier = f" · {already_posted} flagged earlier on this PR" if already_posted else ""
+    if not findings:
+        return ("✅ No new issues" if already_posted else "✅ No issues found") + earlier
+    count = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}"
+    if fail_on is None:
+        return f"💬 {count}{earlier}"
+    if not blocking:
+        return f"✅ Nothing blocking · {count}{earlier}"
+    rest = len(findings) - len(blocking)
+    return f"⚠️ {len(blocking)} to fix" + (f" · {rest} more" if rest else "") + earlier
+
+
+def finding_title(finding: Finding) -> str:
+    """The finding's short title, or its message's first sentence for one
+    without (a dependency check's, or a model that left it blank)."""
+    text = " ".join((finding.title or finding.message).split())
+    if not finding.title:
+        text = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+        text = text if len(text) <= 80 else text[:79].rstrip() + "…"
+    return redact_secrets(text).replace("|", "\\|")
+
+
+def _diff_link(pull_request: dict[str, object], file: str, line: int | None) -> str | None:
+    """The PR's diff at `file` (and `line`), or None without the PR's URL."""
+    url = pull_request.get("html_url")
+    if not url:
+        return None
+    anchor = hashlib.sha256(file.encode()).hexdigest()
+    return f"{url}/files#diff-{anchor}" + (f"R{line}" if line is not None else "")
+
+
+def findings_table(
+    findings: list[Finding], pull_request: dict[str, object], attached: set[int]
+) -> list[str]:
+    """One row per finding: its severity (or its tag, which never blocks), a
+    short title, and where it is, linked to that line of the diff. One whose
+    id isn't in `attached` has no comment of its own, so it says so."""
+    if not findings:
+        return []
+    rows = ["", "| | What | Where |", "|---|---|---|"]
+    for f in findings:
+        severity = f.severity.value.title()
+        if f.pre_existing:
+            badge = f"{PRE_EXISTING_EMOJI} **{severity}** · already on the base branch"
+        elif f.reviewed_before:
+            badge = f"{REVIEWED_BEFORE_EMOJI} **{severity}** · on code reviewed before"
+        else:
+            badge = f"{SEVERITY_EMOJI[f.severity]} **{severity}**"
+        place = f.file if f.line is None else f"{f.file}:{f.line}"
+        link = _diff_link(pull_request, f.file, f.line)
+        if id(f) not in attached:
+            where = f"`{place}` · not attached"
+        else:
+            where = f"[`{place}`]({link})" if link else f"`{place}`"
+        rows.append(f"| {badge} | {finding_title(f)} | {where} |")
+    return rows
+
+
+def read_sentence(reviewed: int, total: int) -> list[str]:
+    """Said when a review found nothing: how much of the PR it read."""
+    return [
+        "",
+        f"Read **{reviewed} of {total}** changed files and found nothing it could back "
+        "with evidence.",
+    ]
+
+
+# The README section that explains how a review works, linked from every summary.
+HOW_IT_WORKS = "https://github.com/exactml/marginal#how-it-works"
+
+
+def footer_lines(pull_request: dict[str, object]) -> list[str]:
+    """The summary's last line: the commit it reviewed, how to dispute a
+    finding, and where to read how marginal reviews."""
+    sha = str((pull_request.get("head") or {}).get("sha") or "")
+    repo_url = ((pull_request.get("base") or {}).get("repo") or {}).get("html_url")
+    commit = f"[`{sha[:7]}`]({repo_url}/commit/{sha})" if repo_url and sha else f"`{sha[:7]}`"
+    return [
+        "",
+        f"<sub>{commit} · Reply to a finding to dispute it · "
+        f"[How marginal reviews]({HOW_IT_WORKS})</sub>",
+    ]
 
 
 _SEVERITY_LABELS = {f"marginal:{severity.value}" for severity in Severity}
@@ -253,11 +303,12 @@ def redaction_warning_lines(redacted_files: list[str]) -> list[str]:
     if not redacted_files:
         return []
     files_list = ", ".join(f"`{filename}`" for filename in redacted_files)
-    return [
-        "",
-        f"⚠️ **Redacted a likely secret** in {files_list} before this diff reached "
-        "the review model -- rotate it if it was real.",
-    ]
+    return alert(
+        "WARNING",
+        "Redacted a likely secret",
+        f"In {files_list}, before the diff reached the model. If it's real, rotate it: "
+        "it's in the PR's history.",
+    )
 
 
 def build_inline_comments(
@@ -295,11 +346,17 @@ def comment_body(
             finding.message,
             *why_lines(finding),
             "",
+            DISPUTE_HINT,
+            "",
             fingerprint_marker(fingerprint_of(finding, patches)),
             *([by_marker(finding.by)] if finding.by else []),
             *([cites_marker(finding.cites)] if finding.cites else []),
         ]
     )
+
+
+# Ends every finding comment: the one thing about marginal people don't find alone.
+DISPUTE_HINT = "<sub>Reply to dispute it; it closes by itself once fixed.</sub>"
 
 
 def anchorable(finding: Finding, patches: dict[str, str | None]) -> bool:
@@ -354,17 +411,12 @@ def budget_warning_lines(over_budget: PromptOverBudget | None) -> list[str]:
     """
     if over_budget is None:
         return []
-    return ["", f"⚠️ **Review skipped** -- {over_budget}, so nothing in this diff was reviewed."]
-
-
-def missing_patch_filenames(files: list[dict[str, object]]) -> list[str]:
-    """Filenames GitHub returned with no patch content.
-
-    GitHub omits a file's `patch` entirely once its diff is too large or
-    it's binary -- the file still appears in the files list, but there's no
-    diff for `build_finding_prompt` to include, so it was never reviewed.
-    """
-    return [str(file["filename"]) for file in files if not file.get("patch")]
+    reason = str(over_budget)
+    return alert(
+        "CAUTION",
+        "Nothing in this diff was reviewed",
+        f"{reason[:1].upper()}{reason[1:]}. Raise `review.max_prompt_tokens`, or split the PR.",
+    )
 
 
 def is_ignored(filename: str, patterns: Sequence[str]) -> bool:
@@ -374,48 +426,59 @@ def is_ignored(filename: str, patterns: Sequence[str]) -> bool:
     return any(fnmatch.fnmatchcase(filename if "/" in p else name, p) for p in patterns)
 
 
-def ignored_lines(count: int) -> list[str]:
-    """Name how many changed files `review.ignore_paths` kept from the model."""
-    if not count:
+# Names for the default `review.ignore_paths` patterns; a pattern the team
+# added shows as itself.
+_PATTERN_NAMES = {
+    "*.lock": "lockfile",
+    "package-lock.json": "lockfile",
+    "pnpm-lock.yaml": "lockfile",
+    "go.sum": "lockfile",
+    "*.min.js": "minified",
+    "*.min.css": "minified",
+    "*_pb2.py": "generated protobuf",
+    "*_pb2_grpc.py": "generated protobuf",
+    "*.pb.go": "generated protobuf",
+    "*.snap": "test snapshot",
+    "__snapshots__/*": "test snapshot",
+    "*/__snapshots__/*": "test snapshot",
+}
+NO_DIFF_REASON = "GitHub sent no diff: binary or too large"
+
+
+def skipped_files(
+    files: list[dict[str, object]], ignore_paths: Sequence[str]
+) -> list[tuple[str, str]]:
+    """`(filename, reason)` for each changed file the model didn't see: one
+    `ignore_paths` keeps out, or one GitHub sent without a patch."""
+    skipped = []
+    for file in files:
+        name = str(file["filename"])
+        base = name.rsplit("/", 1)[-1]
+        pattern = next(
+            (p for p in ignore_paths if fnmatch.fnmatchcase(name if "/" in p else base, p)), None
+        )
+        if pattern is not None:
+            skipped.append((name, _PATTERN_NAMES.get(pattern, f"matches `{pattern}`")))
+        elif not file.get("patch"):
+            skipped.append((name, NO_DIFF_REASON))
+    return skipped
+
+
+def partial_coverage_lines(
+    pull_request: dict[str, object], files: list[dict[str, object]]
+) -> list[str]:
+    """A warning when GitHub returned fewer files than the PR changed (its
+    3000-file cap), with the hidden marker that keeps a later push from
+    skipping the review."""
+    changed_files = pull_request.get("changed_files")
+    if not (isinstance(changed_files, int) and changed_files > len(files)):
         return []
     return [
-        "",
-        f"ℹ️ **{count} file(s) not reviewed** -- they match `review.ignore_paths`.",
+        *alert(
+            "WARNING",
+            "Partial review",
+            f"GitHub returned {len(files):,} of {changed_files:,} changed files, so "
+            f"{changed_files - len(files):,} weren't reviewed. Split the PR to review the rest.",
+        ),
+        PARTIAL_MARKER,
     ]
-
-
-def coverage_warning_lines(
-    pull_request: dict[str, object],
-    files: list[dict[str, object]],
-    ignore_paths: Sequence[str] = (),
-) -> list[str]:
-    """Warn about any gap between what changed in `pull_request` and what
-    `files` actually gave the reviewer model something to look at.
-
-    Two independent gaps, each optional: `pull_request["changed_files"]`
-    (when GitHub reports it) exceeding `len(files)` means GitHub's own
-    3000-file-per-PR cap truncated the file list; a file present in `files`
-    but missing its `patch` means that file's diff never reached the model.
-    Neither is fatal -- both just get named so a review's silence about a
-    file isn't mistaken for "nothing to flag there."
-    """
-    lines: list[str] = []
-    changed_files = pull_request.get("changed_files")
-    if isinstance(changed_files, int) and changed_files > len(files):
-        lines += [
-            "",
-            f"{INCOMPLETE_COVERAGE} -- reviewed {len(files)} of "
-            f"{changed_files} changed files; GitHub did not return the rest.",
-        ]
-    # An ignored file was never going to be reviewed, so its missing patch isn't a gap.
-    missing_patch = [
-        name for name in missing_patch_filenames(files) if not is_ignored(name, ignore_paths)
-    ]
-    if missing_patch:
-        files_list = ", ".join(f"`{filename}`" for filename in missing_patch)
-        lines += [
-            "",
-            f"{NO_DIFF} for {files_list} -- GitHub omitted the patch "
-            "(large diff or binary file), so this file wasn't reviewed.",
-        ]
-    return lines
