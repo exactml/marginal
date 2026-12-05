@@ -31,6 +31,8 @@ class ProposedClaim:
     source: str = ""
     # Why, as a person wrote it; not part of the id.
     reason: str = ""
+    # Who wrote the reason, when it's a reply to marginal; not part of the id.
+    author: str = ""
     # The id of the accepted rule or decision it replaces, if any; not part of the id.
     replaces: str = ""
 

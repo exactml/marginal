@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import PurePosixPath
 
 from marginal.config.errors import ConfigError
@@ -29,6 +30,7 @@ from marginal.oic.services.proposals import (
 )
 from marginal.review.knowledge import posted_knowledge
 from marginal.review.render import is_review_summary
+from marginal.review.replies import maintainer_replies
 
 # Permissions that count as a writer; GitHub reports `maintain` as `write`.
 _WRITERS = {"admin", "write"}
@@ -110,6 +112,19 @@ def run_propose(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
             ),
             files,
         )
+        # A reason quoted from a reply was written by whoever replied, not
+        # necessarily the PR's author: credit them, so questions reach them.
+        replies = [
+            (" ".join(reply.split()), author)
+            for t in maintainer_replies(
+                c for c in client.list_review_comments(pr_number) if trusted(c)
+            )
+            for reply, author in zip(t.replies, t.authors, strict=True)
+        ]
+        claims = [
+            replace(c, author=next((a for r, a in replies if " ".join(c.reason.split()) in r), ""))
+            for c in claims
+        ]
         state = _state(pull_request)
         body = render_proposal(claims, state)
         print(body)
@@ -161,7 +176,8 @@ def _add_to_knowledge_pr(
             about=claim.object,
             source=claim.source or None,
             pr=pr_number,
-            author=pr_author or None,
+            # Who wrote the reason in a reply; else the PR's author.
+            author=claim.author or pr_author or None,
             supersedes=claim.replaces or None,
         )
         for claim in claims

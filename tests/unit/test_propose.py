@@ -317,6 +317,29 @@ def test_a_merged_rule_opens_the_knowledge_pr(pushing):
     assert "Added to https://github.com/acme/widgets/pull/7 for the team to review." in comment
 
 
+def test_a_reason_quoted_from_a_reply_credits_whoever_replied(pushing):
+    finding = {
+        "id": 1,
+        "path": "requirements.txt",
+        "line": 2,
+        "body": "🟡 **Medium**\n\nUnpinned.\n\n<!-- marginal:finding:0000000000000000 -->",
+        "user": {"login": "github-actions[bot]", "type": "Bot"},
+    }
+    reply = {
+        "id": 2,
+        "in_reply_to_id": 1,
+        # Wrapped differently from the review's quote.
+        "body": "Pinned on purpose.\nThe 2.32 release broke our proxy\n setup in production.",
+        "user": {"login": "alice", "type": "User"},
+    }
+    pushing.list_review_comments.return_value = [finding, reply]
+
+    _propose("--comment")
+
+    # alice wrote the reason; bob only opened the PR.
+    assert "author: alice" in pushing.create_file.call_args.args[1]
+
+
 def test_an_open_knowledge_pr_gets_the_new_files_and_is_not_reopened(pushing):
     pushing.list_pull_requests.return_value = [
         {
