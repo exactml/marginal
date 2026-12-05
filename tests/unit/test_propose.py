@@ -644,3 +644,114 @@ def test_two_claims_replacing_the_same_one_delete_it_once(pushing):
     texts = [c.args[1] for c in pushing.create_file.call_args_list]
     assert len(texts) == 2 and all("supersedes: 7be210" in t for t in texts)
     pushing.delete_file.assert_called_once()
+
+
+# -- proposals.ignore_paths ----------------------------------------------------
+
+
+def _mixed_knowledge_pr(client, files_with_rules):
+    """Set up a merged PR whose review reports one rule per `(filename, statement)`."""
+    client.get_pull_request_files.return_value = [
+        {"filename": filename, "patch": "@@ -1,1 +1,2 @@\n+# note\n+value = 1\n"}
+        for filename, _ in files_with_rules
+    ]
+    rules = [
+        Knowledge(
+            kind="rule",
+            statement=statement,
+            about=filename,
+            evidence=Evidence(file=filename, line=2, quote="value = 1"),
+            why_quote="Documented in the PR description.",
+        )
+        for filename, statement in files_with_rules
+    ]
+    client.list_reviews.return_value = [
+        {
+            "body": "### 👾 marginal review\n\n" + knowledge_marker(rules),
+            "user": {"login": "github-actions[bot]", "type": "Bot"},
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "ignored_file",
+    [
+        "changelog.d/350.improvement.md",
+        ".changeset/happy-fox.md",
+        "CHANGELOG.md",
+        "docs/CHANGELOG_ARCHIVE.md",
+        ".marginal/config.yaml",
+    ],
+)
+def test_default_proposals_ignore_paths_drops_release_notes_and_marginal_files(
+    pushing, capsys, ignored_file
+):
+    pushing.list_review_comments.return_value = []
+    _mixed_knowledge_pr(
+        pushing,
+        [
+            (ignored_file, "Ignored file rule."),
+            ("marginal/providers/pricing.py", "Pricing rule."),
+        ],
+    )
+
+    assert _propose("--comment") == 0
+
+    out = capsys.readouterr().out
+    assert "Pricing rule." in out
+    assert "Ignored file rule." not in out
+    comment = pushing.create_issue_comment.call_args.args[1]
+    assert "Pricing rule." in comment
+    assert "Ignored file rule." not in comment
+    [(path, text, _, _)] = [c.args for c in pushing.create_file.call_args_list]
+    assert "Pricing rule." in text and ignored_file not in path
+
+
+def test_only_ignored_claims_post_nothing_and_push_nothing(pushing, capsys):
+    pushing.list_review_comments.return_value = []
+    _mixed_knowledge_pr(pushing, [(".marginal/config.yaml", "Config rule.")])
+
+    assert _propose("--comment") == 0
+
+    assert "No knowledge found" in capsys.readouterr().out
+    pushing.create_issue_comment.assert_not_called()
+    pushing.create_file.assert_not_called()
+    pushing.create_pull_request.assert_not_called()
+
+
+def test_custom_proposals_ignore_paths_replaces_the_defaults(client, tmp_path, capsys):
+    (tmp_path / ".marginal" / "config.yaml").write_text(
+        "version: 1\nproposals:\n  enabled: true\n  ignore_paths: [docs/releases/*]\n"
+    )
+    _mixed_knowledge_pr(
+        client,
+        [
+            ("docs/releases/v1.md", "Custom ignored rule."),
+            ("changelog.d/350.improvement.md", "Fragment rule kept."),
+        ],
+    )
+
+    assert _propose() == 0
+
+    out = capsys.readouterr().out
+    assert "Fragment rule kept." in out
+    assert "Custom ignored rule." not in out
+
+
+def test_empty_proposals_ignore_paths_ignores_nothing(client, tmp_path, capsys):
+    (tmp_path / ".marginal" / "config.yaml").write_text(
+        "version: 1\nproposals:\n  enabled: true\n  ignore_paths: []\n"
+    )
+    _mixed_knowledge_pr(
+        client,
+        [
+            ("changelog.d/350.improvement.md", "Fragment rule kept."),
+            (".marginal/config.yaml", "Config rule kept."),
+        ],
+    )
+
+    assert _propose() == 0
+
+    out = capsys.readouterr().out
+    assert "Fragment rule kept." in out
+    assert "Config rule kept." in out

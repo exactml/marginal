@@ -270,6 +270,19 @@ def test_proposals_are_off_unless_enabled():
     assert parse_config("version: 1\nproposals:\n  enabled: true\n", "x").proposals.enabled is True
 
 
+def test_proposals_ignore_paths_defaults_and_rejects_unknown_keys():
+    assert MarginalConfig().proposals.ignore_paths == [
+        "changelog.d/*",
+        ".changeset/*",
+        "CHANGELOG*",
+        ".marginal/*",
+    ]
+    custom = parse_config("version: 1\nproposals:\n  ignore_paths: [docs/releases/*]\n", "x")
+    assert custom.proposals.ignore_paths == ["docs/releases/*"]
+    with pytest.raises(ConfigValidationError):
+        parse_config("version: 1\nproposals:\n  unknown_key: true\n", "x")
+
+
 def test_dependency_checks_are_off_with_no_internal_packages():
     assert MarginalConfig().dependencies.check is False
     assert MarginalConfig().dependencies.internal == []
