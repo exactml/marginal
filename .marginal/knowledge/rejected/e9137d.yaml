@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A finding the model left without a line takes the line of its first quote
+  found in the diff, in the finding's own file, so it posts inline.
+about: marginal/review/evidence.py
+source: marginal/review/evidence.py:223
+pr: 357
+author: exactml
