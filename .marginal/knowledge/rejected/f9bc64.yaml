@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: Every outcomes sync re-reads PRs that still have an open finding, even
+  if their updated_at hasn't changed, because resolving a thread by hand may not change
+  updated_at.
+about: marginal/ui/outcomes.py
+source: marginal/ui/outcomes.py:201
+pr: 342
+author: exactml
