@@ -1,8 +1,0 @@
-repo: marginal
-kind: rule
-statement: The verdict counts pre-existing findings on their own instead of by severity,
-  e.g. "🟣 1 pre-existing".
-about: marginal/review/render.py
-source: marginal/review/render.py:148
-pr: 310
-author: exactml

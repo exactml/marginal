@@ -1,9 +1,0 @@
-repo: marginal
-kind: rule
-statement: Wherever marginal reads its own markers back (review summaries, finding
-  comments, resolution replies), only comments by marginal's account or a writer count,
-  so a pasted marker can't silence a review, hide or forge a finding, or change its
-  outcome.
-source: marginal/cli/propose.py:288
-pr: 305
-author: exactml
