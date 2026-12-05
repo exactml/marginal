@@ -283,12 +283,14 @@ def build_inline_comments(
     ]
 
 
-def comment_body(finding: Finding, patches: dict[str, str | None]) -> str:
-    """A finding's review comment, inline or on its whole file: the comment
-    already sits on the file, so its badge skips the location."""
+def comment_body(
+    finding: Finding, patches: dict[str, str | None], *, with_location: bool = False
+) -> str:
+    """A finding's review comment, inline or on its whole file. An inline one
+    already sits on its line, so its badge skips the location."""
     return "\n".join(
         [
-            finding_badge(finding, with_location=False),
+            finding_badge(finding, with_location=with_location),
             "",
             finding.message,
             *why_lines(finding),

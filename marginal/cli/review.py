@@ -902,9 +902,9 @@ def _post_file_comments(
     posted = set()
     for finding in findings:
         try:
-            client.create_file_comment(
-                pr_number, comment_body(finding, patches), head_sha, finding.file
-            )
+            # On the whole file, its badge still names its line, if it has one.
+            body = comment_body(finding, patches, with_location=finding.line is not None)
+            client.create_file_comment(pr_number, body, head_sha, finding.file)
         except GitHubError as error:
             print(
                 f"marginal review: couldn't post a finding on {finding.file} ({error}), "

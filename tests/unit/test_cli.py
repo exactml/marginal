@@ -4987,6 +4987,7 @@ def test_a_finding_outside_the_diff_hunks_goes_on_its_file_not_inline(
     assert "retry() further down never caps its attempts." not in call.args[1]
     _, body, _, path = client.create_file_comment.call_args.args
     assert path == "marginal/retry.py"
+    assert body.startswith("🟠 **High** — `marginal/retry.py:40`")  # keeps its line
     assert "retry() further down never caps its attempts." in body
 
 
