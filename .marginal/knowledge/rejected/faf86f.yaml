@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: A push that posts nothing records its own review round (date, calls by
+  model, posted=false) in the PR's newest summary, since it has no summary of its
+  own.
+about: marginal/review/cost.py
+source: marginal/review/cost.py:219
+pr: 329
+author: exactml
