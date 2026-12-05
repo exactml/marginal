@@ -491,7 +491,8 @@ def run_review(
                 [summary_heading(heading or verdict_text(findings, fail_on))]
                 # With no PR, nothing else names what was compared.
                 + (_compared_line(pull_request, filenames) if pr_number is None else [])
-                + notes
+                # Hidden markers are for GitHub, not the terminal.
+                + [line for line in notes if not line.startswith("<!--")]
                 + [line for f in findings for line in finding_lines(f)]
                 + summary.coverage
             )

@@ -2226,6 +2226,7 @@ def test_review_warns_in_the_summary_on_a_missing_patch(
     assert exit_code == 0
     out = capsys.readouterr().out
     assert f"| ⏭️ **Skipped** | `huge.bin` | {NO_DIFF_REASON} |" in out
+    assert PARTIAL_MARKER not in out
 
 
 def test_review_warns_in_the_summary_on_a_file_count_mismatch(
