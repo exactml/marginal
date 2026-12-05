@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: When a model refuses a structured-output request, the call fails at once
+  with a ProviderResponseError instead of being retried, because retrying won't change
+  a refusal.
+about: marginal/providers/anthropic.py
+source: marginal/providers/anthropic.py:206
+pr: 354
+author: exactml
