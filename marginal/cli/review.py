@@ -791,7 +791,7 @@ def _review_files(
     if len(knowledge) < len(quoted):
         print(
             f"marginal review: left out {len(quoted) - len(knowledge)} rule(s) or "
-            "decision(s) with no reason a person wrote down",
+            "decision(s) with no reason written down for them",
             file=sys.stderr,
         )
     # decide() sorts by severity; on a tie the code findings, listed first, win a slot.

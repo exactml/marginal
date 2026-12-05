@@ -3,7 +3,7 @@ knowledge quotes one instead of restating the code (ADR 0015).
 
 A rule read off the code ("x must be over 20" from `if x > 20`) tells a
 reviewer nothing the code doesn't. Knowledge is kept only when its `why` is
-quoted from what a person wrote and adds words the code doesn't have.
+quoted from what was written about the change and adds words the code doesn't have.
 """
 
 from __future__ import annotations

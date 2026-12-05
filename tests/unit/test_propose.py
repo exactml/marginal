@@ -582,7 +582,7 @@ def test_a_claim_that_replaces_an_accepted_one_supersedes_it(pushing, old):
 
     [(path, text, _, _)] = [c.args for c in pushing.create_file.call_args_list]
     assert "supersedes: 7be210" in text
-    # The reason a person wrote goes into the claim file with it.
+    # The quoted reason goes into the claim file with it.
     assert "why: The 2.32 release broke our proxy setup in production." in text
     stem = path.rsplit("/", 1)[-1].removesuffix(".yaml")
     pushing.delete_file.assert_called_once_with(

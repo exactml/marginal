@@ -174,7 +174,7 @@ def knowledge_claims(
     """A claim for each `(kind, statement, about, file, line, quote, replaces, why)`
     a review reported whose quote is still on a line of `file` in the merged
     diff (a later push may have removed what the rule or decision rested on),
-    and whose `why` a person wrote: one without is the code restated (ADR 0015),
+    and that has a `why` quoted from the PR's text: one without is the code restated (ADR 0015),
     as in a marker posted before reviews checked for one.
 
     The claim is about a path in the PR, so a reviewer can look it up by the

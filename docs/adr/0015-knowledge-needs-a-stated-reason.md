@@ -1,4 +1,4 @@
-# ADR 0015: Knowledge needs a reason a person wrote down
+# ADR 0015: Knowledge needs a stated reason
 
 **Status:** Proposed · recorded 2026-12-04
 
@@ -41,7 +41,10 @@ the file already has it.
 3. **The model sees what people wrote.** With `proposals.enabled`, the
    review prompt gets the PR title and description, the issues it closes
    (`Closes #N`, at most 3), and its commit messages. Still one model call
-   per level; up to 1 + 3 extra GitHub reads. `--local` uses local commit
+   per level; up to 1 + 3 extra GitHub reads. The section is capped at 6000
+   characters (about 1,500 tokens) and goes into every level's prompt, so
+   each level's call costs that much more input; it's dropped first when a
+   prompt is over `review.max_prompt_tokens`. `--local` uses local commit
    messages only.
 4. **Nothing is the usual answer.** The prompt says most changes state no
    business reason and an empty list is correct. A PR proposes nothing then.
@@ -57,5 +60,8 @@ at merge.
 - Knowledge depends on people writing reasons down. A team that writes no
   PR descriptions gets no knowledge from PRs. Asking the people on the PR
   for the reason when a change looks like a business choice is next.
-- The word count is a heuristic: a restatement in new words can pass. The
-  quote check is the guarantee that a person wrote the reason.
+- The word count is a heuristic: a restatement in new words can pass.
+- The quote check proves the reason was written down before the review, in
+  the PR's own text. It doesn't prove a person wrote it: a description or
+  commit message an agent drafted passes too, and its reason may be the
+  agent's guess. Asking the people on the PR is what would confirm it.
