@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: '"Keep" in marginal ui is only a local checkmark stored in the browser.
+  Merging the knowledge PR is what accepts claims.'
+about: marginal-ui/src/App.tsx
+source: marginal-ui/src/App.tsx:9
+pr: 341
+author: exactml
