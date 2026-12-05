@@ -5712,8 +5712,12 @@ def test_the_heading_says_how_many_findings_block_under_fail_on():
     assert verdict_text([low], Severity.LOW) == "⚠️ 1 to fix"
     # Without fail_on nothing blocks, so it only counts.
     assert verdict_text([high, low], None) == "💬 2 findings"
-    assert verdict_text([], Severity.HIGH, already_posted=2) == (
-        "✅ No new issues · 2 flagged earlier on this PR"
+    # Found again: flagged on an earlier push, and it still blocks.
+    assert verdict_text([high], Severity.HIGH, already_posted=1) == (
+        "⚠️ 1 to fix · 1 flagged earlier on this PR"
+    )
+    assert verdict_text([low], Severity.HIGH, already_posted=1) == (
+        "✅ No new issues · 1 flagged earlier on this PR"
     )
 
 

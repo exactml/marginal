@@ -126,11 +126,12 @@ def config_change_lines(filenames: list[str], base_sha: str | None) -> list[str]
 def verdict_text(
     findings: list[Finding], fail_on: Severity | None, *, already_posted: int = 0
 ) -> str:
-    """What the summary's heading says about `findings`: how many block under
-    `fail_on` (a tagged one never does), or that none were found.
+    """What the summary's heading says about `findings`, everything this
+    review found: how many block under `fail_on` (a tagged one never does),
+    or that none were found.
 
-    `already_posted` counts findings left out because an earlier run on this
-    PR already flagged them, so "nothing new" isn't read as "nothing wrong".
+    `already_posted` counts the ones an earlier run on this PR already
+    flagged. They still block, so "nothing new" isn't read as "nothing wrong".
     """
     order = list(SEVERITY_EMOJI)
     blocking = [
@@ -142,12 +143,13 @@ def verdict_text(
     ]
     earlier = f" · {already_posted} flagged earlier on this PR" if already_posted else ""
     if not findings:
-        return ("✅ No new issues" if already_posted else "✅ No issues found") + earlier
+        return "✅ No issues found"
     count = f"{len(findings)} finding{'s' if len(findings) != 1 else ''}"
     if fail_on is None:
         return f"💬 {count}{earlier}"
     if not blocking:
-        return f"✅ Nothing blocking · {count}{earlier}"
+        new = already_posted < len(findings)
+        return ("✅ Nothing blocking · " + count if new else "✅ No new issues") + earlier
     rest = len(findings) - len(blocking)
     return f"⚠️ {len(blocking)} to fix" + (f" · {rest} more" if rest else "") + earlier
 

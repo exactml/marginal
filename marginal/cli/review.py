@@ -967,8 +967,9 @@ def _post_review(
             )
         return False, already_reviewed, in_body
     already_posted = len(findings) - len(new_findings)
+    # Over everything found: one flagged on an earlier push still blocks.
     heading = summary.heading or verdict_text(
-        new_findings, summary.fail_on, already_posted=already_posted
+        findings, summary.fail_on, already_posted=already_posted
     )
     # One GitHub took no comment for: its full text goes in the summary.
     unattached = [f for f in new_findings if id(f) not in posted_inline]
