@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: Any model with non-zero usage on a day gets at least a minimum visible
+  segment in the chart, so very cheap models still show.
+about: marginal-ui/src/Cost.tsx
+source: marginal-ui/src/Cost.tsx:75
+pr: 344
+author: exactml
