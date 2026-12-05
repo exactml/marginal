@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: Looking up a PR outside the synced window directly is limited to 20 lookups
+  a minute, at least one second apart, so typing PR numbers can't use up the token's
+  rate limit.
+about: marginal/ui/outcomes.py
+source: marginal/ui/outcomes.py:89
+pr: 342
+author: exactml
