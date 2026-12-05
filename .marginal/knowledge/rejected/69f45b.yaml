@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: In the cost view, a model gets one row and one color no matter which effort
+  it ran at. Its row opens into a breakdown by effort.
+about: marginal-ui/src/Cost.tsx
+source: marginal-ui/src/Cost.tsx:33
+pr: 344
+author: exactml
