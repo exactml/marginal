@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: '`marginal stats --pr N` lists a compact re-check as its own round, labelled
+  `marginal compact`.'
+about: marginal/cli/stats.py
+source: marginal/cli/stats.py:235
+pr: 332
+author: exactml
