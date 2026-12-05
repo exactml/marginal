@@ -143,6 +143,9 @@ def test_a_local_model_at_no_cost_says_so():
     totals = run_totals([call(LOCAL, "low", input_tokens=10)])
 
     assert cost_lines(totals) == ["", "💸 $0 for the whole PR · local model, no API cost"]
+    # A team that priced its local model pays something: no note.
+    priced = {"ollama:qwen3:-": {"calls": 1, "usd": 0.10}}
+    assert cost_lines(priced) == ["", "💸 $0.10 for the whole PR"]
 
 
 def test_a_claude_code_model_is_noted_as_a_subscription():
