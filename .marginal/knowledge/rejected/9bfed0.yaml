@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: 'Not a bug: `settings` is `config.model_dump_json()` (`marginal/cli/review.py:692`),
+  which includes `review.levels` (each level''s model and effort) and `models`.'
+about: marginal/cli/review.py
+source: marginal/cli/review.py:1163
+pr: 324
+author: exactml
