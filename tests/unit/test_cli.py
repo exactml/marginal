@@ -111,7 +111,7 @@ def test_init_config_explains_models_and_levels_but_leaves_them_off(tmp_path):
     assert config["review"]["levels"] == {"light": None, "deep": None}
     assert config["models"] == {}
     assert "# Review levels, off while both are null" in text
-    assert "#   light_reviewer  optional" in text
+    assert "#   scout     optional" in text
 
 
 def test_init_levels_example_is_a_valid_config_once_uncommented(tmp_path):
@@ -123,13 +123,13 @@ def test_init_levels_example_is_a_valid_config_once_uncommented(tmp_path):
     yaml_text = (
         "models:\n"
         "  reviewer: {provider: anthropic, model: claude-opus-5-5}\n"
-        "  light_reviewer: {provider: anthropic, model: claude-haiku-5-5}\n"
+        "  scout: {provider: anthropic, model: claude-haiku-5-5}\n"
         "review:\n  levels:\n" + "\n".join(example) + "\n"
     )
 
     levels = parse_config(yaml_text, "config.yaml").review.levels
 
-    assert levels.light is not None and levels.light.model == "light_reviewer"
+    assert levels.light is not None and levels.light.model == "scout"
     assert levels.deep is not None and len(levels.deep.rules) == 2
 
 
@@ -983,12 +983,40 @@ def test_review_with_finding_missing_line_falls_back_to_filename(
     assert "marginal/retry.py:None" not in out
 
 
-def test_review_with_unanchored_finding_posts_it_in_the_summary_body_not_inline(
+def test_review_with_unanchored_finding_posts_it_on_its_whole_file(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    _write_reviewer_config(tmp_path)
+    finding = _evidenced(
+        in_tree=tmp_path,
+        file="marginal/retry.py",
+        line=None,
+        severity=Severity.MEDIUM,
+        message="Consider adding a backoff cap.",
+        quote_line=10,  # outside the diff, so nothing anchors it to a line
+    )
+
+    _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [finding], [])
+
+    client = mock_github_client.return_value
+    number, body, commit, path = client.create_file_comment.call_args.args
+    assert (number, commit, path) == (42, "def456", "marginal/retry.py")
+    assert body.startswith("🟡 **Medium**\n\nConsider adding a backoff cap.")
+    assert "marginal:finding:" in body
+    summary = client.create_review.call_args
+    assert summary.kwargs["comments"] == []
+    # It has a thread, so the summary neither repeats it nor records it.
+    assert "marginal:finding:" not in summary.args[1]
+    assert "open-in-body" not in summary.args[1]
+
+
+def test_review_puts_a_finding_github_refuses_on_its_file_in_the_summary_body(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):
     monkeypatch.chdir(tmp_path)
     _write_reviewer_config(tmp_path)
     client = mock_github_client.return_value
+    client.create_file_comment.side_effect = GitHubAPIError(422, "Unprocessable Entity")
     client.get_pull_request.return_value = _pull_request()
     client.get_pull_request_files.return_value = [{"filename": "marginal/retry.py"}]
     provider = mock_provider.return_value
@@ -3937,8 +3965,11 @@ def test_same_prompt_rerun_keeps_failing_on_an_open_summary_body_finding(
         severity=Severity.MEDIUM,
         message="Consider adding a backoff cap.",
         quote="time.sleep(1)",
-        quote_line=2,
+        quote_line=10,  # outside the diff, so nothing anchors it inline
+        in_tree=tmp_path,
     )
+    # GitHub refuses it on its file too, so it lands in the summary.
+    client.create_file_comment.side_effect = GitHubAPIError(422, "Unprocessable Entity")
     _run_review_posting(tmp_path, monkeypatch, mock_github_client, mock_provider, [in_body], [])
     first_post = client.create_review.call_args
     assert client.create_check_run.call_args.args[1] == "failure"
@@ -4949,11 +4980,11 @@ def test_rereview_reads_pr_comments_for_dismissals(
 # -- review: findings GitHub can't anchor inline ----------------------------
 
 
-def test_a_finding_outside_the_diff_hunks_goes_in_the_body_not_inline(
+def test_a_finding_outside_the_diff_hunks_goes_on_its_file_not_inline(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):
     """GitHub rejects the whole review (422) over one inline comment on a line
-    outside the diff, so such a finding is posted in the body instead."""
+    outside the diff, so such a finding is posted on its whole file instead."""
     _write_reviewer_config(tmp_path)
     inside = _finding_at(2, "This sleep blocks the async retry loop.")
     outside = _finding_at(40, "retry() further down never caps its attempts.")
@@ -4962,15 +4993,17 @@ def test_a_finding_outside_the_diff_hunks_goes_in_the_body_not_inline(
         tmp_path, monkeypatch, mock_github_client, mock_provider, [inside, outside], []
     )
 
-    call = mock_github_client.return_value.create_review.call_args
+    client = mock_github_client.return_value
+    call = client.create_review.call_args
     assert [c["line"] for c in call.kwargs["comments"]] == [2]
-    body = call.args[1]
-    assert "`marginal/retry.py:40`" in body
+    assert "retry() further down never caps its attempts." not in call.args[1]
+    _, body, _, path = client.create_file_comment.call_args.args
+    assert path == "marginal/retry.py"
+    assert body.startswith("🟠 **High** — `marginal/retry.py:40`")  # keeps its line
     assert "retry() further down never caps its attempts." in body
-    assert body.count("marginal:finding:") == 1
 
 
-def test_a_finding_in_a_file_without_a_patch_goes_in_the_body(
+def test_a_finding_in_a_file_without_a_patch_goes_on_its_file(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):
     _write_reviewer_config(tmp_path)
@@ -4994,7 +5027,8 @@ def test_a_finding_in_a_file_without_a_patch_goes_in_the_body(
 
     call = client.create_review.call_args
     assert call.kwargs["comments"] == []
-    assert "`logo.png:1`" in call.args[1]
+    assert "marginal:finding:" not in call.args[1]
+    assert client.create_file_comment.call_args.args[3] == "logo.png"
 
 
 def test_build_graph_context_keeps_callers_when_a_file_does_not_parse(tmp_path, capsys):

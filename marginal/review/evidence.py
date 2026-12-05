@@ -219,6 +219,17 @@ def _anchor(finding: Finding, view: CodeView) -> None:
         if claimed and not on_its_line and keeps_inline:
             finding.line, on_its_line = actual, True
         evidence.line = actual
+    if finding.line is None:
+        # A model can leave a finding's line out: its first quote found in the
+        # diff anchors it, so it posts inline instead of in the summary.
+        finding.line = next(
+            (
+                actual
+                for e, actual in zip(quotes, found, strict=True)
+                if actual is not None and e.file == finding.file and view.in_diff(e.file, actual)
+            ),
+            None,
+        )
 
 
 def _quotes_added_line(finding: Finding, view: CodeView) -> bool:

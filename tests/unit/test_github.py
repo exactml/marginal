@@ -831,3 +831,30 @@ def test_file_paths_are_percent_encoded_in_the_url(monkeypatch):
 
     for call in session.request.call_args_list:
         assert call.args[1].endswith("/contents/docs/c%23/a%3F.yaml")
+
+
+def test_create_file_comment_posts_a_file_level_comment(monkeypatch):
+    monkeypatch.setenv(GITHUB_TOKEN_ENV_VAR, "ghp_secret")
+    session = MagicMock()
+    session.request.return_value = _response(201, {"id": 7})
+    client = _client(PermissionsConfig(write=PermissionsWrite(comments=True)), session)
+
+    client.create_file_comment(3, "🟡 **Medium**", "def456", "a.py")
+
+    method, url = session.request.call_args.args
+    assert (method, url.endswith("/pulls/3/comments")) == ("POST", True)
+    assert session.request.call_args.kwargs["json"] == {
+        "body": "🟡 **Medium**",
+        "commit_id": "def456",
+        "path": "a.py",
+        "subject_type": "file",
+    }
+
+
+def test_create_file_comment_denied_without_write_comments(monkeypatch):
+    session = MagicMock()
+    client = _client(PermissionsConfig(write=PermissionsWrite(comments=False)), session)
+
+    with pytest.raises(PermissionDeniedError, match="permissions.write.comments"):
+        client.create_file_comment(3, "x", "def456", "a.py")
+    session.request.assert_not_called()
