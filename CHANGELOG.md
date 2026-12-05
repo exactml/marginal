@@ -2,6 +2,44 @@
 
 <!-- towncrier release notes start -->
 
+## marginal v0.5.2, 2026-12-05
+
+### Breaking Changes
+
+### Security
+
+### New Features
+
+### Improvements
+
+- A model Ollama serves now costs $0 in review summaries, `marginal stats`, `marginal ui` and `marginal doctor`, instead of "price unknown": it runs on your own hardware. `models.<role>.price` still sets a price, for a server that bills per token.
+
+  ([PR-350](https://github.com/exactml/marginal/pull/350) by [@exactml](https://github.com/exactml))
+
+- A review level's `effort` now reaches OpenAI models as `reasoning_effort`, so a light level can reason less and cost less; before, OpenAI ran every call at its default effort. Ollama still ignores `effort`.
+
+  ([PR-351](https://github.com/exactml/marginal/pull/351) by [@exactml](https://github.com/exactml))
+
+- When a model declines to answer, marginal now says so (`declined to answer`, with OpenAI's reason) instead of reporting a schema validation failure, and doesn't spend a retry on it.
+
+  ([PR-354](https://github.com/exactml/marginal/pull/354) by [@exactml](https://github.com/exactml))
+
+- A rule or decision a review reports is kept only when its reason is quoted from text written about the change: the PR description, an issue it closes, a commit message or a reply to marginal. The review now sees the first three, which adds up to about 1,500 input tokens to each level's call while `proposals.enabled` is on. Knowledge that only restates the code is no longer proposed, and a proposed claim keeps its `why`.
+
+  ([PR-355](https://github.com/exactml/marginal/pull/355) by [@exactml](https://github.com/exactml))
+
+### Fixes
+
+- When marginal replaces a likely secret with `[REDACTED]`, the review prompt now says so, so the model no longer flags a redaction example or a line that looks unchanged because of the placeholder. A `[REDACTED]` the author wrote adds no note.
+
+  ([ISSUE-178](https://github.com/exactml/marginal/issues/178), [PR-356](https://github.com/exactml/marginal/pull/356) by [@exactml](https://github.com/exactml))
+
+- A finding with no line marginal can comment on now gets a thread: one the model sent without a line posts inline at its first quote in the diff, and one with no line in the diff posts as a comment on its whole file, instead of in the review summary. It only goes in the summary when its file isn't in the PR, or GitHub refuses the file comment.
+
+  ([PR-357](https://github.com/exactml/marginal/pull/357) by [@exactml](https://github.com/exactml))
+
+### Warnings
+
 ## marginal v0.5.1, 2026-12-04
 
 ### Breaking Changes
