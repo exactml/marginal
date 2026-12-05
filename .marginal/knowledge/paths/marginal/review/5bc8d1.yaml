@@ -1,9 +1,0 @@
-repo: marginal
-kind: decision
-statement: With `fail_on` set, a push the model didn't review (too big, past the review
-  limit, or skipped) fails the check, so padding a PR, pushing past the limit or adding
-  a skip label can't get it past the check.
-about: marginal/review/verdict.py
-source: README.md:354
-pr: 312
-author: exactml

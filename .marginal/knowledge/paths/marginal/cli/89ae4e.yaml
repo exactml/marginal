@@ -1,8 +1,0 @@
-repo: marginal
-kind: decision
-statement: Earlier findings are re-checked before the new review is posted, not after,
-  so a new finding isn't mistaken for a repeat of one this push fixed.
-about: marginal/cli/review.py
-source: marginal/cli/review.py:427
-pr: 321
-author: exactml

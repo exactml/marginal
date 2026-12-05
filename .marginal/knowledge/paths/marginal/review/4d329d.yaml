@@ -1,8 +1,0 @@
-repo: marginal
-kind: rule
-statement: A finding tagged pre-existing (a bug already on the base branch) earns
-  no marginal:<severity> label; labels are only for what the PR itself introduced.
-about: marginal/review/render.py
-source: marginal/review/render.py:174
-pr: 310
-author: exactml

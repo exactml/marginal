@@ -1,8 +1,0 @@
-repo: marginal
-kind: rule
-statement: '`review.fail_on` is off by default, so the verdict only informs unless
-  a severity is configured.'
-about: marginal/config/schema.py
-source: marginal/config/schema.py:68
-pr: 312
-author: exactml

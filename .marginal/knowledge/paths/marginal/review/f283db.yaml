@@ -1,8 +1,0 @@
-repo: marginal
-kind: rule
-statement: A changed file that GitHub gives no patch for (large or binary) counts
-  as changed throughout, so findings in it are never tagged as on code reviewed before.
-about: marginal/review/evidence.py
-source: marginal/review/evidence.py:179
-pr: 315
-author: exactml
