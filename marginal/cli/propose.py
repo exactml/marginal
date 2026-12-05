@@ -24,14 +24,11 @@ from marginal.oic.services.proposals import (
     PROPOSAL_MARKER,
     ProposedClaim,
     PullRequestState,
-    decisions_from_replies,
-    extract_claims,
     knowledge_claims,
     render_proposal,
 )
 from marginal.review.knowledge import posted_knowledge
 from marginal.review.render import is_review_summary
-from marginal.review.replies import maintainer_replies
 
 # Permissions that count as a writer; GitHub reports `maintain` as `write`.
 _WRITERS = {"admin", "write"}
@@ -84,30 +81,10 @@ def run_propose(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
         client = GitHubClient(repo, config.permissions)
         files = client.get_pull_request_files(pr_number)
         comments = client.list_issue_comments(pr_number)
-        # A pyproject line's table can sit above its hunk, so read the whole
-        # file on both sides of the diff.
-        head, base = {}, {}
-        for file in files:
-            name = str(file["filename"])
-            if PurePosixPath(name).name == "pyproject.toml":
-                for side, contents in (("head", head), ("base", base)):
-                    text = client.get_file(name, str(pull_request[side]["sha"]))
-                    if text is not None:
-                        contents[name] = text
-        claims = extract_claims(repo.split("/")[-1], files, head, base)
         trusted = trusted_author(client)
-        # A maintainer explaining a marginal finding away is a recorded decision;
-        # a reply from someone without write access isn't a maintainer's.
-        threads = maintainer_replies(
-            c for c in client.list_review_comments(pr_number) if trusted(c)
-        )
-        # The person who replied made the decision, not necessarily the PR's author.
-        claims += decisions_from_replies(
-            (t.path, t.line, reply, author)
-            for t in threads
-            for reply, author in zip(t.replies, t.authors, strict=True)
-        )
-        # Rules and decisions marginal's reviews found in the same model call.
+        # The only source: rules and decisions the review found, each with a
+        # reason a person wrote down (a reply to a finding included) -- what
+        # git already records, like a dependency or an owner, isn't knowledge.
         reviews = [
             r.get("body") or ""
             for r in client.list_reviews(pr_number)
@@ -117,7 +94,7 @@ def run_propose(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
         # same rule differently each time, so older ones would add near-duplicates.
         with_knowledge = [body for body in reviews if posted_knowledge([body])]
         knowledge = posted_knowledge(with_knowledge[-1:])
-        claims += knowledge_claims(
+        claims = knowledge_claims(
             (
                 (
                     k.kind,
@@ -184,8 +161,7 @@ def _add_to_knowledge_pr(
             about=claim.object,
             source=claim.source or None,
             pr=pr_number,
-            # The replier for a decision from a reply; else the PR's author.
-            author=claim.author or pr_author or None,
+            author=pr_author or None,
             supersedes=claim.replaces or None,
         )
         for claim in claims
