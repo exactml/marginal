@@ -50,6 +50,22 @@ the file already has it.
    business reason and an empty list is correct. A PR proposes nothing then.
 5. **The reason is kept.** A proposed claim's file holds it as `why`, and reviews see
    it next to the statement.
+6. **The review is the only source.** A merged PR no longer proposes
+   dependencies, installs, owners or releases from its manifests and
+   CODEOWNERS, or decisions from replies that match words like
+   "intentional": none carries a reason a person wrote, and git already
+   records the first four. A dependency change with a reason is still
+   proposed, by the review:
+
+   ```
+   evidence:  "httpx>=0.27",
+   claim:     rule "httpx stays at 0.27 or newer"
+   why_quote: "0.25 has a security bug in proxy auth"   (pr_body)
+   ```
+
+   A reply to a finding reaches the review prompt, so a decision stated in
+   one is proposed with the reply as `why_from`. One posted after the last
+   review, with no push after it, is seen by no review and isn't proposed.
 
 Knowledge in a review posted before this has no `why`, so it's not proposed
 at merge.
