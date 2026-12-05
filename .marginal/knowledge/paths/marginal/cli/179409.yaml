@@ -1,0 +1,7 @@
+repo: marginal
+kind: decision
+statement: 'Not a bug: both errors named are `GitHubError`s.'
+about: marginal/cli/review.py
+source: marginal/cli/review.py:662
+pr: 355
+author: exactml
