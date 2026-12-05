@@ -111,11 +111,12 @@ git commit -m "docs: Cut v<new> release notes
 Builds CHANGELOG.md's v<new> section from the changelog.d fragments and
 bumps pyproject.toml and the Claude Code plugin to <new>."
 git push -u origin release/v<new>
-gh pr create --title "docs: Cut v<new> release notes" --label skip-review --body "..."
+gh pr create --title "docs: Cut v<new> release notes" --body "..."
 ```
 
-`skip-review` keeps marginal from reviewing the release PR: it holds only
-release notes and version bumps that were reviewed in their own PRs.
+Don't add `skip-review`: a skipped PR fails marginal's check by design, so a
+label can't get a PR past it. The review is nearly free anyway, since
+`review.ignore_paths` keeps `CHANGELOG.md` and `changelog.d/` out of it.
 
 If the user wants this version's review-quality scores, don't merge yet:
 Step 5 adds them to the same PR. Otherwise skip Step 5.
