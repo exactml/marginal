@@ -64,6 +64,26 @@ def test_a_push_the_model_didnt_review_fails_under_fail_on():
     assert build_verdict([], None, unreviewed="a draft").conclusion == "neutral"
 
 
+def test_a_skip_the_config_asked_for_is_skipped_unless_open_findings_block_it():
+    skipped = build_verdict([], Severity.HIGH, unreviewed="a label", skipped=True)
+
+    assert skipped.conclusion == "skipped"
+    assert skipped.as_dict()["reviewed"] is False
+    assert (
+        build_verdict(
+            [(Severity.LOW, "")], Severity.HIGH, unreviewed="a label", skipped=True
+        ).conclusion
+        == "skipped"
+    )
+    # A label skips the review, not what an earlier review found.
+    assert (
+        build_verdict(
+            [(Severity.HIGH, "")], Severity.HIGH, unreviewed="a label", skipped=True
+        ).conclusion
+        == "failure"
+    )
+
+
 def test_check_output_lists_open_counts_most_serious_first_with_a_hidden_verdict():
     verdict = build_verdict(
         [(Severity.LOW, ""), (Severity.HIGH, ""), (Severity.HIGH, "pre_existing")], Severity.HIGH

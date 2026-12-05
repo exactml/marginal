@@ -348,7 +348,9 @@ def run_review(
         # A required check still needs this commit's verdict, from what's already open.
         # A required check still needs this commit's verdict, unless marginal is off.
         if config.review.enabled:
-            _publish_verdict(client, config, pr_number, pull_request, None, unreviewed=skip_reason)
+            _publish_verdict(
+                client, config, pr_number, pull_request, None, unreviewed=skip_reason, skipped=True
+            )
         return 0
     reviews: list[dict[str, object]] = []
     summaries: list[dict[str, object]] = []
@@ -1134,6 +1136,7 @@ def _publish_verdict(
     output_format: OutputFormat = "text",
     *,
     unreviewed: str | None = None,
+    skipped: bool = False,
 ) -> Verdict | None:
     """Work out what's still open on the PR -- marginal's unresolved threads
     plus `in_body`, or what the last review recorded when it's `None` -- and
@@ -1161,7 +1164,7 @@ def _publish_verdict(
         print(f"marginal review: couldn't work out the verdict: {exc}", file=sys.stderr)
         return None
     fail_on = Severity(config.review.fail_on) if config.review.fail_on else None
-    verdict = build_verdict(found + in_body, fail_on, unreviewed=unreviewed)
+    verdict = build_verdict(found + in_body, fail_on, unreviewed=unreviewed, skipped=skipped)
     if config.permissions.write.checks:
         try:
             client.create_check_run(

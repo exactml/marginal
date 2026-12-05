@@ -46,7 +46,8 @@ _BODY_MARKER = re.compile(r"<!-- marginal:open-in-body:([a-z_:,]*) -->")
 class Verdict:
     """The open findings on a PR and what they add up to."""
 
-    # `success`, `failure`, or `neutral` when `fail_on` is off.
+    # `success`, `failure`, `skipped` (a skip the config asked for), or
+    # `neutral` when `fail_on` is off.
     conclusion: str
     # The findings that can block, by severity; tagged ones by tag.
     counts: dict[Severity, int]
@@ -132,16 +133,27 @@ def last_body_findings(bodies: list[str | None]) -> list[OpenFinding]:
 
 
 def build_verdict(
-    open_findings: list[OpenFinding], fail_on: Severity | None, *, unreviewed: str | None = None
+    open_findings: list[OpenFinding],
+    fail_on: Severity | None,
+    *,
+    unreviewed: str | None = None,
+    skipped: bool = False,
 ) -> Verdict:
     """Sum `open_findings` up. With `fail_on`, fail on an open finding the PR
-    introduced at or above it (a tagged one never fails), and on a push
-    the model didn't review (`unreviewed` says why), so padding a PR, pushing
-    past the review limit or adding a skip label can't get it past the check."""
+    introduced at or above it (a tagged one never fails), and on a push the
+    model didn't review (`unreviewed` says why), so padding a PR or pushing
+    past the review limit can't get it past the check. A push `skipped` on
+    purpose (a skip label, a draft, a bot) is `skipped` instead, which passes
+    a required check -- unless findings already open block it: a label skips
+    the review, not what an earlier one found."""
     counts = Counter(s for s, tag in open_findings if not tag)
     if fail_on is None:
         conclusion = "neutral"
-    elif unreviewed is not None or any(_RANK[s] >= _RANK[fail_on] for s in counts):
+    elif any(_RANK[s] >= _RANK[fail_on] for s in counts):
+        conclusion = "failure"
+    elif skipped:
+        conclusion = "skipped"
+    elif unreviewed is not None:
         conclusion = "failure"
     else:
         conclusion = "success"

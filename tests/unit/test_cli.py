@@ -3918,7 +3918,7 @@ def test_rerun_with_the_same_prompt_makes_no_model_call(
     assert "same prompt as the last review, no model call" in capsys.readouterr().err
 
 
-def test_a_skipped_draft_fails_the_verdict_under_fail_on(
+def test_a_skipped_draft_still_fails_on_a_finding_an_earlier_review_left_open(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
     _write_reviewer_config_with_checks(tmp_path)
@@ -3940,6 +3940,28 @@ def test_a_skipped_draft_fails_the_verdict_under_fail_on(
     _, conclusion, output = client.create_check_run.call_args.args
     assert conclusion == "failure"
     assert output["title"].startswith("Not reviewed: the PR is a draft")
+
+
+def test_a_skip_label_with_nothing_open_skips_the_check_instead_of_failing_it(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    monkeypatch.chdir(tmp_path)
+    _write_reviewer_config_with_checks(tmp_path)
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = {
+        **_pull_request(),
+        "labels": [{"name": "skip-review"}],
+    }
+    client.list_review_comments.return_value = []
+    client.list_review_threads.return_value = []
+    client.list_reviews.return_value = []
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
+
+    mock_provider.assert_not_called()
+    _, conclusion, output = client.create_check_run.call_args.args
+    assert conclusion == "skipped"
+    assert output["title"].startswith("Not reviewed: the PR has the `skip-review` label")
 
 
 def test_review_turned_off_publishes_no_verdict(
