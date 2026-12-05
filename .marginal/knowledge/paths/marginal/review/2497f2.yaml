@@ -1,0 +1,7 @@
+repo: marginal
+kind: decision
+statement: Leaving this as is, on purpose.
+about: marginal/review/why.py
+source: marginal/review/why.py:61
+pr: 355
+author: exactml
