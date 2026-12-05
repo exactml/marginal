@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: When the review is over its prompt-token budget, the release notes and
+  what people wrote are dropped from every call before the review gives up, because
+  they are extra context.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:1267
+pr: 355
+author: exactml
