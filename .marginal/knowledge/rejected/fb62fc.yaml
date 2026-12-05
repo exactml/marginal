@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: The prompt only tells the model about redaction when marginal's own redaction
+  changed the diff, so a `[REDACTED]` placeholder the author wrote is treated as their
+  real code.
+about: marginal/review/prompt.py
+source: marginal/review/prompt.py:59
+pr: 356
+author: exactml
