@@ -133,7 +133,10 @@ def test_a_run_marker_quoted_in_a_finding_is_not_a_round():
 def test_a_model_name_with_a_colon_keeps_it():
     totals = {"ollama:qwen3:8b:low": {"calls": 1, "usd": None}}
 
-    assert "price unknown for ollama / qwen3:8b, low effort" in cost_lines(totals)[1]
+    line = cost_lines(totals)[1]
+    assert "price unknown for ollama / qwen3:8b, low effort" in line
+    # Not also "no API cost": its price is unknown, not zero.
+    assert "local model" not in line
 
 
 def test_a_local_model_at_no_cost_says_so():

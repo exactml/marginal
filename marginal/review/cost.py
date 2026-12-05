@@ -116,7 +116,7 @@ def cost_lines(totals: Totals, runs: list[Run] | None = None) -> list[str]:
         line += f" · price unknown for {', '.join(unpriced)}: set `models.<role>.price`"
     if any(k.startswith("claude-code:") for k in totals):
         line += " · `claude-code` runs on a Claude subscription, not billed per token"
-    elif all(k.startswith("ollama:") for k in totals):
+    elif not unpriced and all(k.startswith("ollama:") for k in totals):
         line += " · local model, no API cost"
     return ["", line]
 
