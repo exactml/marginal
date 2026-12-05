@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: Ollama models are priced at $0 by default because they run on the team's
+  own hardware with no per-token bill.
+about: marginal/providers/pricing.py
+source: marginal/providers/pricing.py:29
+pr: 350
+author: exactml
