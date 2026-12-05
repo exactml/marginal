@@ -21,6 +21,7 @@ def test_every_finding_field_is_required_on_the_wire_and_has_no_default():
         "file",
         "line",
         "severity",
+        "title",
         "message",
         "trigger",
         "evidence",

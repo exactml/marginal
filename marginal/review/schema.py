@@ -83,6 +83,8 @@ class Finding(BaseModel):
     file: str
     line: int | None = None
     severity: Severity
+    # A few words naming the problem, for the summary's findings table.
+    title: str = ""
     message: str
     # The concrete input, state or call path that makes it go wrong.
     trigger: str = ""
