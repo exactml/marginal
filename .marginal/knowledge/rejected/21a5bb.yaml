@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: A model's cost uses its list price by default; it can be overridden in
+  config by specifying prices in USD per million tokens.
+about: marginal/cli/init.py
+source: marginal/cli/init.py:166
+pr: 350
+author: exactml
