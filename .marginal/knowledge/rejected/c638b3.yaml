@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: A `marginal compact --comment` re-check's model call is added to the cost
+  of marginal's newest summary as a round that posted nothing, but it does not count
+  as a review.
+about: marginal/cli/compact.py
+source: marginal/cli/compact.py:124
+pr: 332
+author: exactml
