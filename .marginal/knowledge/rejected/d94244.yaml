@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: Providers that are treated as accepting an `effort` parameter include both
+  Anthropic and OpenAI.
+about: marginal/cli/doctor.py
+source: marginal/cli/doctor.py:26
+pr: 351
+author: exactml
