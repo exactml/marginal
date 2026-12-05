@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: If the head's files can't be read, the re-check still runs using only the
+  diff, as it did before, rather than failing.
+about: marginal/cli/compact.py
+source: marginal/cli/compact.py:293
+pr: 335
+author: exactml
