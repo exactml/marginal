@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: A reply posted after the last review, with no push after it, is not used
+  for proposals, so a decision stated only in that reply isn't proposed.
+why: Covering that would need a model call outside the review.
+about: marginal/cli/propose.py
+source: marginal/cli/propose.py:87
+pr: 364
+author: exactml
