@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: When using OpenAI or Ollama reviewers, marginal will send the strict form
+  of every schema to ensure re-checks are compatible with the SDK.
+about: changelog.d/348.fix.md
+source: changelog.d/348.fix.md:2
+pr: 348
+author: exactml
