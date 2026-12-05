@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import sys
 from typing import Literal
 from urllib.parse import quote
@@ -18,7 +19,10 @@ from marginal.github.errors import (
     PermissionDeniedError,
 )
 
+# github.com's addresses. GitHub Actions sets the environment variables of the
+# same names on every runner, to a GitHub Enterprise Server's on one of those.
 GITHUB_API_URL = "https://api.github.com"
+GITHUB_SERVER_URL = "https://github.com"
 
 ReviewEvent = Literal["COMMENT", "REQUEST_CHANGES", "APPROVE"]
 
@@ -45,6 +49,16 @@ mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id }
 _FILES_PER_QUERY = 100
 
 
+def github_api_url() -> str:
+    """The REST API in use: `GITHUB_API_URL`, else github.com's."""
+    return (os.environ.get("GITHUB_API_URL") or GITHUB_API_URL).rstrip("/")
+
+
+def github_server_url() -> str:
+    """The web address links point to: `GITHUB_SERVER_URL`, else github.com."""
+    return (os.environ.get("GITHUB_SERVER_URL") or GITHUB_SERVER_URL).rstrip("/")
+
+
 class GitHubClient:
     """Thin wrapper around the GitHub REST API for one `"owner/name"` repo.
 
@@ -61,12 +75,12 @@ class GitHubClient:
         permissions: PermissionsConfig,
         *,
         session: requests.Session | None = None,
-        base_url: str = GITHUB_API_URL,
+        base_url: str | None = None,
     ) -> None:
         self._repo = repo
         self._permissions = permissions
         self._session = session or requests.Session()
-        self._base_url = base_url.rstrip("/")
+        self._base_url = (base_url or github_api_url()).rstrip("/")
 
     # -- reads ---------------------------------------------------------------
 
@@ -508,7 +522,13 @@ class GitHubClient:
 
     def _graphql(self, query: str, variables: dict[str, object]) -> dict[str, object]:
         # GraphQL reports failures as HTTP 200 with an `errors` list.
-        result = self._request("POST", "/graphql", json={"query": query, "variables": variables})
+        # GitHub Enterprise Server serves it at /api/graphql, beside /api/v3.
+        url = self._base_url
+        if url.endswith("/api/v3"):
+            url = url.removesuffix("/v3")
+        result = self._request(
+            "POST", "/graphql", json={"query": query, "variables": variables}, base_url=url
+        )
         if result.get("errors"):
             messages = "; ".join(str(e.get("message", e)) for e in result["errors"])
             raise GitHubAPIError(200, messages)
@@ -521,11 +541,12 @@ class GitHubClient:
         *,
         json: dict[str, object] | None = None,
         params: dict[str, object] | None = None,
+        base_url: str | None = None,
     ) -> object:
         token = require_github_token()
         response = self._session.request(
             method,
-            f"{self._base_url}{path}",
+            f"{base_url or self._base_url}{path}",
             headers={
                 "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.github+json",

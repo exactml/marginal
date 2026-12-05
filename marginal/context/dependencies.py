@@ -26,6 +26,7 @@ from urllib.parse import quote
 
 import requests
 
+from marginal.github.client import GITHUB_API_URL, github_api_url
 from marginal.review import Evidence, Finding, Severity
 from marginal.review.redact import redact_secrets
 
@@ -61,7 +62,6 @@ _MAX_USAGES = 10
 _USAGE_CHARS = 200
 _TIMEOUT = 5
 _HEADERS = {"User-Agent": "marginal-review"}
-_GITHUB_API = "https://api.github.com"
 
 _HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)")
 # PEP 508 names, and npm names with an optional scope. Anything else is never
@@ -514,13 +514,13 @@ def _releases(repository: str) -> list[dict[str, object]]:
     if "github" in _unreachable:
         return []
     headers = dict(_HEADERS)
-    # On GitHub Enterprise the token belongs to another host: never send it here.
-    api = os.environ.get("GITHUB_API_URL", _GITHUB_API).rstrip("/")
-    if os.environ.get("GITHUB_TOKEN") and api == _GITHUB_API:
+    # Public packages' releases, so read from github.com even on GitHub Enterprise,
+    # whose token belongs to another host: never send it here.
+    if os.environ.get("GITHUB_TOKEN") and github_api_url() == GITHUB_API_URL:
         headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
     try:
         response = requests.get(
-            f"{_GITHUB_API}/repos/{repository}/releases",
+            f"{GITHUB_API_URL}/repos/{repository}/releases",
             params={"per_page": 100},
             headers=headers,
             timeout=_TIMEOUT,

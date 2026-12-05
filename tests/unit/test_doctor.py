@@ -46,6 +46,7 @@ def test_all_checks_pass(repo, capsys):
         "- review.levels is not set, so every file goes to models.reviewer\n"
         "    → a light level on a cheaper model cuts the cost of docs and small test changes\n"
         "✓ permissions allow `marginal review --comment`\n"
+        "- GitHub API: https://api.github.com\n"
         "✓ GITHUB_TOKEN is set\n"
         "✓ GitHub accepted GITHUB_TOKEN and acme/widgets is reachable\n"
         "\n"
@@ -54,6 +55,15 @@ def test_all_checks_pass(repo, capsys):
     repo.assert_called_once()
     assert repo.call_args.args[0] == "acme/widgets"
     repo.return_value.get_repository.assert_called_once_with()
+
+
+def test_prints_the_api_url_in_use_even_without_a_token(repo, monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_API_URL", "https://ghe.example.com/api/v3")
+    monkeypatch.delenv("GITHUB_TOKEN")
+
+    main(["doctor"])
+
+    assert "- GitHub API: https://ghe.example.com/api/v3\n" in capsys.readouterr().out
 
 
 def test_without_repo_skips_the_github_call_and_still_passes(repo, capsys):
