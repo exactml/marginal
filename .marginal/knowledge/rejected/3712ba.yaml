@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: 'The example config in init.py shows an OpenAI reviewer with override prices
+  of input: 1.25 and output: 10 (USD per million tokens).'
+about: marginal/cli/init.py
+source: marginal/cli/init.py:167
+pr: 350
+author: exactml
