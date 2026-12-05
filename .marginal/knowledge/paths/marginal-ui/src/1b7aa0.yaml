@@ -1,0 +1,7 @@
+repo: marginal
+kind: decision
+statement: This is on purpose.
+about: marginal-ui/src/Knowledge.tsx
+source: marginal-ui/src/Knowledge.tsx:390
+pr: 367
+author: exactml
