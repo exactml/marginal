@@ -30,7 +30,7 @@ from marginal.oic.services.proposals import (
     render_proposal,
 )
 from marginal.review.knowledge import posted_knowledge
-from marginal.review.render import is_review_summary
+from marginal.review.render import is_ignored, is_review_summary
 from marginal.review.replies import maintainer_replies
 
 # Permissions that count as a writer; GitHub reports `maintain` as `write`.
@@ -133,6 +133,12 @@ def run_propose(repo: str, pr_number: int, path: str = ".", *, comment: bool = F
             ),
             files,
         )
+        if config.proposals.ignore_paths:
+            claims = [
+                claim
+                for claim in claims
+                if not is_ignored(_source_path(claim.source), config.proposals.ignore_paths)
+            ]
         state = _state(pull_request)
         body = render_proposal(claims, state)
         print(body)
@@ -323,6 +329,12 @@ def trusted_author(client: GitHubClient) -> Callable[[dict[str, object]], bool]:
         return permissions[login] in _WRITERS
 
     return trusted
+
+
+def _source_path(source: str) -> str:
+    """File path from a claim's `path:line` or `path` source."""
+    path, sep, tail = source.rpartition(":")
+    return path if sep and tail.isdigit() else source
 
 
 def _state(pull_request: dict[str, object]) -> PullRequestState:

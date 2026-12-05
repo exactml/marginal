@@ -180,6 +180,17 @@ class ProposalsConfig(BaseModel):
     # Off by default: when on, every review also asks the model for business
     # rules and decisions, which costs output tokens.
     enabled: bool = False
+    # Changed files whose claims are never proposed: release-note fragments
+    # and marginal's own files make noisy or stale knowledge. Matched like
+    # `review.ignore_paths`; setting this replaces the defaults.
+    ignore_paths: list[str] = Field(
+        default_factory=lambda: [
+            "changelog.d/*",
+            ".changeset/*",
+            "CHANGELOG*",
+            ".marginal/*",
+        ]
+    )
 
 
 class DependenciesConfig(BaseModel):
