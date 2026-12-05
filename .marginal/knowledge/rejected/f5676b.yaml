@@ -1,0 +1,8 @@
+repo: marginal
+kind: rule
+statement: Pressing `r` starts a sync in every section that shows synced data (reviews,
+  quality and cost), from one shared handler.
+about: marginal-ui/src/useOutcomes.tsx
+source: marginal-ui/src/useOutcomes.tsx:43
+pr: 344
+author: exactml
