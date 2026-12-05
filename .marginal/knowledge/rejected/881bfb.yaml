@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: Bumped dependencies' release notes go only with the deepest level's call,
+  because a bump's callers can be anywhere.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:1119
+pr: 324
+author: exactml
