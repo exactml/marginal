@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: Pushes past `max_reviews_per_pr` or over `max_prompt_tokens` still fail
+  the check rather than being marked skipped.
+why: 'failure: the author controls these'
+about: marginal/review/verdict.py
+source: marginal/review/verdict.py:156
+pr: 370
+author: exactml
