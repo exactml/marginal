@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: '`marginal stats` breaks finding outcomes down by the review level, provider,
+  model and effort that found each finding, so a team can see what a cheaper level
+  costs in quality.'
+about: marginal/cli/stats.py
+source: marginal/cli/stats.py:134
+pr: 333
+author: exactml
