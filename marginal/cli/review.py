@@ -465,7 +465,7 @@ def run_review(
         heading = NO_REVIEWER_HEADING
     elif over_budget is not None:
         heading = BUDGET_HEADING
-    elif len(skipped) == len(files):
+    elif files and len(skipped) == len(files):
         heading = "⏭️ Nothing to review: every changed file was skipped"
     else:
         heading = None  # the verdict, once marginal knows which findings are new
