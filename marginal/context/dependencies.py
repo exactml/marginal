@@ -230,61 +230,84 @@ def dependency_findings(
         # None: the registry couldn't be reached (already warned).
         verdict = _verdict(change, package, internal, now) if package else None
         if verdict:
-            severity, message = verdict
-            findings.append(
-                Finding(
-                    file=change.file,
-                    line=change.line,
-                    severity=severity,
-                    message=message,
-                    trigger=f"installing resolves `{change.name}` from "
-                    f"{_REGISTRY_NAMES[change.ecosystem]}",
-                    evidence=[Evidence(file=change.file, line=change.line, quote=change.text)],
-                )
+            severity, title, message = verdict
+            finding = Finding(
+                file=change.file,
+                line=change.line,
+                severity=severity,
+                title=title,
+                message=message,
+                trigger=f"installing resolves `{change.name}` from "
+                f"{_REGISTRY_NAMES[change.ecosystem]}",
+                evidence=[Evidence(file=change.file, line=change.line, quote=change.text)],
             )
+            finding._dependency = True
+            findings.append(finding)
     return findings
 
 
 def _verdict(
     change: Change, package: Package, internal: list[str], now: datetime
-) -> tuple[Severity, str] | None:
+) -> tuple[Severity, str, str] | None:
+    """Its severity, a short title and the full message, or None when it's fine."""
     name, registry = f"`{change.name}`", _REGISTRY_NAMES[change.ecosystem]
     if _is_internal(change, internal):
         if not package.exists:
             return None
-        return Severity.HIGH, (
-            f"{name} is listed in `dependencies.internal`, but {registry} also has a public "
-            "package with that name. An installer that reads both indexes can install the "
-            "public one instead (dependency confusion), so check that your team owns it."
+        return (
+            Severity.HIGH,
+            f"{name} is also a public package",
+            (
+                f"{name} is listed in `dependencies.internal`, but {registry} also has a public "
+                "package with that name. An installer that reads both indexes can install the "
+                "public one instead (dependency confusion), so check that your team owns it."
+            ),
         )
     if package.repository == _NPM_SECURITY_HOLDER:
-        return Severity.HIGH, (
-            f"{name} is an npm security placeholder: npm removed the package that had this "
-            "name, usually because it was malicious, and reserved the name. It installs "
-            "nothing useful, so check which package was meant."
+        return (
+            Severity.HIGH,
+            f"{name} is an npm security placeholder",
+            (
+                f"{name} is an npm security placeholder: npm removed the package that had this "
+                "name, usually because it was malicious, and reserved the name. It installs "
+                "nothing useful, so check which package was meant."
+            ),
         )
     # Bumps too: a removed line elsewhere can make a new package look like one.
     similar = lookalike(change.ecosystem, change.name)
     if not package.exists:
         hint = f" Did you mean `{similar}`?" if similar else ""
-        return Severity.HIGH, (
-            f"{name} isn't on {registry}.{hint} A dependency that doesn't exist fails to "
-            "install today, and anyone can register the name tomorrow with code that runs on "
-            "install. If it's your own package from a private index, add it to "
-            "`dependencies.internal` in `.marginal/config.yaml`."
+        return (
+            Severity.HIGH,
+            f"{name} isn't on {registry}",
+            (
+                f"{name} isn't on {registry}.{hint} A dependency that doesn't exist fails to "
+                "install today, and anyone can register the name tomorrow with code that runs on "
+                "install. If it's your own package from a private index, add it to "
+                "`dependencies.internal` in `.marginal/config.yaml`."
+            ),
         )
     age = (now - package.created).days if package.created else None
     new = age is not None and age < NEW_PACKAGE_DAYS
     published = f" It was first published {age} day(s) ago." if age is not None else ""
     if similar and age is not None and age < LOOKALIKE_MAX_DAYS:
-        return Severity.HIGH if new else Severity.MEDIUM, (
-            f"{name} is one character away from the popular `{similar}`. A lookalike name is "
-            f"how typosquatted packages get installed, so check it's the one you meant.{published}"
+        return (
+            Severity.HIGH if new else Severity.MEDIUM,
+            f"{name} looks like `{similar}`",
+            (
+                f"{name} is one character away from the popular `{similar}`. A lookalike name "
+                "is how typosquatted packages get installed, so check it's the one you meant."
+                f"{published}"
+            ),
         )
     if new:
-        return Severity.MEDIUM, (
-            f"{name} was first published on {registry} {age} day(s) ago. A brand-new package "
-            "has no track record yet, so check who publishes it before depending on it."
+        return (
+            Severity.MEDIUM,
+            f"{name} is {age} day(s) old",
+            (
+                f"{name} was first published on {registry} {age} day(s) ago. A brand-new package "
+                "has no track record yet, so check who publishes it before depending on it."
+            ),
         )
     return None
 

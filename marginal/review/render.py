@@ -29,6 +29,8 @@ NO_DIFF = "⚠️ **No diff available**"
 # Hidden: this summary's review left part of the diff out.
 PARTIAL_MARKER = "<!-- marginal:partial -->"
 REVIEWED_BEFORE_EMOJI = "🔁"
+# Found by a registry lookup, not the model.
+DEPENDENCY_TAG = "📦 dependency"
 
 
 # A posted finding widens to its verified quotes this close to its own line;
@@ -199,6 +201,8 @@ def findings_table(
             badge = f"{REVIEWED_BEFORE_EMOJI} **{severity}** · on code reviewed before"
         else:
             badge = f"{SEVERITY_EMOJI[f.severity]} **{severity}**"
+        if f.dependency:
+            badge += f" · {DEPENDENCY_TAG}"
         place = f.file if f.line is None else f"{f.file}:{f.line}"
         link = _diff_link(pull_request, f.file, None if id(f) in on_file else f.line)
         if id(f) not in attached:
@@ -265,6 +269,8 @@ def finding_badge(finding: Finding, *, with_location: bool) -> str:
         badge += f" · {PRE_EXISTING_EMOJI} pre-existing"
     elif finding.reviewed_before:
         badge += f" · {REVIEWED_BEFORE_EMOJI} on code reviewed before"
+    if finding.dependency:
+        badge += f" · {DEPENDENCY_TAG}"
     if with_location:
         location = finding.file if finding.line is None else f"{finding.file}:{finding.line}"
         badge += f" — `{location}`"

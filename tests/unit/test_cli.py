@@ -5189,6 +5189,10 @@ def test_review_posts_a_missing_dependency_and_shows_a_bumps_notes(
     [comment] = mock_github_client.return_value.create_review.call_args.kwargs["comments"]
     assert comment["path"] == "requirements.txt" and comment["line"] == 2
     assert "`reqeusts` isn't on PyPI. Did you mean `requests`?" in comment["body"]
+    # A registry lookup found it, so it's tagged, with a short title in the summary.
+    assert comment["body"].startswith("🟠 **High** · 📦 dependency")
+    body = mock_github_client.return_value.create_review.call_args.args[1]
+    assert "| 🟠 **High** · 📦 dependency | `reqeusts` isn't on PyPI |" in body
 
 
 def test_review_over_budget_still_posts_dependency_findings(
