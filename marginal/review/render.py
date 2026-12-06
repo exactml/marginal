@@ -499,12 +499,14 @@ def partial_coverage_lines(
     changed_files = pull_request.get("changed_files")
     if not (isinstance(changed_files, int) and changed_files > len(files)):
         return []
+    missing = changed_files - len(files)
     return [
         *alert(
             "WARNING",
             "Partial review",
             f"GitHub returned {len(files):,} of {changed_files:,} changed files, so "
-            f"{changed_files - len(files):,} weren't reviewed. Split the PR to review the rest.",
+            f"{missing:,} {'wasn' if missing == 1 else 'weren'}'t reviewed. "
+            "Split the PR to review the rest.",
         ),
         PARTIAL_MARKER,
     ]

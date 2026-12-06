@@ -5849,6 +5849,9 @@ def test_partial_coverage_warns_only_when_github_returned_fewer_files():
     rendered = "\n".join(partial_coverage_lines({"changed_files": 3}, files))
     assert "> [!WARNING]" in rendered and "GitHub returned 1 of 3 changed files" in rendered
     assert PARTIAL_MARKER in rendered
+    assert "so 2 weren't reviewed" in rendered
+    one = "\n".join(partial_coverage_lines({"changed_files": 2}, files))
+    assert "so 1 wasn't reviewed" in one
 
 
 def test_a_failed_models_note_gives_the_reason_without_the_request_id():
