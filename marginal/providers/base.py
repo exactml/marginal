@@ -95,6 +95,9 @@ async def retry_once_on_validation_error(
 # cache counts say how much of it was priced at a cache rate, and
 # `cache_write_1h_tokens` how much of `cache_write_tokens` is kept for an hour.
 # `output_tokens` includes thinking.
+# Here, not in `ollama.py`: `marginal doctor` reads it without the `openai` package.
+DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
+
 USAGE_KEYS = (
     "input_tokens",
     "output_tokens",
