@@ -223,9 +223,7 @@ def coverage_lines(
         lines += alert(
             "NOTE",
             f"{_DEPTH[level].split(' ', 1)[1].strip('*')}'s model failed",
-            # The reason, not the provider's request id and path: those stay in the CI log.
-            f"{c.model.model} returned an error ({c.error.split(' (request_id')[0]}), "
-            f"so {by} those files instead.",
+            f"{c.model.model} failed ({plain_reason(c.error)}), so {by} those files instead.",
         )
     return [
         *lines,
@@ -239,6 +237,26 @@ def coverage_lines(
         "",
         "</details>",
     ]
+
+
+# What a provider's error says, as one plain reason; the raw error stays in the CI log.
+_REASONS = [
+    (("credit balance is too low", "insufficient_quota"), "out of API credit"),
+    (("not_found", "404"), "no such model: check its name in `.marginal/config.yaml`"),
+    (("rate_limit", "429"), "rate limited"),
+    (("authentication", "401", "invalid x-api-key"), "the API key was rejected"),
+    (("overloaded", "529"), "the provider is overloaded"),
+    (("no answer within",), "no answer in time"),
+]
+
+
+def plain_reason(error: str) -> str:
+    """One plain reason for a provider's `error`, or the error without its request id."""
+    text = error.lower()
+    for needles, reason in _REASONS:
+        if any(needle in text for needle in needles):
+            return reason
+    return error.split(" (request_id")[0]
 
 
 def _file_list(names: list[str], shown: int) -> str:

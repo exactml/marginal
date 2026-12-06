@@ -5868,8 +5868,32 @@ def test_a_failed_models_note_gives_the_reason_without_the_request_id():
 
     note = "\n".join(lines[: lines.index("<details open>")])
     assert "> **Close look's model failed**" in note
-    assert "(anthropic API error: 404 model: claude-haiku-0-0), so claude-haiku-5-5" in note
+    assert (
+        "claude-haiku-0-0 failed (no such model: check its name in `.marginal/config.yaml`), "
+        "so claude-haiku-5-5 reviewed those files instead." in note
+    )
     assert "request_id" not in note
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (
+            "anthropic API error: Your credit balance is too low (request_id: r)",
+            "out of API credit",
+        ),
+        ("anthropic API error: 429 rate_limit_error (request_id: r)", "rate limited"),
+        ("anthropic API error: 401 authentication_error", "the API key was rejected"),
+        (
+            "openai API error: something new (request_id: r, path: /v1)",
+            "openai API error: something new",
+        ),
+    ],
+)
+def test_a_provider_error_reads_as_one_plain_reason(error, reason):
+    from marginal.review.routing import plain_reason
+
+    assert plain_reason(error) == reason
 
 
 def test_the_footer_links_the_reviewed_commit_and_how_marginal_reviews():
