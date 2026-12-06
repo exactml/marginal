@@ -97,7 +97,7 @@ def review_limit_notice(max_reviews: int) -> str:
             "### 👾 marginal · ⏸️ Not reviewed: review limit reached",
             *alert(
                 "WARNING",
-                f"This PR has had {max_reviews} reviews",
+                f"This PR has had {max_reviews} review{'s' if max_reviews != 1 else ''}",
                 "That's the limit (`review.max_reviews_per_pr`), so this push and later ones "
                 "aren't reviewed. Findings already open still count. Raise it in "
                 "`.marginal/config.yaml` on the base branch to allow more.",

@@ -5928,3 +5928,5 @@ def test_an_empty_diff_says_nothing_was_reviewed(
 
 def test_the_review_limit_notice_is_not_a_review_summary():
     assert not is_review_summary(review_limit_notice(20))
+    assert "This PR has had 20 reviews**" in review_limit_notice(20)
+    assert "This PR has had 1 review**" in review_limit_notice(1)
