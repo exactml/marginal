@@ -2,6 +2,37 @@
 
 <!-- towncrier release notes start -->
 
+## marginal v0.7.0, 2026-12-06
+
+### Breaking Changes
+
+### Security
+
+### New Features
+
+- marginal now works with GitHub Enterprise Server: it calls the API in `GITHUB_API_URL` (GraphQL at the server's `/api/graphql`), `marginal ui` links to `GITHUB_SERVER_URL`, and `marginal doctor` prints the API URL in use. GitHub Actions sets both variables; unset, marginal uses github.com as before.
+
+  ([ISSUE-267](https://github.com/exactml/marginal/issues/267),
+  [PR-373](https://github.com/exactml/marginal/pull/373) by [@jseiden12](https://github.com/jseiden12))
+
+### Improvements
+
+- A PR skipped on purpose (a `review.skip_labels` label, a draft, a bot author) now marks marginal's check as skipped, which passes a required check, instead of failing it. A finding an earlier review left open at or above `review.fail_on` still fails the check: a label skips the review, not what was already found. A push past `max_reviews_per_pr` or over `max_prompt_tokens` still fails.
+
+  ([PR-370](https://github.com/exactml/marginal/pull/370) by [@exactml](https://github.com/exactml))
+
+- The review summary is easier to read. The heading says what blocks under `review.fail_on` ("✅ No issues found", "⚠️ 2 to fix", "✅ Nothing blocking · 2 findings"). Findings come first, as rows with a short title the model writes, linked to their line in the diff. A finding GitHub won't attach anywhere folds below the table with its full text. A dependency finding is tagged 📦 dependency, since a registry lookup found it, not the model. Notes (a redacted secret, a changed `.marginal/`, a partial file list, a prompt over budget, a level's model that failed) are GitHub alert boxes, shown only when they happen. A folded "What marginal looked at" table names each depth's files and model, a stand-in model, and why each skipped file was skipped. Cost is one line. The PR title, SHA range and changed-file list GitHub already shows are gone. Each inline finding ends with how to dispute it. A finding that was already on the base branch, or is on code an earlier review saw, opens the same inline as in the summary ("🟣 **High** · already on the base branch", "🔁 **Low** · on code reviewed before"), and its hint says it doesn't block the PR; comments in the old wording still count toward the verdict and `marginal stats`.
+
+  ([PR-372](https://github.com/exactml/marginal/pull/372) by [@exactml](https://github.com/exactml))
+
+### Fixes
+
+- `marginal` no longer crashes at startup when the `openai` package isn't installed, as with `pip install marginal-review[anthropic]`. Since 0.5.1, `marginal doctor`'s Ollama check imported it for every command.
+
+  ([PR-372](https://github.com/exactml/marginal/pull/372) by [@exactml](https://github.com/exactml))
+
+### Warnings
+
 ## marginal v0.6.0, 2026-12-05
 
 ### Breaking Changes
