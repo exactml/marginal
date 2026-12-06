@@ -189,3 +189,14 @@ def test_marginal_compact_re_checks_count_toward_the_whole_pr():
     lines = cost_lines(add(add(models, models), models), [own, quiet, recheck])
 
     assert lines == ["", "💸 **$0.0025** for this push · $0.0075 for the whole PR"]
+
+
+def test_a_quiet_push_keeps_the_cost_line_above_the_footer():
+    first = run_totals([call(HAIKU, input_tokens=50_000)])
+    footer = "<sub>`d8bf6a1` · Reply to a finding to dispute it</sub>"
+    body = "\n".join(["summary", *cost_block(first, [new_run(1, first, posted=True)]), "", footer])
+
+    body = with_cost(body, add(first, first), new_run(2, first, posted=False))
+
+    assert body.index("💸") < body.index(footer)
+    assert body.rstrip().endswith(footer)

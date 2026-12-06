@@ -189,13 +189,12 @@ def with_cost(body: str, totals: Totals, run: Run | None = None) -> str:
     """`body`, an earlier summary, with its cost block rebuilt from `totals`
     and its rounds plus `run`, a push that posted nothing."""
     runs = runs_in(body)
-    if block := _block(body):
-        # Markers written after the block (the review count) stay, before it.
-        body = body[: block[0]].rstrip() + body[block[1] :]
-    else:
-        body = _UNMARKED.sub("", body)
     if run is not None:
         runs.append(run)
+    if block := _block(body):
+        # Rebuilt in place: the footer after it stays last.
+        return "\n".join([body[: block[0]].rstrip(), *cost_block(totals, runs)]) + body[block[1] :]
+    body = _UNMARKED.sub("", body)
     return "\n".join([body.rstrip(), *cost_block(totals, runs)])
 
 
