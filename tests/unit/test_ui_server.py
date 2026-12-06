@@ -42,6 +42,17 @@ def test_proposals_are_read_once_and_refreshed_on_request(ui):
     assert load.call_count == 2
 
 
+@pytest.mark.parametrize(
+    ("env", "server_url"),
+    [(None, "https://github.com"), ("https://ghe.example.com/", "https://ghe.example.com")],
+)
+def test_proposals_name_the_server_the_pages_links_go_to(ui, monkeypatch, env, server_url):
+    client, _ = ui
+    if env:
+        monkeypatch.setenv("GITHUB_SERVER_URL", env)
+    assert client.get("/api/proposals").json()["server_url"] == server_url
+
+
 def test_reject_deletes_the_claim_file_on_the_knowledge_branch(ui, github):
     client, load = ui
     response = client.post("/api/claims/reject", json={"path": PATH}, headers=WRITE)

@@ -858,3 +858,79 @@ def test_create_file_comment_denied_without_write_comments(monkeypatch):
     with pytest.raises(PermissionDeniedError, match="permissions.write.comments"):
         client.create_file_comment(3, "x", "def456", "a.py")
     session.request.assert_not_called()
+
+
+# -- GitHub Enterprise Server ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("api_url", "rest", "graphql"),
+    [
+        (None, "https://api.github.com", "https://api.github.com/graphql"),
+        ("", "https://api.github.com", "https://api.github.com/graphql"),
+        (
+            "https://ghe.example.com/api/v3",
+            "https://ghe.example.com/api/v3",
+            "https://ghe.example.com/api/graphql",
+        ),
+        (
+            "https://ghe.example.com/api/v3/",
+            "https://ghe.example.com/api/v3",
+            "https://ghe.example.com/api/graphql",
+        ),
+    ],
+)
+def test_requests_go_to_the_api_in_github_api_url(monkeypatch, api_url, rest, graphql):
+    monkeypatch.setenv(GITHUB_TOKEN_ENV_VAR, "ghp_secret")
+    if api_url is not None:
+        monkeypatch.setenv("GITHUB_API_URL", api_url)
+    session = MagicMock()
+    session.request.side_effect = [
+        _response(200, {}),
+        _response(200, _threads_page([])),
+    ]
+    client = _client(session=session)
+
+    client.get_repository()
+    client.list_review_threads(7)
+
+    assert [call.args for call in session.request.call_args_list] == [
+        ("GET", f"{rest}/repos/acme/widgets"),
+        ("POST", graphql),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("api_url", "graphql_url", "graphql"),
+    [
+        # Actions' own variable wins, whatever the REST URL looks like.
+        (
+            "https://ghe.example.com/proxy/rest",
+            "https://ghe.example.com/proxy/api/graphql",
+            "https://ghe.example.com/proxy/api/graphql",
+        ),
+        (
+            "https://ghe.example.com/api/v3",
+            "https://ghe.example.com/api/graphql/",
+            "https://ghe.example.com/api/graphql",
+        ),
+        # No variable: a REST URL without /api/v3 is used as given.
+        (
+            "https://ghe.example.com/proxy/rest",
+            None,
+            "https://ghe.example.com/proxy/rest/graphql",
+        ),
+    ],
+)
+def test_graphql_goes_to_github_graphql_url(monkeypatch, api_url, graphql_url, graphql):
+    monkeypatch.setenv(GITHUB_TOKEN_ENV_VAR, "ghp_secret")
+    monkeypatch.setenv("GITHUB_API_URL", api_url)
+    if graphql_url is not None:
+        monkeypatch.setenv("GITHUB_GRAPHQL_URL", graphql_url)
+    session = MagicMock()
+    session.request.return_value = _response(200, _threads_page([]))
+    client = _client(session=session)
+
+    client.list_review_threads(7)
+
+    assert session.request.call_args.args == ("POST", graphql)

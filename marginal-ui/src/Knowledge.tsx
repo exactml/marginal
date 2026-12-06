@@ -328,6 +328,7 @@ export function Knowledge(props: { repo: string; repos: string[]; onRepo: (repo:
               claim={current}
               position={`${ordered.indexOf(current) + 1} of ${ordered.length}`}
               repo={data.repo}
+              serverUrl={data.server_url}
               prNumber={pr?.number ?? null}
               defaultBranch={data.default_branch}
               kept={kept.has(current.path)}
@@ -400,6 +401,7 @@ function Pane(props: {
   claim: Claim;
   position: string;
   repo: string;
+  serverUrl: string;
   prNumber: number | null;
   defaultBranch: string;
   kept: boolean;
@@ -415,7 +417,7 @@ function Pane(props: {
   days: number | null;
 }) {
   const { claim, draft, view, citations } = props;
-  const github = `https://github.com/${props.repo}`;
+  const github = `${props.serverUrl}/${props.repo}`;
   const into = props.prNumber ? `#${props.prNumber}` : "a new knowledge PR";
   const fileRef = view === "proposals" ? "marginal/knowledge" : props.defaultBranch;
   return (
@@ -436,7 +438,7 @@ function Pane(props: {
               {citations.map((c, i) => (
                 <span key={i}>
                   {i > 0 && ", "}
-                  <a href={c.url ?? `https://github.com/${props.repo}/pull/${c.pr}`} target="_blank" rel="noreferrer">
+                  <a href={c.url ?? `${github}/pull/${c.pr}`} target="_blank" rel="noreferrer">
                     #{c.pr}
                   </a>{" "}
                   {c.outcome}

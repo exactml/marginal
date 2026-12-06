@@ -245,6 +245,7 @@ marginal doctor --repo owner/name
 ✗ models.reviewer: the 'anthropic' provider requires the ANTHROPIC_API_KEY environment variable to be set
     → export it in your shell, and add it as a repository secret for CI
 ✓ permissions allow `marginal review --comment`
+- GitHub API: https://api.github.com
 ✓ GITHUB_TOKEN is set
 ✓ GitHub accepted GITHUB_TOKEN and owner/name is reachable
 
@@ -252,6 +253,8 @@ marginal doctor --repo owner/name
 ```
 
 It exits 0 when every check passes and 1 when any fails, so it also works as a CI step.
+
+On GitHub Enterprise Server, marginal calls the API in `GITHUB_API_URL` (`https://<host>/api/v3`) and `marginal ui` links to `GITHUB_SERVER_URL` (`https://<host>`). GitHub Actions sets both; export them yourself to run marginal elsewhere.
 
 _marginal is under active, in-the-open development. Jump into [Issues](https://github.com/exactml/marginal/issues) to help build it._
 

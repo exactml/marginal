@@ -39,6 +39,7 @@ export interface Claim {
 
 export interface Proposals {
   repo: string;
+  server_url: string;
   default_branch: string;
   pull_request: { number: number; title: string; url: string; branch: string; head: string } | null;
   claims: Claim[];

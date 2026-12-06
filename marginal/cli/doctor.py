@@ -10,7 +10,7 @@ import requests
 from marginal.config.errors import ConfigError
 from marginal.config.loader import CONFIG_RELATIVE_PATH, load_config
 from marginal.config.schema import MarginalConfig, PermissionsConfig
-from marginal.github.client import GitHubClient
+from marginal.github.client import GitHubClient, github_api_url
 from marginal.github.credentials import require_github_token
 from marginal.github.errors import GitHubAuthenticationError, GitHubError, GitHubNotFoundError
 from marginal.providers.errors import MissingCredentialsError, ProviderError
@@ -258,6 +258,7 @@ def _permissions_check(permissions: PermissionsConfig) -> Check:
 
 
 def _github_checks(repo: str | None, permissions: PermissionsConfig) -> Iterator[Check]:
+    yield None, f"GitHub API: {github_api_url()}", None
     try:
         require_github_token()
     except GitHubAuthenticationError:

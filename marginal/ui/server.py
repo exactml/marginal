@@ -21,7 +21,7 @@ from starlette.staticfiles import StaticFiles
 
 from marginal.cli.propose import KNOWLEDGE_BRANCH, open_knowledge_pr, prepare_knowledge_branch
 from marginal.context.knowledge import parse_accepted
-from marginal.github.client import GitHubClient
+from marginal.github.client import GitHubClient, github_server_url
 from marginal.github.errors import GitHubError, GitHubNotFoundError
 from marginal.ui.outcomes import OutcomesSync, Throttled
 from marginal.ui.proposals import load_proposals
@@ -45,7 +45,11 @@ def create_app(
     def proposals(repo: str) -> dict[str, object]:
         cache = caches[repo]
         if "proposals" not in cache:
-            cache["proposals"] = {"repo": repo, **load_proposals(repos[repo])}
+            cache["proposals"] = {
+                "repo": repo,
+                "server_url": github_server_url(),
+                **load_proposals(repos[repo]),
+            }
         return cache["proposals"]  # type: ignore[return-value]
 
     def repo_of(request: Request, body: object = None) -> str | None:
