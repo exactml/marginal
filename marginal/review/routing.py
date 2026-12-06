@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from marginal.config.schema import LevelRule, ModelSpec, ReviewLevels
@@ -240,23 +241,24 @@ def coverage_lines(
 
 
 # What a provider's error says, as one plain reason; the raw error stays in the CI log.
+# A status code only as a whole word: "214291 tokens" isn't a 429.
 _REASONS = [
-    (("credit balance is too low", "insufficient_quota"), "out of API credit"),
-    (("not_found", "404"), "no such model: check its name in `.marginal/config.yaml`"),
-    (("rate_limit", "429"), "rate limited"),
-    (("authentication", "401", "invalid x-api-key"), "the API key was rejected"),
-    (("overloaded", "529"), "the provider is overloaded"),
-    (("no answer within",), "no answer in time"),
+    (r"credit balance is too low|insufficient_quota", "out of API credit"),
+    (r"not_found|\b404\b", "no such model: check its name in `.marginal/config.yaml`"),
+    (r"rate_limit|\b429\b", "rate limited"),
+    (r"authentication|invalid x-api-key|\b401\b", "the API key was rejected"),
+    (r"overloaded|\b529\b", "the provider is overloaded"),
+    (r"no answer within", "no answer in time"),
 ]
 
 
 def plain_reason(error: str) -> str:
     """One plain reason for a provider's `error`, or the error without its request id."""
-    text = error.lower()
-    for needles, reason in _REASONS:
-        if any(needle in text for needle in needles):
+    message = error.split(" (request_id")[0]
+    for pattern, reason in _REASONS:
+        if re.search(pattern, message, re.IGNORECASE):
             return reason
-    return error.split(" (request_id")[0]
+    return message
 
 
 def _file_list(names: list[str], shown: int) -> str:

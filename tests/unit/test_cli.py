@@ -5889,6 +5889,11 @@ def test_a_failed_models_note_gives_the_reason_without_the_request_id():
             "openai API error: something new (request_id: r, path: /v1)",
             "openai API error: something new",
         ),
+        # Digits inside a number or the request id aren't a status code.
+        (
+            "anthropic API error: prompt is too long: 214291 tokens (request_id: req_401)",
+            "anthropic API error: prompt is too long: 214291 tokens",
+        ),
     ],
 )
 def test_a_provider_error_reads_as_one_plain_reason(error, reason):
