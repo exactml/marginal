@@ -215,7 +215,18 @@ def coverage_lines(
     if skipped:
         title += f" · {len(skipped)} skipped"
     unexpected = bool(failed) or any(r == NO_DIFF_REASON for _, r in skipped)
-    lines = [
+    # A failed model's note goes above the table, with the summary's other notes.
+    lines = []
+    for level, c in failed.items():
+        stand_in = next((s for s in calls if s.fallback_for == level), None)
+        by = f"{stand_in.model.model} reviewed" if stand_in else "marginal skipped"
+        lines += alert(
+            "NOTE",
+            f"{_DEPTH[level].split(' ', 1)[1].strip('*')}'s model failed",
+            f"{c.model.model} returned an error ({c.error}), so {by} those files instead.",
+        )
+    return [
+        *lines,
         "",
         "<details open>" if unexpected else "<details>",
         f"<summary>{title}</summary>",
@@ -226,15 +237,6 @@ def coverage_lines(
         "",
         "</details>",
     ]
-    for level, c in failed.items():
-        stand_in = next((s for s in calls if s.fallback_for == level), None)
-        by = f"{stand_in.model.model} reviewed" if stand_in else "marginal skipped"
-        lines += alert(
-            "NOTE",
-            f"{_DEPTH[level].split(' ', 1)[1].strip('*')}'s model failed",
-            f"{c.model.model} returned an error ({c.error}), so {by} those files instead.",
-        )
-    return lines
 
 
 def _file_list(names: list[str], shown: int) -> str:

@@ -495,9 +495,9 @@ def run_review(
                 [summary_heading(heading or verdict_text(findings, fail_on))]
                 # With no PR, nothing else names what was compared.
                 + (_compared_line(pull_request, filenames) if pr_number is None else [])
+                + [line for f in findings for line in finding_lines(f)]
                 # Hidden markers are for GitHub, not the terminal.
                 + [line for line in notes if not line.startswith("<!--")]
-                + [line for f in findings for line in finding_lines(f)]
                 + summary.coverage
             )
         )
@@ -979,8 +979,8 @@ def _post_review(
     # One GitHub took no comment for: its full text goes in the summary.
     unattached = [f for f in new_findings if id(f) not in posted_inline]
     body = "\n".join(
+        # Findings first; notes, then what was read, below them.
         [summary_heading(heading)]
-        + summary.notes
         + findings_table(new_findings, pull_request, posted_inline, on_file)
         # A set heading (nothing reviewed, every file skipped) already says what was read.
         + (read_sentence(*summary.read) if not (findings or summary.heading) else [])
@@ -1000,6 +1000,7 @@ def _post_review(
                 "</details>",
             ]
         ]
+        + summary.notes
         + summary.coverage
         # Hidden: the knowledge proposal a merged PR posts reads it back.
         + ([knowledge_marker(knowledge)] if knowledge else [])

@@ -71,6 +71,7 @@ from marginal.review.render import (
     NO_REVIEWER_LINES,
     PARTIAL_MARKER,
     REVIEW_HEADING,
+    alert,
     build_inline_comments,
     calls_marker,
     finding_badge,
@@ -3931,6 +3932,33 @@ def _body_findings_after_posting(finding, reviews, review_comments, patch=_RETRY
         over_budget=False,
     )
     return in_body
+
+
+def test_the_summary_puts_findings_first_then_notes_then_what_was_read():
+    inline = _finding_at(2, "This sleep blocks the async retry loop.")
+    # On a file the PR doesn't change: GitHub takes no comment, so it folds below the table.
+    elsewhere = Finding(file="tests/test_retry.py", line=9, severity=Severity.HIGH, message="m")
+    client = MagicMock()
+    client.list_reviews.return_value = []
+    note = alert("NOTE", "This PR changes `.marginal/`", "Yours apply once it's merged.")
+    coverage = ["", "<details>", "<summary>What marginal looked at · 1 of 1 files</summary>"]
+
+    _post_review(
+        client,
+        42,
+        _pull_request(),
+        [inline, elsewhere],
+        _Summary(heading=None, fail_on=None, notes=note, coverage=coverage, read=(1, 1)),
+        [],
+        {"marginal/retry.py": _RETRY_PATCH},
+        summaries=[],
+        calls=1,
+        over_budget=False,
+    )
+
+    body = client.create_review.call_args.args[1]
+    order = ["| | What | Where |", "full finding</summary>", "> [!NOTE]", "What marginal looked at"]
+    assert [body.index(part) for part in order] == sorted(body.index(part) for part in order)
 
 
 def test_a_finding_first_posted_in_the_summary_stays_a_body_finding_once_anchorable():
