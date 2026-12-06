@@ -14,6 +14,7 @@ from marginal.cli import main
 from marginal.cli.init import WORKFLOW_TEMPLATE
 from marginal.cli.review import (
     _changed_since_last_review,
+    _partial,
     _post_review,
     _Summary,
     _why_sources,
@@ -2354,6 +2355,11 @@ def test_a_review_of_only_no_diff_files_does_not_also_say_what_it_read(
     body = client.create_review.call_args.args[1]
     assert "Nothing to review: every changed file was skipped" in body
     assert "Read **0 of 1**" not in body
+
+
+def test_partial_ignores_the_marker_quoted_inside_a_finding():
+    assert _partial(f"### 👾 marginal review\n{PARTIAL_MARKER}\n")
+    assert not _partial(f'### 👾 marginal review\n- `PARTIAL_MARKER = "{PARTIAL_MARKER}"`\n')
 
 
 def test_review_with_only_ignored_files_posts_without_calling_the_model(

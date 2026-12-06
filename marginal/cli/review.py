@@ -1181,7 +1181,8 @@ def _partial(body: object) -> bool:
     """Whether a summary says its review left part of the diff out."""
     text = str(body or "")
     # The wording is how summaries before 0.7.0 said so.
-    return PARTIAL_MARKER in text or INCOMPLETE_COVERAGE in text or NO_DIFF in text
+    # On its own line: a finding's text folded into the summary can quote the marker.
+    return PARTIAL_MARKER in text.splitlines() or INCOMPLETE_COVERAGE in text or NO_DIFF in text
 
 
 def _only_matching(changed: list[dict[str, object]], patterns: list[str]) -> bool:
