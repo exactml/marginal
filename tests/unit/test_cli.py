@@ -2336,6 +2336,26 @@ def test_review_keeps_ignored_files_from_the_model_and_says_so(
     assert "No diff available" not in out
 
 
+def test_a_review_of_only_no_diff_files_does_not_also_say_what_it_read(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    monkeypatch.chdir(tmp_path)
+    _write_reviewer_config(tmp_path)
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = [{"filename": "logo.png"}]
+    client.list_review_comments.return_value = []
+    client.list_reviews.return_value = []
+    mock_provider.return_value.generate_structured = AsyncMock(return_value=_findings_response())
+
+    exit_code = main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"])
+
+    assert exit_code == 0
+    body = client.create_review.call_args.args[1]
+    assert "Nothing to review: every changed file was skipped" in body
+    assert "Read **0 of 1**" not in body
+
+
 def test_review_with_only_ignored_files_posts_without_calling_the_model(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):
@@ -3896,7 +3916,6 @@ def _body_findings_after_posting(finding, reviews, review_comments, patch=_RETRY
         patches,
         summaries=reviews,
         calls=2,
-        reviewed=True,
         over_budget=False,
     )
     return in_body

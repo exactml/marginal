@@ -538,7 +538,6 @@ def run_review(
                 patches,
                 summaries=summaries,
                 calls=calls + 1 if reviewed else None,
-                reviewed=reviewed,
                 over_budget=over_budget is not None,
                 knowledge=knowledge,
                 prompt_hash=reviewed_hash,
@@ -883,7 +882,6 @@ def _post_review(
     *,
     summaries: list[dict[str, object]],
     calls: int | None,
-    reviewed: bool,
     over_budget: bool,
     knowledge: list[Knowledge] | None = None,
     prompt_hash: str | None = None,
@@ -980,7 +978,8 @@ def _post_review(
         [summary_heading(heading)]
         + summary.notes
         + findings_table(new_findings, pull_request, posted_inline)
-        + (read_sentence(*summary.read) if reviewed and not findings else [])
+        # A set heading (nothing reviewed, every file skipped) already says what was read.
+        + (read_sentence(*summary.read) if not (findings or summary.heading) else [])
         + [
             line
             for f in unattached
