@@ -966,7 +966,10 @@ def test_review_puts_a_finding_github_refuses_on_its_file_in_the_summary_body(
         "| 🟡 **Medium** | Consider adding a backoff cap. | `marginal/retry.py` · not attached |"
         in body
     )
-    assert "<summary>🟡 **Medium** — `marginal/retry.py`: full finding</summary>" in body
+    # HTML: GitHub shows Markdown inside a <summary> as typed.
+    assert (
+        "<summary>🟡 <b>Medium</b> — <code>marginal/retry.py</code>: full finding</summary>" in body
+    )
     assert marker in body
     assert by_marker("standard:anthropic:claude-3-5-sonnet:-") in body
     # The finding has no thread, so the summary records it for the verdict.

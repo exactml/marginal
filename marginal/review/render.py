@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import html
 import re
 from collections.abc import Sequence
 
@@ -268,6 +269,13 @@ def finding_badge(finding: Finding, *, with_location: bool) -> str:
         location = finding.file if finding.line is None else f"{finding.file}:{finding.line}"
         badge += f" — `{location}`"
     return badge
+
+
+def summary_badge(finding: Finding) -> str:
+    """`finding_badge` with its location, in HTML: GitHub shows Markdown
+    inside a `<summary>` as typed."""
+    text = html.escape(finding_badge(finding, with_location=True), quote=False)
+    return re.sub(r"`([^`]*)`", r"<code>\1</code>", re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text))
 
 
 def finding_lines(finding: Finding) -> list[str]:

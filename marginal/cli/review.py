@@ -101,7 +101,6 @@ from marginal.review.render import (
     calls_marker,
     comment_body,
     config_change_lines,
-    finding_badge,
     finding_lines,
     findings_table,
     footer_lines,
@@ -115,6 +114,7 @@ from marginal.review.render import (
     severity_labels,
     skipped_files,
     stale_severity_labels,
+    summary_badge,
     summary_heading,
     verdict_text,
     with_calls_marker,
@@ -988,7 +988,7 @@ def _post_review(
             for f in unattached
             for line in [
                 "",
-                f"<details><summary>{finding_badge(f, with_location=True)}: full finding</summary>",
+                f"<details><summary>{summary_badge(f)}: full finding</summary>",
                 *finding_lines(f),
                 "",
                 fingerprint_marker(fingerprint_of(f, patches)),
