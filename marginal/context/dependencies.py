@@ -513,12 +513,10 @@ def _releases(repository: str) -> list[dict[str, object]]:
     """The latest 100 GitHub releases of `repository`, or none if unreachable."""
     if "github" in _unreachable:
         return []
-    # On GitHub Enterprise Server every request goes to the configured host, and a
-    # public package's releases aren't there: skip the notes, never call github.com.
-    if github_api_url() != GITHUB_API_URL:
-        return []
     headers = dict(_HEADERS)
-    if os.environ.get("GITHUB_TOKEN"):
+    # Public packages' releases, so read from github.com even on GitHub Enterprise,
+    # whose token belongs to another host: never send it here.
+    if os.environ.get("GITHUB_TOKEN") and github_api_url() == GITHUB_API_URL:
         headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
     try:
         response = requests.get(
