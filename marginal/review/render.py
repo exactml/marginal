@@ -81,7 +81,8 @@ def summary_heading(text: str) -> str:
 
 def alert(kind: str, title: str, text: str) -> list[str]:
     """A GitHub alert box (`NOTE`, `WARNING` or `CAUTION`) with a bold title."""
-    return ["", f"> [!{kind}]", f"> **{title}**", f"> {text}"]
+    # Every line quoted: a provider error can span several.
+    return ["", f"> [!{kind}]", f"> **{title}**", *(f"> {line}" for line in text.splitlines())]
 
 
 def review_limit_notice(max_reviews: int) -> str:
