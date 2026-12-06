@@ -113,7 +113,8 @@ NO_REVIEWER_LINES = alert(
     "NOTE",
     "No reviewer model",
     "marginal is installed but `models.reviewer` isn't set, so it only read the PR. "
-    "Add one to `.marginal/config.yaml`.",
+    "Add one to `.marginal/config.yaml`: "
+    "[setup guide](https://github.com/exactml/marginal#quickstart).",
 )
 BUDGET_HEADING = "⏸️ Not reviewed: the diff is too big"
 
