@@ -117,6 +117,7 @@ from marginal.review.render import (
     summary_badge,
     summary_heading,
     verdict_text,
+    why_lines,
     with_calls_marker,
 )
 from marginal.review.replies import RESOLVED_MARKER, ReplyThread, maintainer_replies
@@ -989,7 +990,10 @@ def _post_review(
             for line in [
                 "",
                 f"<details><summary>{summary_badge(f)}: full finding</summary>",
-                *finding_lines(f),
+                # The summary line is its badge; inside, the message and why.
+                "",
+                f.message,
+                *why_lines(f),
                 "",
                 fingerprint_marker(fingerprint_of(f, patches)),
                 *([by_marker(f.by)] if f.by else []),
