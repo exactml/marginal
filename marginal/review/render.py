@@ -368,7 +368,7 @@ def comment_body(
             finding.message,
             *why_lines(finding),
             "",
-            DISPUTE_HINT,
+            dispute_hint(finding),
             "",
             fingerprint_marker(fingerprint_of(finding, patches)),
             *([by_marker(finding.by)] if finding.by else []),
@@ -379,6 +379,17 @@ def comment_body(
 
 # Ends every finding comment: the one thing about marginal people don't find alone.
 DISPUTE_HINT = "<sub>Reply to dispute it; it closes by itself once fixed.</sub>"
+
+
+def dispute_hint(finding: Finding) -> str:
+    """`DISPUTE_HINT`, saying first that a tagged finding doesn't block the PR."""
+    if finding.pre_existing:
+        why = "This was here before your PR and doesn't block it. "
+    elif finding.reviewed_before:
+        why = "It's on code an earlier review already saw, so it doesn't block this PR. "
+    else:
+        return DISPUTE_HINT
+    return DISPUTE_HINT.replace("<sub>", f"<sub>{why}", 1)
 
 
 def anchorable(finding: Finding, patches: dict[str, str | None]) -> bool:

@@ -4116,6 +4116,7 @@ def test_a_later_push_posts_a_minor_finding_on_unchanged_code_tagged_not_hidden(
     )
 
     assert body.startswith("🔁 **Low** · on code reviewed before")
+    assert "It's on code an earlier review already saw, so it doesn't block this PR." in body
 
 
 def test_a_later_push_doesnt_tag_a_minor_finding_on_the_lines_it_changed(
