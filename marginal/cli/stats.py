@@ -23,9 +23,11 @@ from marginal.review.render import SEVERITY_EMOJI, calls_in, is_review_summary
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 
 # The badge a finding comment opens with; a bug that was on the base branch
-# adds `· 🟣 pre-existing`, and older comments `· 92% confidence`.
+# opens `🟣 **High** · already on the base branch` (`🟠 **High** · 🟣
+# pre-existing` before 0.7.0), and older comments add `· 92% confidence`.
 _BADGE = re.compile(
-    r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*(?P<pre> · 🟣 pre-existing)?"
+    r"^(?:🔴|🟠|🟡|⚪|🟣|🔁) \*\*(Critical|High|Medium|Low)\*\*"
+    r"(?P<pre> · (?:🟣 pre-existing|already on the base branch))?"
 )
 # Counted apart from the severities, like the verdict and labels do.
 PRE_EXISTING = "pre_existing"

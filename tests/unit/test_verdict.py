@@ -170,3 +170,23 @@ def test_the_reviewed_before_tag_is_read_from_the_badge_and_the_body_record():
     # A record written before tags had names.
     old = "x\n<!-- marginal:calls:1 -->\n<!-- marginal:open-in-body:high:pre -->"
     assert last_body_findings([old]) == [(Severity.HIGH, "pre_existing")]
+
+
+def test_tagged_badges_are_read_in_both_the_new_and_the_old_wording():
+    old_pre = f"🔴 **Critical** · 🟣 pre-existing\n\nx\n{_FP}"
+    new_pre = f"🟣 **Critical** · already on the base branch\n\nx\n{_FP}"
+    old_earlier = f"🟡 **Medium** · 🔁 on code reviewed before\n\nx\n{_FP}"
+    new_earlier = f"🔁 **Medium** · on code reviewed before\n\nx\n{_FP}"
+    comments = [
+        _comment(i, body) for i, body in enumerate([old_pre, new_pre, old_earlier, new_earlier])
+    ]
+
+    assert open_thread_findings(comments, []) == [
+        (Severity.CRITICAL, "pre_existing"),
+        (Severity.CRITICAL, "pre_existing"),
+        (Severity.MEDIUM, "reviewed_before"),
+        (Severity.MEDIUM, "reviewed_before"),
+    ]
+    # Neither tag blocks, in either wording.
+    found = open_thread_findings(comments, [])
+    assert build_verdict(found, Severity.LOW).conclusion == "success"

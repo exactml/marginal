@@ -4115,7 +4115,7 @@ def test_a_later_push_posts_a_minor_finding_on_unchanged_code_tagged_not_hidden(
         tmp_path, capsys, monkeypatch, mock_github_client, mock_provider, [minor], only_line_4
     )
 
-    assert body.startswith("⚪ **Low** · 🔁 on code reviewed before")
+    assert body.startswith("🔁 **Low** · on code reviewed before")
 
 
 def test_a_later_push_doesnt_tag_a_minor_finding_on_the_lines_it_changed(
@@ -4611,7 +4611,7 @@ def test_a_pre_existing_finding_is_tagged_and_earns_no_label():
     old = _finding_of(Severity.CRITICAL)
     old.pre_existing = True
 
-    assert finding_badge(old, with_location=False) == "🔴 **Critical** · 🟣 pre-existing"
+    assert finding_badge(old, with_location=False) == "🟣 **Critical** · already on the base branch"
     assert severity_labels([old, _finding_of(Severity.LOW)]) == ["marginal:low"]
 
 
@@ -4619,7 +4619,7 @@ def test_a_finding_on_code_reviewed_before_is_tagged_in_badge_and_verdict():
     old = _finding_of(Severity.MEDIUM)
     old._reviewed_before = True
 
-    assert finding_badge(old, with_location=False) == ("🟡 **Medium** · 🔁 on code reviewed before")
+    assert finding_badge(old, with_location=False) == "🔁 **Medium** · on code reviewed before"
     assert verdict_text([_finding_of(Severity.HIGH), old], Severity.HIGH) == ("⚠️ 1 to fix · 1 more")
 
 

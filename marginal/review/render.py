@@ -195,15 +195,7 @@ def findings_table(
         return []
     rows = ["", "| | What | Where |", "|---|---|---|"]
     for f in findings:
-        severity = f.severity.value.title()
-        if f.pre_existing:
-            badge = f"{PRE_EXISTING_EMOJI} **{severity}** · already on the base branch"
-        elif f.reviewed_before:
-            badge = f"{REVIEWED_BEFORE_EMOJI} **{severity}** · on code reviewed before"
-        else:
-            badge = f"{SEVERITY_EMOJI[f.severity]} **{severity}**"
-        if f.dependency:
-            badge += f" · {DEPENDENCY_TAG}"
+        badge = finding_badge(f, with_location=False)
         place = f.file if f.line is None else f"{f.file}:{f.line}"
         link = _diff_link(pull_request, f.file, None if id(f) in on_file else f.line)
         if id(f) not in attached:
@@ -265,11 +257,14 @@ def finding_badge(finding: Finding, *, with_location: bool) -> str:
     overall body) that aren't already anchored to that location the way an
     inline comment is.
     """
-    badge = f"{SEVERITY_EMOJI[finding.severity]} **{finding.severity.value.title()}**"
+    severity = finding.severity.value.title()
+    # A tagged finding never blocks, so its tag replaces the severity's colour.
     if finding.pre_existing:
-        badge += f" · {PRE_EXISTING_EMOJI} pre-existing"
+        badge = f"{PRE_EXISTING_EMOJI} **{severity}** · already on the base branch"
     elif finding.reviewed_before:
-        badge += f" · {REVIEWED_BEFORE_EMOJI} on code reviewed before"
+        badge = f"{REVIEWED_BEFORE_EMOJI} **{severity}** · on code reviewed before"
+    else:
+        badge = f"{SEVERITY_EMOJI[finding.severity]} **{severity}**"
     if finding.dependency:
         badge += f" · {DEPENDENCY_TAG}"
     if with_location:
