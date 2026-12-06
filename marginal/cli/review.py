@@ -478,12 +478,15 @@ def run_review(
         + redaction_warning_lines(redacted_files)
         + partial_lines
     )
+    # What the PR changed, not what GitHub returned: it stops at 3000 files.
+    changed = pull_request.get("changed_files")
+    total = max(changed, len(files)) if isinstance(changed, int) else len(files)
     summary = _Summary(
         heading=heading,
         fail_on=fail_on,
         notes=notes,
-        coverage=coverage_lines(calls_by_level, skipped, len(files)) if over_budget is None else [],
-        read=(len(files) - len(skipped), len(files)),
+        coverage=coverage_lines(calls_by_level, skipped, total) if over_budget is None else [],
+        read=(len(files) - len(skipped), total),
     )
     if output_format == "text":
         print(

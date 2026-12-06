@@ -2250,6 +2250,7 @@ def test_review_warns_in_the_summary_on_a_file_count_mismatch(
     assert exit_code == 0
     out = capsys.readouterr().out
     assert "**Partial review**\n> GitHub returned 1 of 3 changed files" in out
+    assert "1 of 3 files" in out
 
 
 def test_review_with_comment_flag_posts_the_coverage_warning_in_the_body(
