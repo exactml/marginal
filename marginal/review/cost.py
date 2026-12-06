@@ -125,7 +125,12 @@ def cost_lines(totals: Totals, runs: list[Run] | None = None) -> list[str]:
 
 def _short(totals: Totals) -> str:
     """The priced calls' dollars, for the one cost line."""
-    return money(total_usd(totals)[0])
+    usd, _ = total_usd(totals)
+    # Never $0 for a model with no price; `claude-code` is a subscription, not unknown.
+    unknown = any(
+        e.get("usd") is None and not k.startswith("claude-code:") for k, e in totals.items()
+    )
+    return "price unknown" if unknown and not usd else money(usd)
 
 
 def new_run(review: int, models: Totals, *, posted: bool) -> Run:

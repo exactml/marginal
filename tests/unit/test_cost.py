@@ -200,3 +200,9 @@ def test_a_quiet_push_keeps_the_cost_line_above_the_footer():
 
     assert body.index("💸") < body.index(footer)
     assert body.rstrip().endswith(footer)
+
+
+def test_a_model_with_no_price_is_never_shown_as_zero():
+    totals = {"openai:new-model:-": {"calls": 1, "usd": None}}
+
+    assert cost_lines(totals)[1].startswith("💸 price unknown for the whole PR")
