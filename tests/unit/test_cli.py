@@ -5776,6 +5776,19 @@ def test_the_findings_table_links_each_row_to_its_line_in_the_diff():
     assert rows[4] == "| ⚪ **Low** | Pins TLS 1.0. | `b.py` · not attached |"
 
 
+def test_a_finding_posted_on_its_whole_file_links_to_the_file():
+    # Line 36 of a 35-line file: GitHub took it only as a comment on the file.
+    past_end = Finding(file="a.py", line=36, severity=Severity.MEDIUM, title="t", message="m")
+    pull_request = {"html_url": "https://github.com/acme/widgets/pull/42"}
+
+    rows = findings_table([past_end], pull_request, {id(past_end)}, {id(past_end)})
+
+    anchor = "diff-" + __import__("hashlib").sha256(b"a.py").hexdigest()
+    assert rows[3].endswith(
+        f"[`a.py:36`](https://github.com/acme/widgets/pull/42/files#{anchor}) |"
+    )
+
+
 def test_skipped_files_name_each_reason():
     files = [
         {"filename": "poetry.lock", "patch": "+x"},

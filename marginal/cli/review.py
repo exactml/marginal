@@ -980,7 +980,7 @@ def _post_review(
     body = "\n".join(
         [summary_heading(heading)]
         + summary.notes
-        + findings_table(new_findings, pull_request, posted_inline)
+        + findings_table(new_findings, pull_request, posted_inline, on_file)
         # A set heading (nothing reviewed, every file skipped) already says what was read.
         + (read_sentence(*summary.read) if not (findings or summary.heading) else [])
         + [

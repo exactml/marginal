@@ -177,11 +177,16 @@ def _diff_link(pull_request: dict[str, object], file: str, line: int | None) -> 
 
 
 def findings_table(
-    findings: list[Finding], pull_request: dict[str, object], attached: set[int]
+    findings: list[Finding],
+    pull_request: dict[str, object],
+    attached: set[int],
+    on_file: set[int] = frozenset(),
 ) -> list[str]:
     """One row per finding: its severity (or its tag, which never blocks), a
     short title, and where it is, linked to that line of the diff. One whose
-    id isn't in `attached` has no comment of its own, so it says so."""
+    id isn't in `attached` has no comment of its own, so it says so. One in
+    `on_file` was posted on its whole file: its line isn't in the diff, so the
+    link goes to the file."""
     if not findings:
         return []
     rows = ["", "| | What | Where |", "|---|---|---|"]
@@ -194,7 +199,7 @@ def findings_table(
         else:
             badge = f"{SEVERITY_EMOJI[f.severity]} **{severity}**"
         place = f.file if f.line is None else f"{f.file}:{f.line}"
-        link = _diff_link(pull_request, f.file, f.line)
+        link = _diff_link(pull_request, f.file, None if id(f) in on_file else f.line)
         if id(f) not in attached:
             where = f"`{place}` · not attached"
         else:
