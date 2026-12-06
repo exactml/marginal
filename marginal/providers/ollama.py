@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import openai
 
+from marginal.providers.base import DEFAULT_OLLAMA_BASE_URL
 from marginal.providers.openai import OpenAIProvider
-
-DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434/v1"
 
 
 class OllamaProvider(OpenAIProvider):

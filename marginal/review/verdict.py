@@ -15,11 +15,14 @@ from marginal.review.render import calls_in
 from marginal.review.replies import RESOLVED_MARKER, is_marginal_comment
 from marginal.review.schema import Finding, Severity
 
-# The badge an inline finding opens with: `🟠 **High**`, optionally
-# followed by `· 🟣 pre-existing` or `· 🔁 on code reviewed before`.
+# The badge an inline finding opens with: `🟠 **High**`, or a tagged one,
+# `🟣 **High** · already on the base branch` or `🔁 **Low** · on code reviewed
+# before`. Comments before 0.7.0 wrote `🟠 **High** · 🟣 pre-existing` and
+# `· 🔁 on code reviewed before`, and still count.
 _BADGE = re.compile(
-    r"^(?:🔴|🟠|🟡|⚪) \*\*(Critical|High|Medium|Low)\*\*"
-    r"(?P<pre> · 🟣 pre-existing)?(?P<earlier> · 🔁 on code reviewed before)?"
+    r"^(?:🔴|🟠|🟡|⚪|🟣|🔁) \*\*(Critical|High|Medium|Low)\*\*"
+    r"(?P<pre> · (?:🟣 pre-existing|already on the base branch))?"
+    r"(?P<earlier> · (?:🔁 )?on code reviewed before)?"
 )
 _RANK = {severity: rank for rank, severity in enumerate(Severity)}
 _SEVERITIES = {severity.value for severity in Severity}

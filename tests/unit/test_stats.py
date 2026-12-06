@@ -59,6 +59,22 @@ def test_finding_outcomes_tell_fixed_dismissed_and_open_apart():
     ]
 
 
+def test_stats_reads_a_pre_existing_badge_in_the_new_and_the_old_wording():
+    marker = fingerprint_marker("0123456789abcdef")
+    new = {
+        "id": 1,
+        "body": f"🟣 **High** · already on the base branch\n\nx\n{marker}",
+        "user": _BOT,
+    }
+    rb = {"id": 2, "body": f"🔁 **Low** · on code reviewed before\n\nx\n{marker}", "user": _BOT}
+
+    assert finding_outcomes([_finding(3, "High", pre_existing=True), new, rb], []) == [
+        ("pre_existing", "open", None),
+        ("pre_existing", "open", None),
+        ("low", "open", None),
+    ]
+
+
 @pytest.fixture
 def client():
     with patch("marginal.cli.stats.GitHubClient") as client_cls:

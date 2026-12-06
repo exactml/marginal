@@ -6,7 +6,7 @@ import pytest
 from marginal.cli import main
 from marginal.review import Evidence, Finding, Severity
 from marginal.review.evidence import CodeView, decide
-from marginal.review.render import build_inline_comments
+from marginal.review.render import alert, build_inline_comments
 from marginal.review.replies import RESOLVED_MARKER
 from marginal.review.verdict import with_body_marker
 
@@ -163,3 +163,9 @@ def test_a_pasted_resolution_marker_doesnt_hide_a_finding(tmp_path, capsys, mock
     _run(mock_github_client, comments, args=["--format", "json"])
 
     assert [f["id"] for f in json.loads(capsys.readouterr().out)["findings"]] == [1]
+
+
+def test_an_alert_quotes_every_line_of_its_text():
+    lines = alert("NOTE", "Light's model failed", "rate limited\nretry after 30s")
+
+    assert lines[-2:] == ["> rate limited", "> retry after 30s"]

@@ -13,9 +13,9 @@ from marginal.config.schema import MarginalConfig, PermissionsConfig
 from marginal.github.client import GitHubClient, github_api_url
 from marginal.github.credentials import require_github_token
 from marginal.github.errors import GitHubAuthenticationError, GitHubError, GitHubNotFoundError
+from marginal.providers.base import DEFAULT_OLLAMA_BASE_URL
 from marginal.providers.errors import MissingCredentialsError, ProviderError
 from marginal.providers.factory import get_provider
-from marginal.providers.ollama import DEFAULT_OLLAMA_BASE_URL
 from marginal.providers.pricing import LISTED_PROVIDERS, PRICES_VERSION, ModelPrice, price_for
 
 # A local server answers fast or not at all.

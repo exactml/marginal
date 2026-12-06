@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from marginal.config.schema import LevelRule, ModelSpec, ReviewLevels
 from marginal.graph import ChangedDefinition, SymbolGraph
 from marginal.providers.base import USAGE_KEYS
 from marginal.providers.pricing import call_cost
-from marginal.review.render import is_ignored
+from marginal.review.render import NO_DIFF_REASON, alert, is_ignored
 
 LIGHT, STANDARD, DEEP = "light", "standard", "deep"
 _RANK = {LIGHT: 0, STANDARD: 1, DEEP: 2}
@@ -181,31 +182,90 @@ def level_calls(
     return calls
 
 
-def level_lines(calls: list[LevelCall]) -> list[str]:
-    """Which model and effort reviewed which files, collapsed behind a
-    `<details>` block, and a line, left open, for any level whose model failed."""
-    ran = [
-        (c, f"{c.level} (for {c.fallback_for})" if c.fallback_for else c.level)
-        for c in calls
-        if c.error is None
-    ]
-    counts = " · ".join(f"{label} {len(c.files)}" for c, label in ran)
-    lines = ["", "<details>", f"<summary>Review levels: {counts}</summary>", ""]
-    for c, label in ran:
-        effort = f", {c.effort} effort" if c.effort else ""
-        lines += [
-            f"- {_ICON[c.level]} **{label}**: {c.model.provider} / {c.model.model}{effort}",
-            "  - " + ", ".join(f"`{f['filename']}`" for f in c.files),
-        ]
-    lines += ["", "</details>"]
+def coverage_lines(
+    calls: list[LevelCall], skipped: list[tuple[str, str]], total: int, shown: int = 3
+) -> list[str]:
+    """A folded table of what the review read: one row per depth with its
+    files and model, a stand-in noted on the row it stood in for, then one row
+    per reason files were skipped. It opens by itself when something
+    unexpected happened: a model failed, or GitHub sent no diff."""
+    if not calls and not skipped:
+        return []
+    left_out = {name for name, _ in skipped}
+    failed = {c.level: c for c in calls if c.error is not None}
+    rows = []
+    reviewed = 0
     for c in calls:
         if c.error is not None:
-            lines += [
-                "",
-                f"⚠️ review.levels.{c.level} ({c.model.provider} / {c.model.model}) failed, so "
-                f"its {len(c.files)} file(s) were reviewed by models.reviewer: {c.error}",
-            ]
-    return lines
+            continue
+        names = [str(f["filename"]) for f in c.files if str(f["filename"]) not in left_out]
+        if not names:
+            continue
+        reviewed += len(names)
+        level = c.fallback_for or c.level
+        how = c.model.model + (f" · {c.effort} effort" if c.effort else "")
+        if c.fallback_for and c.fallback_for in failed:
+            how = f"~~{failed[c.fallback_for].model.model}~~ → {c.model.model} · stand-in"
+        rows.append(f"| {_DEPTH[level]} | {_file_list(names, shown)} | {how} |")
+    reasons: dict[str, list[str]] = {}
+    for name, reason in skipped:
+        reasons.setdefault(reason, []).append(name)
+    for reason, names in reasons.items():
+        rows.append(f"| ⏭️ **Skipped** | {_file_list(names, shown)} | {reason} |")
+    title = f"What marginal looked at · {reviewed} of {total} files"
+    if skipped:
+        title += f" · {len(skipped)} skipped"
+    unexpected = bool(failed) or any(r == NO_DIFF_REASON for _, r in skipped)
+    # A failed model's note goes above the table, with the summary's other notes.
+    lines = []
+    for level, c in failed.items():
+        stand_in = next((s for s in calls if s.fallback_for == level), None)
+        by = f"{stand_in.model.model} reviewed" if stand_in else "marginal skipped"
+        lines += alert(
+            "NOTE",
+            f"{_DEPTH[level].split(' ', 1)[1].strip('*')}'s model failed",
+            f"{c.model.model} failed ({plain_reason(c.error)}), so {by} those files instead.",
+        )
+    return [
+        *lines,
+        "",
+        "<details open>" if unexpected else "<details>",
+        f"<summary>{title}</summary>",
+        "",
+        "| | Files | How |",
+        "|---|---|---|",
+        *rows,
+        "",
+        "</details>",
+    ]
 
 
-_ICON = {DEEP: "🔴", STANDARD: "🟡", LIGHT: "🟢"}
+# What a provider's error says, as one plain reason; the raw error stays in the CI log.
+# A status code only as a whole word: "214291 tokens" isn't a 429.
+_REASONS = [
+    (r"credit balance is too low|insufficient_quota", "out of API credit"),
+    (r"not_found|\b404\b", "no such model: check its name in `.marginal/config.yaml`"),
+    (r"rate_limit|\b429\b", "rate limited"),
+    (r"authentication|invalid x-api-key|\b401\b", "the API key was rejected"),
+    (r"overloaded|\b529\b", "the provider is overloaded"),
+    (r"no answer within", "no answer in time"),
+]
+
+
+def plain_reason(error: str) -> str:
+    """One plain reason for a provider's `error`, or the error without its request id."""
+    message = error.split(" (request_id")[0]
+    for pattern, reason in _REASONS:
+        if re.search(pattern, message, re.IGNORECASE):
+            return reason
+    return message
+
+
+def _file_list(names: list[str], shown: int) -> str:
+    """The first `shown` names, then how many more."""
+    listed = " · ".join(f"`{n}`" for n in names[:shown])
+    return listed + (f" and {len(names) - shown} more" if len(names) > shown else "")
+
+
+# What each depth is called in the summary.
+_DEPTH = {DEEP: "🔬 **Close look**", STANDARD: "🔍 **Standard**", LIGHT: "👀 **Quick look**"}

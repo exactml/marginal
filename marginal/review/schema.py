@@ -83,6 +83,8 @@ class Finding(BaseModel):
     file: str
     line: int | None = None
     severity: Severity
+    # A few words naming the problem, for the summary's findings table.
+    title: str = ""
     message: str
     # The concrete input, state or call path that makes it go wrong.
     trigger: str = ""
@@ -104,6 +106,8 @@ class Finding(BaseModel):
     _reviewed_before: bool = PrivateAttr(default=False)
     # Set by marginal to the `LevelCall.key()` of the call that found it.
     _by: str | None = PrivateAttr(default=None)
+    # Set on one a registry lookup found, not the model.
+    _dependency: bool = PrivateAttr(default=False)
 
     @property
     def checks(self) -> Checks | None:
@@ -116,6 +120,10 @@ class Finding(BaseModel):
     @property
     def by(self) -> str | None:
         return self._by
+
+    @property
+    def dependency(self) -> bool:
+        return self._dependency
 
     @field_validator("message")
     @classmethod

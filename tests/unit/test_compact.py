@@ -592,7 +592,8 @@ def test_comment_adds_the_re_check_to_the_newest_summarys_cost(client, provider)
     # Not a review: the count that limits reviews stays.
     assert calls_in(body) == 2
     assert usage_in(body)["anthropic:claude-sonnet-5:low"]["calls"] == 1
-    assert "1 later re-check (marginal compact): " in body
+    # The re-check counts toward the whole PR's cost line.
+    assert "for the whole PR" in body
 
 
 def test_without_comment_or_tokens_no_cost_is_recorded(client, provider):

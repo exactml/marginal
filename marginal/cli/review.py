@@ -8,6 +8,7 @@ import os
 import sys
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Literal, get_args
 
 from marginal.cli.compact import (
@@ -86,9 +87,13 @@ from marginal.review.prompt import (
 )
 from marginal.review.redact import redact_patches, redacted_filenames
 from marginal.review.render import (
+    BUDGET_HEADING,
     INCOMPLETE_COVERAGE,
     NO_DIFF,
-    NO_REVIEWER_NOTICE,
+    NO_DIFF_REASON,
+    NO_REVIEWER_HEADING,
+    NO_REVIEWER_LINES,
+    PARTIAL_MARKER,
     anchorable,
     budget_warning_lines,
     build_inline_comments,
@@ -96,22 +101,27 @@ from marginal.review.render import (
     calls_marker,
     comment_body,
     config_change_lines,
-    coverage_warning_lines,
     finding_lines,
-    header_lines,
-    ignored_lines,
+    findings_table,
+    footer_lines,
     is_ignored,
     is_review_summary,
+    partial_coverage_lines,
+    read_sentence,
     redaction_warning_lines,
     review_limit_marker,
     review_limit_notice,
     severity_labels,
+    skipped_files,
     stale_severity_labels,
-    verdict_line,
+    summary_badge,
+    summary_heading,
+    verdict_text,
+    why_lines,
     with_calls_marker,
 )
 from marginal.review.replies import RESOLVED_MARKER, ReplyThread, maintainer_replies
-from marginal.review.routing import STANDARD, LevelCall, level_calls, level_lines
+from marginal.review.routing import STANDARD, LevelCall, coverage_lines, level_calls
 from marginal.review.schema import FindingsResponse, Knowledge, Severity
 from marginal.review.verdict import (
     OpenFinding,
@@ -408,10 +418,11 @@ def run_review(
     filenames = [str(file["filename"]) for file in files]
     ignore_paths = config.review.ignore_paths
     reviewed_files = [f for f in files if not is_ignored(str(f["filename"]), ignore_paths)]
-    coverage_lines: list[str] = []
-    if reviewer_model is not None:
-        coverage_lines = ignored_lines(len(files) - len(reviewed_files))
-        coverage_lines += coverage_warning_lines(pull_request, files, ignore_paths)
+    skipped = skipped_files(files, ignore_paths) if reviewer_model is not None else []
+    partial_lines = partial_coverage_lines(pull_request, files) if reviewer_model else []
+    if any(reason == NO_DIFF_REASON for _, reason in skipped) and not partial_lines:
+        # A file with no diff wasn't reviewed: a later push mustn't skip its review.
+        partial_lines = [PARTIAL_MARKER]
 
     try:
         findings, dropped, redacted_files, over_budget, knowledge, reviewed_hash, calls_by_level = (
@@ -448,26 +459,46 @@ def run_review(
         # without hiding what each review finds.
         for finding in on_reviewed_code(findings, changed_since, Severity(min_severity)):
             finding._reviewed_before = True
-    levels = config.review.levels
-    routed = bool(calls_by_level) and over_budget is None and (levels.light or levels.deep)
     # Without a model call nothing was reviewed, so there's no verdict to give.
     reviewed = reviewer_model is not None and bool(reviewed_files) and over_budget is None
-    warning_lines = (
-        (["", NO_REVIEWER_NOTICE] if reviewer_model is None else [])
+    fail_on = Severity(config.review.fail_on) if config.review.fail_on else None
+    if reviewer_model is None:
+        heading = NO_REVIEWER_HEADING
+    elif over_budget is not None:
+        heading = BUDGET_HEADING
+    elif not files:
+        heading = "⏭️ Nothing to review: no files changed"
+    elif len(skipped) == len(files):
+        heading = "⏭️ Nothing to review: every changed file was skipped"
+    else:
+        heading = None  # the verdict, once marginal knows which findings are new
+    notes = (
+        (NO_REVIEWER_LINES if reviewer_model is None else [])
         + config_change_lines(filenames, base_sha)
         + budget_warning_lines(over_budget)
         + redaction_warning_lines(redacted_files)
-        + coverage_lines
-        + (level_lines(calls_by_level) if routed else [])
+        + partial_lines
+    )
+    # What the PR changed, not what GitHub returned: it stops at 3000 files.
+    changed = pull_request.get("changed_files")
+    total = max(changed, len(files)) if isinstance(changed, int) else len(files)
+    summary = _Summary(
+        heading=heading,
+        fail_on=fail_on,
+        notes=notes,
+        coverage=coverage_lines(calls_by_level, skipped, total) if over_budget is None else [],
+        read=(len(files) - len(skipped), total),
     )
     if output_format == "text":
         print(
             "\n".join(
-                header_lines(
-                    pr_number, pull_request, filenames, verdict_line(findings) if reviewed else None
-                )
-                + warning_lines
+                [summary_heading(heading or verdict_text(findings, fail_on))]
+                # With no PR, nothing else names what was compared.
+                + (_compared_line(pull_request, filenames) if pr_number is None else [])
                 + [line for f in findings for line in finding_lines(f)]
+                # Hidden markers are for GitHub, not the terminal.
+                + [line for line in notes if not line.startswith("<!--")]
+                + summary.coverage
             )
         )
 
@@ -505,14 +536,12 @@ def run_review(
                 client,
                 pr_number,
                 pull_request,
-                filenames,
                 findings,
-                warning_lines,
+                summary,
                 review_comments,
                 patches,
                 summaries=summaries,
                 calls=calls + 1 if reviewed else None,
-                reviewed=reviewed,
                 over_budget=over_budget is not None,
                 knowledge=knowledge,
                 prompt_hash=reviewed_hash,
@@ -825,19 +854,38 @@ def _review_files(
     )
 
 
+def _compared_line(pull_request: dict[str, object], filenames: list[str]) -> list[str]:
+    """`repo base...head · N files changed`, for a review of two commits."""
+    repo = pull_request["base"]["repo"]["full_name"]
+    base, head = str(pull_request["base"]["sha"])[:7], str(pull_request["head"]["sha"])[:7]
+    noun = "file" if len(filenames) == 1 else "files"
+    return ["", f"**{repo} {base}...{head}** · {len(filenames)} {noun} changed"]
+
+
+@dataclass(frozen=True)
+class _Summary:
+    """What the posted summary says besides its findings."""
+
+    # Set when nothing was reviewed; otherwise the heading is the verdict.
+    heading: str | None
+    fail_on: Severity | None
+    notes: list[str]
+    coverage: list[str]
+    # Files the model read, of all the PR changed.
+    read: tuple[int, int]
+
+
 def _post_review(
     client: GitHubClient,
     pr_number: int,
     pull_request: dict[str, object],
-    filenames: list[str],
     findings: list[Finding],
-    warning_lines: list[str],
+    summary: _Summary,
     review_comments: list[dict[str, object]],
     patches: dict[str, str | None],
     *,
     summaries: list[dict[str, object]],
     calls: int | None,
-    reviewed: bool,
     over_budget: bool,
     knowledge: list[Knowledge] | None = None,
     prompt_hash: str | None = None,
@@ -923,20 +971,37 @@ def _post_review(
                 this_run and this_run | {"posted": False},
             )
         return False, already_reviewed, in_body
-    verdict = verdict_line(new_findings, already_posted=len(findings) - len(new_findings))
+    already_posted = len(findings) - len(new_findings)
+    # Over everything found: one flagged on an earlier push still blocks.
+    heading = summary.heading or verdict_text(
+        findings, summary.fail_on, already_posted=already_posted
+    )
+    # One GitHub took no comment for: its full text goes in the summary.
+    unattached = [f for f in new_findings if id(f) not in posted_inline]
     body = "\n".join(
-        header_lines(pr_number, pull_request, filenames, verdict if reviewed else None)
-        + warning_lines
+        # Findings first; notes, then what was read, below them.
+        [summary_heading(heading)]
+        + findings_table(new_findings, pull_request, posted_inline, on_file)
+        # A set heading (nothing reviewed, every file skipped) already says what was read.
+        + (read_sentence(*summary.read) if not (findings or summary.heading) else [])
         + [
             line
-            for f in new_findings
-            if not anchorable(f, patches) and id(f) not in on_file
+            for f in unattached
             for line in [
-                *finding_lines(f),
+                "",
+                f"<details><summary>{summary_badge(f)}: full finding</summary>",
+                # The summary line is its badge; inside, the message and why.
+                "",
+                f.message,
+                *why_lines(f),
+                "",
                 fingerprint_marker(fingerprint_of(f, patches)),
                 *([by_marker(f.by)] if f.by else []),
+                "</details>",
             ]
         ]
+        + summary.notes
+        + summary.coverage
         # Hidden: the knowledge proposal a merged PR posts reads it back.
         + ([knowledge_marker(knowledge)] if knowledge else [])
         # Hidden: the next push compares its prompt with this one.
@@ -945,7 +1010,13 @@ def _post_review(
     )
     if calls:
         body = with_body_marker(body, in_body)
-    body = "\n".join([body, *cost_block(cost_so_far or {}, [this_run] if this_run else [])])
+    body = "\n".join(
+        [
+            body,
+            *cost_block(cost_so_far or {}, [this_run] if this_run else []),
+            *footer_lines(pull_request),
+        ]
+    )
     client.create_review(
         pr_number,
         body,
@@ -1117,7 +1188,9 @@ def _changed_since_last_review(
 def _partial(body: object) -> bool:
     """Whether a summary says its review left part of the diff out."""
     text = str(body or "")
-    return INCOMPLETE_COVERAGE in text or NO_DIFF in text
+    # The wording is how summaries before 0.7.0 said so.
+    # On its own line: a finding's text folded into the summary can quote the marker.
+    return PARTIAL_MARKER in text.splitlines() or INCOMPLETE_COVERAGE in text or NO_DIFF in text
 
 
 def _only_matching(changed: list[dict[str, object]], patterns: list[str]) -> bool:
