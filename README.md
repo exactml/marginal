@@ -254,7 +254,7 @@ marginal doctor --repo owner/name
 
 It exits 0 when every check passes and 1 when any fails, so it also works as a CI step.
 
-On GitHub Enterprise Server, marginal calls the API in `GITHUB_API_URL` (`https://<host>/api/v3`) and `marginal ui` links to `GITHUB_SERVER_URL` (`https://<host>`). GitHub Actions sets both; export them yourself to run marginal elsewhere.
+On GitHub Enterprise Server, marginal calls the API in `GITHUB_API_URL` (`https://<host>/api/v3`) and `marginal ui` links to `GITHUB_SERVER_URL` (`https://<host>`). GitHub Actions sets both; export them yourself to run marginal elsewhere. Every GitHub request goes to that host, so on GHES marginal skips the upstream release notes it would otherwise read from github.com for bumped dependencies.
 
 _marginal is under active, in-the-open development. Jump into [Issues](https://github.com/exactml/marginal/issues) to help build it._
 

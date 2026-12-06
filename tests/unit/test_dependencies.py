@@ -828,11 +828,8 @@ def test_releases_drop_entries_that_arent_objects(monkeypatch):
     assert deps._releases("a/b") == [{"tag_name": "v1"}]
 
 
-@pytest.mark.parametrize(
-    ("api_url", "sent"),
-    [(None, True), ("https://api.github.com", True), ("https://ghe.acme.com/api/v3", False)],
-)
-def test_the_github_token_goes_only_to_github_com(monkeypatch, api_url, sent):
+@pytest.mark.parametrize("api_url", [None, "https://api.github.com"])
+def test_the_github_token_goes_to_github_com(monkeypatch, api_url):
     seen = {}
     monkeypatch.setenv("GITHUB_TOKEN", "t0ken")
     if api_url:
@@ -843,7 +840,16 @@ def test_the_github_token_goes_only_to_github_com(monkeypatch, api_url, sent):
         requests, "get", lambda url, headers, **kw: seen.update(headers) or _Response(200, [])
     )
     deps._releases("a/b")
-    assert ("Authorization" in seen) is sent
+    assert "Authorization" in seen
+
+
+def test_release_notes_are_skipped_on_github_enterprise_server(monkeypatch):
+    calls = []
+    monkeypatch.setenv("GITHUB_TOKEN", "t0ken")
+    monkeypatch.setenv("GITHUB_API_URL", "https://ghe.acme.com/api/v3")
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: calls.append(a) or _Response(200, []))
+    assert deps._releases("a/b") == []
+    assert calls == []  # no request to github.com, or anywhere
 
 
 def test_a_lookalike_of_unknown_age_is_not_flagged():
