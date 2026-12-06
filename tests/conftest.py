@@ -24,3 +24,4 @@ def _github_com(monkeypatch):
     see the github.com defaults."""
     monkeypatch.delenv("GITHUB_API_URL", raising=False)
     monkeypatch.delenv("GITHUB_SERVER_URL", raising=False)
+    monkeypatch.delenv("GITHUB_GRAPHQL_URL", raising=False)

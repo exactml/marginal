@@ -522,10 +522,15 @@ class GitHubClient:
 
     def _graphql(self, query: str, variables: dict[str, object]) -> dict[str, object]:
         # GraphQL reports failures as HTTP 200 with an `errors` list.
-        # GitHub Enterprise Server serves it at /api/graphql, beside /api/v3.
-        url = self._base_url
-        if url.endswith("/api/v3"):
-            url = url.removesuffix("/v3")
+        # Actions sets GITHUB_GRAPHQL_URL, GHES included; outside Actions, GitHub
+        # Enterprise Server serves it at /api/graphql, beside /api/v3.
+        graphql = os.environ.get("GITHUB_GRAPHQL_URL")
+        if graphql:
+            url = graphql.rstrip("/").removesuffix("/graphql")
+        elif self._base_url.endswith("/api/v3"):
+            url = self._base_url.removesuffix("/v3")
+        else:
+            url = self._base_url
         result = self._request(
             "POST", "/graphql", json={"query": query, "variables": variables}, base_url=url
         )
