@@ -223,7 +223,9 @@ def coverage_lines(
         lines += alert(
             "NOTE",
             f"{_DEPTH[level].split(' ', 1)[1].strip('*')}'s model failed",
-            f"{c.model.model} returned an error ({c.error}), so {by} those files instead.",
+            # The reason, not the provider's request id and path: those stay in the CI log.
+            f"{c.model.model} returned an error ({c.error.split(' (request_id')[0]}), "
+            f"so {by} those files instead.",
         )
     return [
         *lines,

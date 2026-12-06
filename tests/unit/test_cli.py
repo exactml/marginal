@@ -5851,6 +5851,24 @@ def test_partial_coverage_warns_only_when_github_returned_fewer_files():
     assert PARTIAL_MARKER in rendered
 
 
+def test_a_failed_models_note_gives_the_reason_without_the_request_id():
+    from marginal.review.routing import LevelCall, coverage_lines
+
+    files = [{"filename": "a.py", "patch": "+x"}]
+    broken = ModelSpec(provider="anthropic", model="claude-haiku-0-0")
+    reviewer = ModelSpec(provider="anthropic", model="claude-haiku-5-5")
+    failed = LevelCall("deep", broken, "medium", files)
+    failed.error = "anthropic API error: 404 model: claude-haiku-0-0 (request_id: req_1, path: /v1)"
+    stand_in = LevelCall("standard", reviewer, None, files, fallback_for="deep")
+
+    lines = coverage_lines([failed, stand_in], [], 1)
+
+    note = "\n".join(lines[: lines.index("<details open>")])
+    assert "> **Close look's model failed**" in note
+    assert "(anthropic API error: 404 model: claude-haiku-0-0), so claude-haiku-5-5" in note
+    assert "request_id" not in note
+
+
 def test_the_footer_links_the_reviewed_commit_and_how_marginal_reviews():
     pull_request = {
         "head": {"sha": "f6bbd55fefc17e63e6c5ed1b57794982aea8ee56"},
