@@ -337,7 +337,7 @@ review:
 
 context:
   code_graph: true   # show the model callers outside the diff (Python)
-  scip_index: index.scip  # when this file exists, read callers from it instead (any language with a SCIP indexer; needs marginal-review[scip])
+  scip_index: index.scip  # when this file exists, read callers from it for the files it covers (any language with a SCIP indexer; needs marginal-review[scip])
 
 proposals:
   enabled: false     # on: a merged PR posts the knowledge it proposes (see marginal propose)
