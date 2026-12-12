@@ -13,9 +13,9 @@ __all__ = ["read_scip_index"]
 _DEFINITION_ROLE = 1
 
 
-def read_scip_index(index: Path, repo_root: Path) -> SymbolGraph:
+def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]]:
     """The functions and methods an indexer found, and every reference to
-    each from elsewhere in the repo.
+    each from elsewhere in the repo, plus the files the index covers.
 
     `index` is a SCIP index built by the user's own workflow (marginal never
     runs an indexer); its document paths are taken as relative to
@@ -69,7 +69,8 @@ def read_scip_index(index: Path, repo_root: Path) -> SymbolGraph:
                 )
 
     by_name = {d.qualified_name: d for d in definitions.values()}
-    return SymbolGraph(definitions=by_name, callers=dict(callers))
+    files = {document.relative_path for document in parsed.documents}
+    return SymbolGraph(definitions=by_name, callers=dict(callers)), files
 
 
 def _is_callable(occurrence) -> bool:

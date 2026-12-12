@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from marginal.context import graph_and_context
+from marginal.graph import build_graph
 from marginal.graph.errors import UnreadableIndexError
 from marginal.graph.indexes.scip import read_scip_index
 
@@ -14,7 +15,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "scip"
 
 def _callers(language):
     root = FIXTURES / language
-    graph = read_scip_index(root / "index.scip", root)
+    graph, _ = read_scip_index(root / "index.scip", root)
     return graph, {
         name: [(site.file, site.line) for site in sites] for name, sites in graph.callers.items()
     }
@@ -118,6 +119,7 @@ def test_without_an_index_the_built_in_graph_is_used(tmp_path, capsys):
 
 def test_an_index_in_the_repo_root_is_read(tmp_path):
     shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     files = [{"filename": "shop/order.py", "patch": "@@ -13,2 +13,2 @@\n def save(self):\n-x\n+y"}]
 
     assert _context(tmp_path, files) == [("shop.order/Order#save", [("shop/checkout.py", 6)])]
@@ -138,3 +140,23 @@ def test_without_protobuf_the_index_falls_back_with_a_warning(tmp_path, capsys, 
 
     assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
     assert "marginal-review[scip]" in capsys.readouterr().err
+
+
+def test_files_the_index_misses_come_from_source(tmp_path):
+    """`shop/late.py` was added after the index was built: its definition and
+    its calls come from the Python builder, and its call into an indexed
+    file lands under the index's name for that definition."""
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "shop" / "late.py").write_text(
+        "from shop.order import calc_total\n\n\ndef late(order):\n"
+        "    return calc_total(order, 'EUR')\n\n\ndef later(order):\n    return late(order)\n"
+    )
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert ("shop/late.py", 5) in [(s.file, s.line) for s in graph.callers["shop.order/calc_total"]]
+    assert graph.definitions["shop.late.late"].file == "shop/late.py"
+    assert [(s.file, s.line) for s in graph.callers["shop.late.late"]] == [("shop/late.py", 9)]
+    # An indexed file's definitions come from the index only.
+    assert "shop.order.calc_total" not in graph.definitions
