@@ -61,7 +61,7 @@ proposals:
 models:
   reviewer:
     provider: openai
-    model: gpt-6-luna
+    model: gpt-6.1-terra
   scout:
     provider: openai
     model: gpt-6-luna
