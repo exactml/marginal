@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -40,29 +41,38 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
     if not parsed.documents:
         raise UnreadableIndexError(f"{index} has no documents")
 
+    hovers = {
+        info.symbol: info.documentation[0]
+        for document in parsed.documents
+        for info in document.symbols
+        if info.documentation
+    }
     definitions: dict[str, Definition] = {}
     names: set[str] = set()
     for document in parsed.documents:
         for occurrence in document.occurrences:
-            if occurrence.symbol_roles & _DEFINITION_ROLE and _is_callable(occurrence):
-                name = _qualified_name(occurrence.symbol)
-                if name in names and occurrence.symbol not in definitions:
+            symbol = occurrence.symbol
+            if occurrence.symbol_roles & _DEFINITION_ROLE and _is_callable(
+                symbol, hovers.get(symbol, "")
+            ):
+                name = _qualified_name(symbol)
+                if name in names and symbol not in definitions:
                     # Same path in two packages of a monorepo: keep the full symbol.
-                    name = occurrence.symbol
+                    name = symbol
                 names.add(name)
-                definitions[occurrence.symbol] = _definition(
-                    name, document.relative_path, occurrence
-                )
+                definitions[symbol] = _definition(name, document.relative_path, occurrence)
 
     callers: dict[str, list[CallSite]] = defaultdict(list)
     for document in parsed.documents:
-        import_lines = _import_lines(repo_root / document.relative_path, document.occurrences)
+        text = _source_lines(repo_root / document.relative_path)
+        import_lines = _import_lines(text, document.occurrences)
         for occurrence in document.occurrences:
             line = occurrence.range[0]
             if (
                 occurrence.symbol in definitions
                 and not occurrence.symbol_roles & _DEFINITION_ROLE
                 and line not in import_lines
+                and (not occurrence.symbol.endswith("#") or _constructs(text, occurrence.range))
             ):
                 callers[definitions[occurrence.symbol].qualified_name].append(
                     CallSite(file=document.relative_path, line=line + 1)
@@ -73,15 +83,47 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
     return SymbolGraph(definitions=by_name, callers=dict(callers)), files
 
 
-def _is_callable(occurrence) -> bool:
-    """A method descriptor (`name().`, or `name(+1).` for an overload), or a
-    term whose definition spans lines, such as `const f = () => {...}`."""
-    symbol = occurrence.symbol
+def _hover_code(hover: str) -> str:
+    """The first code line of a hover: `var f: (x: T) => U` from its fenced block."""
+    lines = [line for line in hover.splitlines() if line.strip() and not line.startswith("```")]
+    return lines[0].strip() if lines else ""
+
+
+# A variable whose type is a function: `var orderSize: (order: Order) => number`.
+_FUNCTION_VALUE = re.compile(r"^(?:var|let|const) [\w$]+: (?:<[^>]*>)?\(.*\) =>")
+
+
+def _is_callable(symbol: str, hover: str) -> bool:
+    """A function or method (`name().`, or `name(+1).` for an overload), a
+    class (its callers are the calls that construct it), or a variable whose
+    hover says it holds a function, such as `const f = () => {...}`."""
     if symbol.startswith("local "):
         return False
     if symbol.endswith(")."):
         return True
-    return symbol.endswith(".") and len(occurrence.enclosing_range) == 4
+    code = _hover_code(hover)
+    if symbol.endswith("#"):
+        return code.startswith("class ")
+    return symbol.endswith(".") and bool(_FUNCTION_VALUE.match(code))
+
+
+def _constructs(text: list[str], span) -> bool:
+    """Whether the class reference at `span` constructs it: `Order(...)` or
+    `new Order`, not a type annotation or `isinstance(x, Order)`.
+    shortcut: columns are taken as character offsets, true for ASCII
+    lines; a non-ASCII line before the name can shift them.
+    """
+    line, start, end = span[0], span[1], span[-1]
+    if line >= len(text) or len(span) != 3:
+        return False
+    return text[line][end:].lstrip().startswith("(") or text[line][:start].rstrip().endswith("new")
+
+
+def _source_lines(source: Path) -> list[str]:
+    try:
+        return source.read_text().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
 
 
 def _definition(name: str, file: str, occurrence) -> Definition:
@@ -100,9 +142,10 @@ def _definition(name: str, file: str, occurrence) -> Definition:
 def _qualified_name(symbol: str) -> str:
     """The symbol's descriptors without scheme and package:
     `scip-python python shop 0.1.0 \\`shop.order\\`/Order#save().` becomes
-    `shop.order/Order#save`."""
+    `shop.order/Order#save`, and a class `shop.order/Order#` becomes
+    `shop.order/Order`."""
     descriptors = symbol.split(" ", 4)[-1]
-    return descriptors.replace("`", "").removesuffix(".").removesuffix("()")
+    return descriptors.replace("`", "").removesuffix("#").removesuffix(".").removesuffix("()")
 
 
 def _is_module(symbol: str) -> bool:
@@ -110,38 +153,46 @@ def _is_module(symbol: str) -> bool:
     return symbol.endswith("/") or symbol.endswith("/__init__:")
 
 
-def _import_lines(source: Path, occurrences) -> set[int]:
-    """0-based lines of the import statements in one document.
+def _import_lines(text: list[str], occurrences) -> set[int]:
+    """0-based lines of the import statements in one document, given its
+    source `text`.
 
     Neither scip-python nor scip-typescript sets the `Import` role, but
     both emit a reference to the imported module on the import statement.
-    shortcut: a statement spanning lines is followed by its brackets in the
-    source text -- `from m import (` down to `)`, `} from "m"` up to the
-    `import {` line -- so a bracket inside a string there could cut it
-    short; replace with the parser from the tree-sitter fallback if it does.
+    A line that references a module counts only when it reads as an import
+    (`import`, `from`, `export ... from`, `require(`), so a call through a
+    module name (`shop.order.calc_total()`, `order.calcTotal()`) stays a
+    call. shortcut: a statement spanning lines is followed by its brackets
+    in the source text -- `from m import (` down to `)`, a closing `}` up to
+    its `{` -- so a bracket inside a string there could cut it short;
+    replace with the parser from the tree-sitter fallback if it does.
     """
     modules = {
         o.range[0]
         for o in occurrences
         if not o.symbol_roles & _DEFINITION_ROLE and _is_module(o.symbol)
     }
-    if not modules:
-        return set()
-    try:
-        text = source.read_text().splitlines()
-    except (OSError, UnicodeDecodeError):
-        return modules
-    lines = set(modules)
+    lines: set[int] = set()
     for anchor in modules:
         if anchor >= len(text):
             continue
         head = text[anchor].lstrip()
+        if not (
+            head.startswith(("import ", "from ", "}"))
+            or (head.startswith("export ") and " from " in head)
+            or "require(" in head
+        ):
+            continue
         first = last = anchor
         if head.startswith("}"):
-            while first > 0 and not text[first].lstrip().startswith(("import", "export")):
+            # Up to the line that opens the brace: `import {` or `const {`.
+            depth = 0
+            while first >= 0:
+                depth += text[first].count("}") - text[first].count("{")
+                if depth <= 0:
+                    break
                 first -= 1
-            if not text[first].lstrip().startswith(("import", "export")):
-                first = anchor  # `} = require("m")`: not an import statement
+            first = max(first, 0)
         elif head.startswith("from") and "(" in head and ")" not in head:
             while last + 1 < len(text) and ")" not in text[last]:
                 last += 1

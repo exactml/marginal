@@ -8,7 +8,7 @@ import pytest
 from marginal.context import graph_and_context
 from marginal.graph import build_graph
 from marginal.graph.errors import UnreadableIndexError
-from marginal.graph.indexes.scip import read_scip_index
+from marginal.graph.indexes.scip import _import_lines, _is_callable, read_scip_index
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scip"
 
@@ -28,10 +28,12 @@ def test_python_callers_resolve_aliases_and_same_named_methods():
         "shop.order/calc_total": [
             ("shop/checkout.py", 5),
             ("shop/legacy.py", 5),  # `ct(...)`, imported `as ct`
+            ("shop/modcall.py", 6),  # `shop.order.calc_total(...)` after `import shop.order`
             ("shop/report.py", 12),
             ("tests/check_order.py", 5),
         ],
         "shop.order/order_size": [("shop/report.py", 8)],  # `key=order_size`
+        "shop.order/Order": [("tests/check_order.py", 5)],  # `Order()`, not `order: Order`
         "shop.order/Order#save": [("shop/checkout.py", 6)],
         "shop.order/User#save": [("shop/admin.py", 5)],
     }
@@ -44,6 +46,7 @@ def test_typescript_callers_resolve_aliases_and_same_named_methods():
         "src/order.ts/calcTotal": [
             ("src/checkout.ts", 4),
             ("src/legacy.ts", 4),  # `ct(...)`, imported `as ct`
+            ("src/modcall.ts", 5),  # `order.calcTotal(...)` after `import * as order`
             ("src/report.ts", 16),
             ("test/order.test.ts", 5),
         ],
@@ -52,6 +55,7 @@ def test_typescript_callers_resolve_aliases_and_same_named_methods():
             ("src/report.ts", 8),
             ("src/report.ts", 12),  # `orders.map(orderSize)`
         ],
+        "src/order.ts/Order": [("test/order.test.ts", 4)],  # `new Order()`, not `o: Order`
         "src/order.ts/Order#save": [("src/checkout.ts", 5)],
         "src/order.ts/User#save": [("src/admin.ts", 4)],
         "test/order.test.ts/testCalcTotal": [("test/order.test.ts", 7)],
@@ -79,10 +83,33 @@ def test_definitions_span_their_body_including_an_arrow_function_const():
     save = graph.definitions["src/order.ts/User#save"]
     assert (size.file, size.line_start, size.line_end) == ("src/order.ts", 7, 9)
     assert (save.line_start, save.line_end) == (19, 21)
-    # Classes and fields aren't callables.
-    assert not {"src/order.ts/Order", "src/order.ts/User", "src/order.ts/Order#lines"} & set(
-        graph.definitions
-    )
+    # Classes are, for their constructor calls; fields and interfaces aren't.
+    assert {"src/order.ts/Order", "src/order.ts/User"} <= set(graph.definitions)
+    assert not {"src/order.ts/Order#lines", "src/order.ts/Line"} & set(graph.definitions)
+
+
+@pytest.mark.parametrize(
+    ("language", "name"), [("py", "shop.config/RATES"), ("ts", "src/config.ts/RATES")]
+)
+def test_a_multi_line_constant_is_not_a_callable(language, name):
+    graph, callers = _callers(language)
+
+    assert name not in graph.definitions
+    assert name not in callers
+
+
+@pytest.mark.parametrize(
+    ("hover", "callable_"),
+    [
+        ("```ts\nvar orderSize: (order: Order) => number\n```", True),
+        ("```ts\nconst pick: <T>(items: T[]) => T\n```", True),
+        ("```ts\nvar RATES: { EUR: number; USD: number; }\n```", False),
+        ("```ts\nvar handlers: { onSave: () => void; }\n```", False),
+    ],
+)
+def test_a_variable_is_callable_only_when_its_hover_type_is_a_function(hover, callable_):
+    """Whatever span the indexer gives its definition."""
+    assert _is_callable("scip-typescript npm fx 1.0.0 src/`a.ts`/x.", hover) is callable_
 
 
 @pytest.mark.parametrize("content", [b"not a scip index", b""])
@@ -122,7 +149,11 @@ def test_an_index_in_the_repo_root_is_read(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     files = [{"filename": "shop/order.py", "patch": "@@ -13,2 +13,2 @@\n def save(self):\n-x\n+y"}]
 
-    assert _context(tmp_path, files) == [("shop.order/Order#save", [("shop/checkout.py", 6)])]
+    # The edit is inside `Order` too, whose callers are the calls that construct it.
+    assert _context(tmp_path, files) == [
+        ("shop.order/Order", [("tests/check_order.py", 5)]),
+        ("shop.order/Order#save", [("shop/checkout.py", 6)]),
+    ]
 
 
 def test_a_corrupt_index_falls_back_with_a_warning(tmp_path, capsys):
@@ -160,3 +191,29 @@ def test_files_the_index_misses_come_from_source(tmp_path):
     assert [(s.file, s.line) for s in graph.callers["shop.late.late"]] == [("shop/late.py", 9)]
     # An indexed file's definitions come from the index only.
     assert "shop.order.calc_total" not in graph.definitions
+
+
+class _Occurrence:
+    def __init__(self, line, symbol):
+        self.range = [line, 0, 1]
+        self.symbol = symbol
+        self.symbol_roles = 0
+
+
+def test_a_require_destructure_marks_only_its_own_lines():
+    """The walk up from `} = require(...)` stops at its `const {`, not at the
+    first `import` above it, so the call in between stays a caller."""
+    text = [
+        'import { Order } from "./order";',
+        "export function total() {",
+        "  return calcTotal();",
+        "}",
+        "const {",
+        "  calcTotal,",
+        '} = require("./order");',
+    ]
+    module = "scip-typescript npm fx 1.0.0 src/`order.ts`/"
+
+    lines = _import_lines(text, [_Occurrence(0, module), _Occurrence(6, module)])
+
+    assert lines == {0, 4, 5, 6}
