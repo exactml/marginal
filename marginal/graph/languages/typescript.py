@@ -16,6 +16,10 @@ __all__ = ["build_typescript_graph"]
 # grammar because TSX reads a `<T>value` type assertion as a JSX tag.
 _TYPESCRIPT_SUFFIXES = (".ts", ".mts", ".cts")
 _TSX_SUFFIXES = (".tsx", ".js", ".jsx", ".mjs", ".cjs")
+# Written in TypeScript, so not compiled output; preferred when a name is ambiguous.
+_SOURCE_SUFFIXES = (*_TYPESCRIPT_SUFFIXES, ".tsx")
+# Declaration files only restate names defined elsewhere.
+_DECLARATION_SUFFIXES = (".d.ts", ".d.mts", ".d.cts")
 
 _FUNCTION_DECLARATIONS = {"function_declaration", "generator_function_declaration"}
 _CLASS_DECLARATIONS = {"class_declaration", "abstract_class_declaration"}
@@ -63,8 +67,10 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
     A call (`f()`, `obj.f()`, `new F()`) resolves by name the way Python's
     do, in order: a module-level definition with that name in the same file,
     otherwise the one definition across these files whose name matches
-    uniquely. A call that matches zero or several definitions is left
-    unresolved -- no type inference, no guessing.
+    uniquely, or the one in a TypeScript file when compiled `.js` output is
+    checked in next to it. A call that still matches zero or several
+    definitions is left unresolved -- no type inference, no guessing.
+    Declaration files (`.d.ts`) are skipped.
 
     tree-sitter recovers from syntax errors, so a file with one still
     contributes what parsed. A file that can't be read as UTF-8 is listed
@@ -106,6 +112,9 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
                 line_start=raw.line_start,
                 line_end=raw.line_end,
             )
+            # A getter/setter pair shares a name: keep the first, so it isn't ambiguous.
+            if raw.qualified_name in by_qualified:
+                continue
             by_qualified[raw.qualified_name] = definition
             by_simple[raw.simple_name].append(definition)
 
@@ -114,6 +123,8 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
         target = by_qualified.get(f"{call.file}:{call.name}")
         if target is None:
             candidates = by_simple.get(call.name, [])
+            if len(candidates) > 1:
+                candidates = [c for c in candidates if c.file.endswith(_SOURCE_SUFFIXES)]
             target = candidates[0] if len(candidates) == 1 else None
         if target is not None:
             callers[target.qualified_name].append(CallSite(file=call.file, line=call.line))
@@ -131,7 +142,11 @@ def _list_files(root: Path) -> list[str]:
         check=True,
         text=True,
     )
-    return [path for path in result.stdout.split("\0") if path]
+    return [
+        path
+        for path in result.stdout.split("\0")
+        if path and not path.endswith(_DECLARATION_SUFFIXES)
+    ]
 
 
 def _parsers():

@@ -152,6 +152,32 @@ def test_leaves_a_globally_ambiguous_call_unresolved(repo):
     assert graph.callers == {}
 
 
+def test_prefers_the_typescript_source_over_checked_in_compiled_output(repo):
+    _write(repo, "src/order.ts", "export function calcTotal() {}\n")
+    _write(repo, "lib/order.js", "function calcTotal() {}\nexports.calcTotal = calcTotal;\n")
+    _write(repo, "src/order.d.ts", "export declare function calcTotal(): void;\n")
+    _write(repo, "src/cart.ts", "calcTotal();\n")
+
+    graph = build_typescript_graph(repo)
+
+    assert "src/order.d.ts:calcTotal" not in graph.definitions
+    assert _callers(graph, "src/order.ts:calcTotal") == [("src/cart.ts", 1)]
+
+
+def test_a_getter_setter_pair_is_one_definition_not_an_ambiguous_name(repo):
+    _write(
+        repo,
+        "src/a.ts",
+        "export class Cart {\n  get total() { return 1; }\n  set total(v) {}\n  checkout() {}\n}\n",
+    )
+    _write(repo, "src/b.ts", "function f(c: Cart) {\n  c.checkout();\n}\n")
+
+    graph = build_typescript_graph(repo)
+
+    assert graph.definitions["src/a.ts:Cart.total"].line_start == 2
+    assert _callers(graph, "src/a.ts:Cart.checkout") == [("src/b.ts", 2)]
+
+
 def test_indexes_tsx_and_javascript_files(repo):
     _write(repo, "src/math.js", "export const add = (a, b) => a + b;\n")
     _write(repo, "src/legacy.cjs", "function sum(xs) { return xs.reduce(add, 0); }\n")
