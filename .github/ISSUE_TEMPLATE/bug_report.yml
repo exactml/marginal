@@ -1,6 +1,6 @@
 name: Bug report
 description: marginal did something wrong or crashed
-labels: [bug]
+labels: [bug, needs triage]
 body:
   - type: input
     id: version
