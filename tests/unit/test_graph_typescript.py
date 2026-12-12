@@ -5,10 +5,10 @@ import pytest
 from marginal.graph import (
     build_fallback_graph,
     build_symbol_graph,
-    build_tree_sitter_graph,
+    build_typescript_graph,
     find_out_of_diff_callers,
-    treesitter,
 )
+from marginal.graph.languages import typescript
 
 pytest.importorskip("tree_sitter_typescript")
 
@@ -80,7 +80,7 @@ def test_indexes_functions_classes_methods_and_function_valued_consts(repo):
         "const limit = 3;\n",
     )
 
-    graph = build_tree_sitter_graph(repo)
+    graph = build_typescript_graph(repo)
 
     assert set(graph.definitions) == {
         "src/a.ts:add",
@@ -99,7 +99,7 @@ def test_resolves_a_method_call_by_its_property_name(repo):
     _write(repo, "src/a.ts", "export class Cart {\n  checkout() {}\n}\n")
     _write(repo, "src/b.ts", "export function pay(cart: Cart) {\n  cart.checkout();\n}\n")
 
-    graph = build_tree_sitter_graph(repo)
+    graph = build_typescript_graph(repo)
 
     assert _callers(graph, "src/a.ts:Cart.checkout") == [("src/b.ts", 2)]
 
@@ -116,7 +116,7 @@ def test_skips_functions_nested_inside_a_function_but_counts_their_calls(repo):
         "}\n",
     )
 
-    graph = build_tree_sitter_graph(repo)
+    graph = build_typescript_graph(repo)
 
     assert set(graph.definitions) == {"src/a.ts:helper", "src/b.ts:outer"}
     assert _callers(graph, "src/a.ts:helper") == [("src/b.ts", 2)]
@@ -126,7 +126,7 @@ def test_prefers_the_same_file_definition_when_names_collide(repo):
     _write(repo, "src/a.ts", "export function format() {}\n")
     _write(repo, "src/b.ts", "function format() {}\nexport const show = () => format();\n")
 
-    graph = build_tree_sitter_graph(repo)
+    graph = build_typescript_graph(repo)
 
     assert _callers(graph, "src/b.ts:format") == [("src/b.ts", 2)]
     assert _callers(graph, "src/a.ts:format") == []
@@ -137,7 +137,7 @@ def test_leaves_a_globally_ambiguous_call_unresolved(repo):
     _write(repo, "src/b.ts", "export function format() {}\n")
     _write(repo, "src/c.ts", "export const show = () => format();\n")
 
-    graph = build_tree_sitter_graph(repo)
+    graph = build_typescript_graph(repo)
 
     assert graph.callers == {}
 
@@ -152,7 +152,7 @@ def test_indexes_tsx_and_javascript_files(repo):
     )
     _write(repo, "src/cast.ts", "export const n = () => add(<number>value, 1);\n")
 
-    graph = build_tree_sitter_graph(repo)
+    graph = build_typescript_graph(repo)
 
     assert set(graph.definitions) == {
         "src/math.js:add",
@@ -166,7 +166,7 @@ def test_indexes_tsx_and_javascript_files(repo):
 def test_a_file_with_a_syntax_error_still_contributes_what_parsed(repo):
     _write(repo, "src/a.ts", "export function helper() {}\nconst broken = ;\n")
 
-    graph = build_tree_sitter_graph(repo)
+    graph = build_typescript_graph(repo)
 
     assert "src/a.ts:helper" in graph.definitions
     assert graph.unparsed_files == []
@@ -175,7 +175,7 @@ def test_a_file_with_a_syntax_error_still_contributes_what_parsed(repo):
 def test_lists_a_non_utf8_file_as_unparsed(repo):
     (repo / "a.ts").write_bytes(b"export const s = '\xff';\n")
 
-    graph = build_tree_sitter_graph(repo)
+    graph = build_typescript_graph(repo)
 
     assert graph.unparsed_files == ["a.ts"]
 
@@ -199,7 +199,7 @@ def test_skips_typescript_without_the_ts_extra(repo, monkeypatch, capsys):
     def missing():
         raise ImportError("No module named 'tree_sitter'")
 
-    monkeypatch.setattr(treesitter, "_parsers", missing)
+    monkeypatch.setattr(typescript, "_parsers", missing)
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
     _write(repo, "src/a.ts", "export function helper() {}\n")
 
@@ -213,7 +213,7 @@ def test_no_note_without_the_ts_extra_when_there_are_no_typescript_files(repo, m
     def missing():
         raise ImportError("No module named 'tree_sitter'")
 
-    monkeypatch.setattr(treesitter, "_parsers", missing)
+    monkeypatch.setattr(typescript, "_parsers", missing)
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
 
     build_fallback_graph(repo)

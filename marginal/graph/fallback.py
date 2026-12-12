@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from marginal.graph.languages.python import build_symbol_graph
+from marginal.graph.languages.typescript import build_typescript_graph
 from marginal.graph.schema import SymbolGraph
-from marginal.graph.treesitter import build_tree_sitter_graph
 
 __all__ = ["build_fallback_graph"]
 
@@ -18,7 +18,7 @@ def build_fallback_graph(repo_root: Path | str) -> SymbolGraph:
     files, so the merge is a plain union.
     """
     python = build_symbol_graph(repo_root)
-    typescript = build_tree_sitter_graph(repo_root)
+    typescript = build_typescript_graph(repo_root)
     return SymbolGraph(
         definitions={**python.definitions, **typescript.definitions},
         callers={**python.callers, **typescript.callers},

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from marginal.graph.schema import CallSite, Definition, SymbolGraph
 
-__all__ = ["build_tree_sitter_graph"]
+__all__ = ["build_typescript_graph"]
 
 # The TSX grammar also parses plain JavaScript and JSX; `.ts` keeps its own
 # grammar because TSX reads a `<T>value` type assertion as a JSX tag.
@@ -45,7 +45,7 @@ class _RawCall:
     name: str
 
 
-def build_tree_sitter_graph(repo_root: Path | str) -> SymbolGraph:
+def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
     """Parse every TypeScript/JavaScript file under `repo_root` into a `SymbolGraph`.
 
     The file list comes from `git ls-files`, as for Python: `.ts`, `.tsx`,
