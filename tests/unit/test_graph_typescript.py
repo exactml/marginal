@@ -3,6 +3,7 @@ import subprocess
 import pytest
 
 from marginal.graph import (
+    build,
     build_graph,
     build_symbol_graph,
     build_typescript_graph,
@@ -219,3 +220,17 @@ def test_no_note_without_the_ts_extra_when_there_are_no_typescript_files(repo, m
     build_graph(repo)
 
     assert capsys.readouterr().err == ""
+
+
+def test_a_typescript_crash_keeps_the_python_graph(repo, monkeypatch, capsys):
+    def crash(_repo_root):
+        raise RuntimeError("parser blew up")
+
+    monkeypatch.setattr(build, "build_typescript_graph", crash)
+    _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
+    _write(repo, "src/a.ts", "export function helper() {}\n")
+
+    graph = build_graph(repo)
+
+    assert set(graph.definitions) == {"pkg.a.helper"}
+    assert "parser blew up" in capsys.readouterr().err
