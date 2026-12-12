@@ -3,7 +3,7 @@ import subprocess
 import pytest
 
 from marginal.graph import (
-    build_fallback_graph,
+    build_graph,
     build_symbol_graph,
     build_typescript_graph,
     find_out_of_diff_callers,
@@ -46,7 +46,7 @@ def test_a_changed_signature_surfaces_its_untouched_caller_in_another_file(repo)
         "  return calcTotal(order);\n"
         "}\n",
     )
-    graph = build_fallback_graph(repo)
+    graph = build_graph(repo)
 
     files = [
         {
@@ -185,7 +185,7 @@ def test_python_files_get_the_same_graph_as_build_symbol_graph(repo):
     _write(repo, "pkg/b.py", "def use():\n    return helper()\n")
     _write(repo, "src/a.ts", "export function helper() {}\n")
 
-    graph = build_fallback_graph(repo)
+    graph = build_graph(repo)
     python = build_symbol_graph(repo)
 
     assert {k: v for k, v in graph.definitions.items() if k.startswith("pkg.")} == (
@@ -203,7 +203,7 @@ def test_skips_typescript_without_the_ts_extra(repo, monkeypatch, capsys):
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
     _write(repo, "src/a.ts", "export function helper() {}\n")
 
-    graph = build_fallback_graph(repo)
+    graph = build_graph(repo)
 
     assert set(graph.definitions) == {"pkg.a.helper"}
     assert capsys.readouterr().err.count("marginal-review[ts]") == 1
@@ -216,6 +216,6 @@ def test_no_note_without_the_ts_extra_when_there_are_no_typescript_files(repo, m
     monkeypatch.setattr(typescript, "_parsers", missing)
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
 
-    build_fallback_graph(repo)
+    build_graph(repo)
 
     assert capsys.readouterr().err == ""
