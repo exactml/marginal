@@ -24,6 +24,9 @@ _DECLARATION_SUFFIXES = (".d.ts", ".d.mts", ".d.cts")
 _SKIPPED_SUFFIXES = (*_DECLARATION_SUFFIXES, ".min.js")
 _MAX_FILE_BYTES = 1_000_000
 
+# A JSX element renders a component, so `<Button />` counts as a call to `Button`.
+_JSX_NODES = {"jsx_self_closing_element", "jsx_opening_element"}
+_CALL_NODES = {"call_expression", "new_expression", *_JSX_NODES}
 _FUNCTION_DECLARATIONS = {"function_declaration", "generator_function_declaration"}
 _CLASS_DECLARATIONS = {"class_declaration", "abstract_class_declaration"}
 _FUNCTION_VALUES = {"arrow_function", "function_expression", "generator_function"}
@@ -193,7 +196,7 @@ def _collect(root_node, file: str) -> tuple[list[_RawDefinition], list[_RawCall]
                     child_scope = (*scope, name)
             elif kind == "class":
                 child_scope = (*scope, _class_expression_name(node))
-        if kind in ("call_expression", "new_expression"):
+        if kind in _CALL_NODES:
             name = _call_name(node)
             if name is not None:
                 calls.append(_RawCall(file=file, line=node.start_point[0] + 1, name=name))
@@ -238,7 +241,13 @@ def _has_function_value(node) -> bool:
 
 
 def _call_name(node) -> str | None:
-    callee = node.child_by_field_name("function") or node.child_by_field_name("constructor")
+    if node.type in _JSX_NODES:
+        callee = node.child_by_field_name("name")
+        # A lowercase tag (`<div>`) is an HTML element, not a component.
+        if callee is not None and callee.type == "identifier" and callee.text[:1].islower():
+            return None
+    else:
+        callee = node.child_by_field_name("function") or node.child_by_field_name("constructor")
     if callee is not None and callee.type == "member_expression":
         callee = callee.child_by_field_name("property")
     return _text(callee)

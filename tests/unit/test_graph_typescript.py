@@ -206,6 +206,30 @@ def test_skips_minified_and_oversized_javascript(repo, monkeypatch):
     assert graph.unparsed_files == []
 
 
+def test_a_jsx_element_counts_as_a_call_to_its_component(repo):
+    _write(repo, "src/Button.tsx", "export function Button(props) {\n  return null;\n}\n")
+    _write(repo, "src/Panel.tsx", "export function Panel(props) {\n  return null;\n}\n")
+    _write(repo, "src/div.ts", "export function div() {}\n")
+    _write(
+        repo,
+        "src/App.tsx",
+        "export function App() {\n"
+        "  return (\n"
+        "    <div>\n"
+        '      <Button label="x" />\n'
+        "      <ui.Panel>hi</ui.Panel>\n"
+        "    </div>\n"
+        "  );\n"
+        "}\n",
+    )
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/Button.tsx:Button") == [("src/App.tsx", 4)]
+    assert _callers(graph, "src/Panel.tsx:Panel") == [("src/App.tsx", 5)]
+    assert _callers(graph, "src/div.ts:div") == []
+
+
 def test_indexes_tsx_and_javascript_files(repo):
     _write(repo, "src/math.js", "export const add = (a, b) => a + b;\n")
     _write(repo, "src/legacy.cjs", "function sum(xs) { return xs.reduce(add, 0); }\n")
