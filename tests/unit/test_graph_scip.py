@@ -270,3 +270,26 @@ def test_a_require_destructure_marks_only_its_own_lines():
     lines = _import_lines(text, [_Occurrence(0, module), _Occurrence(6, module)])
 
     assert lines == {0, 4, 5, 6}
+
+
+def test_a_call_through_a_module_after_a_closing_brace_is_not_an_import():
+    text = [
+        'import * as order from "./order";',
+        "function f(o) {",
+        "  if (!o) {",
+        "    return 0;",
+        "  } else if (order.calcTotal(o) > 0) {",
+        "    return 1;",
+        "  }",
+        "}",
+        "import {",
+        "  calcTotal,",
+        '} from "./order";',
+    ]
+    module = "scip-typescript npm fx 1.0.0 src/`order.ts`/"
+
+    lines = _import_lines(
+        text, [_Occurrence(0, module), _Occurrence(4, module), _Occurrence(10, module)]
+    )
+
+    assert lines == {0, 8, 9, 10}

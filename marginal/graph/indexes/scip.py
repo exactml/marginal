@@ -188,9 +188,11 @@ def _import_lines(text: list[str], occurrences) -> set[int]:
         if anchor >= len(text):
             continue
         head = text[anchor].lstrip()
+        # A line opening with `}` counts only as the end of an import (`} from "m"`),
+        # not as a call after a block (`} else if (order.calcTotal(o)) {`).
         if not (
-            head.startswith(("import ", "from ", "}"))
-            or (head.startswith("export ") and " from " in head)
+            head.startswith(("import ", "from "))
+            or (head.startswith(("export ", "}")) and " from " in head)
             or "require(" in head
         ):
             continue
