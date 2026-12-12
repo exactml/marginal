@@ -229,7 +229,7 @@ def run_review(
 
     With `config.context.code_graph` (on by default), the prompt also names
     any definition this diff changes that's called from a file outside the
-    diff -- `marginal.graph.build_symbol_graph` indexes the repo, and
+    diff -- `marginal.graph.build_fallback_graph` indexes the repo, and
     `marginal.graph.find_out_of_diff_callers` maps the diff's changed
     definitions to those out-of-diff call sites, each folded in as a short
     source snippet (bounded to `MAX_GRAPH_CONTEXT_CALLERS` total). This is

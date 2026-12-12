@@ -7,7 +7,7 @@ import sys
 from marginal.graph import (
     ChangedDefinition,
     SymbolGraph,
-    build_symbol_graph,
+    build_fallback_graph,
     find_out_of_diff_callers,
 )
 
@@ -27,7 +27,7 @@ def graph_and_context(
     if not enabled:
         return None, []
     try:
-        graph = build_symbol_graph(repo_root)
+        graph = build_fallback_graph(repo_root)
         if graph.unparsed_files:
             shown = ", ".join(graph.unparsed_files[:3])
             more = len(graph.unparsed_files) - 3
