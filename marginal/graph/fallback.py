@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from marginal.graph.languages.python import build_symbol_graph
 from marginal.graph.schema import SymbolGraph
-from marginal.graph.symbols import build_symbol_graph
 from marginal.graph.treesitter import build_tree_sitter_graph
 
 __all__ = ["build_fallback_graph"]

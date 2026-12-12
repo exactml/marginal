@@ -1,4 +1,4 @@
-"""Python symbol graph: function/class definitions and their call sites."""
+"""Python code graph, parsed with the standard library's `ast`."""
 
 from __future__ import annotations
 
