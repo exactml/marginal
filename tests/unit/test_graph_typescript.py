@@ -178,6 +178,34 @@ def test_a_getter_setter_pair_is_one_definition_not_an_ambiguous_name(repo):
     assert _callers(graph, "src/a.ts:Cart.checkout") == [("src/b.ts", 2)]
 
 
+def test_methods_of_class_expressions_get_the_class_prefix(repo):
+    _write(
+        repo,
+        "src/a.ts",
+        "export const Repo = class { save() {} };\n"
+        "export default class extends Base { save() {} }\n"
+        "export function save() {}\n",
+    )
+
+    graph = build_typescript_graph(repo)
+
+    assert {"src/a.ts:Repo.save", "src/a.ts:default.save", "src/a.ts:save"} <= set(
+        graph.definitions
+    )
+
+
+def test_skips_minified_and_oversized_javascript(repo, monkeypatch):
+    monkeypatch.setattr(typescript, "_MAX_FILE_BYTES", 100)
+    _write(repo, "static/vendor.min.js", "function pay() {}\n")
+    _write(repo, "dist/index.js", "function pay() {}\n" + "// padding\n" * 20)
+    _write(repo, "src/a.ts", "export function pay() {}\n")
+
+    graph = build_typescript_graph(repo)
+
+    assert set(graph.definitions) == {"src/a.ts:pay"}
+    assert graph.unparsed_files == []
+
+
 def test_indexes_tsx_and_javascript_files(repo):
     _write(repo, "src/math.js", "export const add = (a, b) => a + b;\n")
     _write(repo, "src/legacy.cjs", "function sum(xs) { return xs.reduce(add, 0); }\n")

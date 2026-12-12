@@ -20,6 +20,9 @@ _TSX_SUFFIXES = (".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _SOURCE_SUFFIXES = (*_TYPESCRIPT_SUFFIXES, ".tsx")
 # Declaration files only restate names defined elsewhere.
 _DECLARATION_SUFFIXES = (".d.ts", ".d.mts", ".d.cts")
+# Minified or bundled output (`dist/index.js`, `vendor.min.js`): slow to walk, and noise.
+_SKIPPED_SUFFIXES = (*_DECLARATION_SUFFIXES, ".min.js")
+_MAX_FILE_BYTES = 1_000_000
 
 _FUNCTION_DECLARATIONS = {"function_declaration", "generator_function_declaration"}
 _CLASS_DECLARATIONS = {"class_declaration", "abstract_class_declaration"}
@@ -97,6 +100,8 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
 
     for file in files:
         try:
+            if (root / file).stat().st_size > _MAX_FILE_BYTES:
+                continue
             source = (root / file).read_bytes()
             source.decode()
         except (OSError, UnicodeDecodeError):
@@ -143,9 +148,7 @@ def _list_files(root: Path) -> list[str]:
         text=True,
     )
     return [
-        path
-        for path in result.stdout.split("\0")
-        if path and not path.endswith(_DECLARATION_SUFFIXES)
+        path for path in result.stdout.split("\0") if path and not path.endswith(_SKIPPED_SUFFIXES)
     ]
 
 
@@ -188,6 +191,8 @@ def _collect(root_node, file: str) -> tuple[list[_RawDefinition], list[_RawCall]
                 )
                 if kind in _CLASS_DECLARATIONS:
                     child_scope = (*scope, name)
+            elif kind == "class":
+                child_scope = (*scope, _class_expression_name(node))
         if kind in ("call_expression", "new_expression"):
             name = _call_name(node)
             if name is not None:
@@ -214,6 +219,17 @@ def _definition_name(node) -> str | None:
     if kind == "variable_declarator" and _has_function_value(node):
         return _text(node.child_by_field_name("name"))
     return None
+
+
+def _class_expression_name(node) -> str:
+    """The name a class expression is used by: its variable's (`const Repo = class {}`),
+    else its own, else `default` (`export default class extends Base {}`)."""
+    parent = node.parent
+    if parent is not None and parent.type == "variable_declarator":
+        name = _text(parent.child_by_field_name("name"))
+        if name is not None:
+            return name
+    return _text(node.child_by_field_name("name")) or "default"
 
 
 def _has_function_value(node) -> bool:
