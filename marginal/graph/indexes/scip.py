@@ -40,16 +40,18 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
         raise UnreadableIndexError(f"{index} isn't a readable SCIP index: {exc}") from exc
     if not parsed.documents:
         raise UnreadableIndexError(f"{index} has no documents")
+    # The index can come from the PR itself: a path outside the repo is never read or cited.
+    documents = [d for d in parsed.documents if _inside(repo_root, d.relative_path)]
 
     hovers = {
         info.symbol: info.documentation[0]
-        for document in parsed.documents
+        for document in documents
         for info in document.symbols
         if info.documentation
     }
     definitions: dict[str, Definition] = {}
     names: set[str] = set()
-    for document in parsed.documents:
+    for document in documents:
         for occurrence in document.occurrences:
             symbol = occurrence.symbol
             if occurrence.symbol_roles & _DEFINITION_ROLE and _is_callable(
@@ -63,7 +65,7 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
                 definitions[symbol] = _definition(name, document.relative_path, occurrence)
 
     callers: dict[str, list[CallSite]] = defaultdict(list)
-    for document in parsed.documents:
+    for document in documents:
         text = _source_lines(repo_root / document.relative_path)
         import_lines = _import_lines(text, document.occurrences)
         for occurrence in document.occurrences:
@@ -79,8 +81,17 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
                 )
 
     by_name = {d.qualified_name: d for d in definitions.values()}
-    files = {document.relative_path for document in parsed.documents}
+    files = {document.relative_path for document in documents}
     return SymbolGraph(definitions=by_name, callers=dict(callers)), files
+
+
+def _inside(repo_root: Path, relative_path: str) -> bool:
+    root = repo_root.resolve()
+    return (
+        bool(relative_path)
+        and not Path(relative_path).is_absolute()
+        and (root / relative_path).resolve().is_relative_to(root)
+    )
 
 
 def _hover_code(hover: str) -> str:
