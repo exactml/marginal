@@ -740,7 +740,9 @@ def _review_files(
         return [], [], [], None, [], None, []
     redacted = redact_patches(files)
     redacted_files = redacted_filenames(redacted)
-    graph, graph_context = graph_and_context(path, files, enabled=config.context.code_graph)
+    graph, graph_context = graph_and_context(
+        path, files, enabled=config.context.code_graph, scip_index=config.context.scip_index
+    )
     calls = level_calls(redacted, config.review.levels, config.models, graph, graph_context)
     try:
         accepted = load_accepted(

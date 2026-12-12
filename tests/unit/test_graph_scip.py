@@ -1,7 +1,11 @@
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from marginal.context import graph_and_context
 from marginal.graph.scip import read_scip_index
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scip"
@@ -85,3 +89,51 @@ def test_unreadable_index_raises_value_error(tmp_path, content):
 
     with pytest.raises(ValueError):
         read_scip_index(tmp_path / "index.scip", tmp_path)
+
+
+def _python_repo(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "a.py").write_text("def helper():\n    return 1\n")
+    (tmp_path / "b.py").write_text("from a import helper\n\n\ndef use():\n    return helper()\n")
+    return [
+        {
+            "filename": "a.py",
+            "patch": "@@ -1,2 +1,2 @@\n def helper():\n-    return 0\n+    return 1",
+        }
+    ]
+
+
+def _context(tmp_path, files):
+    _, context = graph_and_context(str(tmp_path), files, enabled=True)
+    return [(c.definition.qualified_name, [(s.file, s.line) for s in c.callers]) for c in context]
+
+
+def test_without_an_index_the_built_in_graph_is_used(tmp_path, capsys):
+    files = _python_repo(tmp_path)
+
+    assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
+    assert capsys.readouterr().err == ""
+
+
+def test_an_index_in_the_repo_root_is_read(tmp_path):
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    files = [{"filename": "shop/order.py", "patch": "@@ -13,2 +13,2 @@\n def save(self):\n-x\n+y"}]
+
+    assert _context(tmp_path, files) == [("shop.order/Order#save", [("shop/checkout.py", 6)])]
+
+
+def test_a_corrupt_index_falls_back_with_a_warning(tmp_path, capsys):
+    files = _python_repo(tmp_path)
+    (tmp_path / "index.scip").write_bytes(b"not a scip index")
+
+    assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
+    assert "couldn't read SCIP index index.scip, using the built-in" in capsys.readouterr().err
+
+
+def test_without_protobuf_the_index_falls_back_with_a_warning(tmp_path, capsys, monkeypatch):
+    files = _python_repo(tmp_path)
+    shutil.copy(FIXTURES / "py" / "index.scip", tmp_path)
+    monkeypatch.setitem(sys.modules, "google.protobuf.message", None)
+
+    assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
+    assert "marginal-review[scip]" in capsys.readouterr().err

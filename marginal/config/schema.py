@@ -157,6 +157,9 @@ class ContextConfig(BaseModel):
 
     git_history: bool = True
     code_graph: bool = True
+    # A SCIP index your workflow builds, relative to the repo root; read
+    # when the file exists, otherwise the built-in Python graph is used.
+    scip_index: str = "index.scip"
     # Secure default: cross-repository access is permission-controlled and
     # must be turned on explicitly.
     cross_repository: bool = False
