@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from marginal.graph.errors import GraphError
 from marginal.graph.indexes.scip import read_scip_index
 from marginal.graph.languages.python import build_symbol_graph
 from marginal.graph.schema import SymbolGraph
@@ -31,7 +30,9 @@ def _read_index(repo_root: Path, scip_index: Path | str | None):
         return None
     try:
         return read_scip_index(repo_root / scip_index, repo_root)
-    except GraphError as exc:
+    # Any failure, not only GraphError: a malformed index (an empty `range`)
+    # must fall back to source, not drop the whole graph.
+    except Exception as exc:  # noqa: BLE001
         print(
             f"marginal review: warning: couldn't read SCIP index {scip_index}, "
             f"using the built-in code graph: {exc}",
@@ -60,7 +61,13 @@ def _mix(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGr
         if callee is None:
             continue
         target = by_place.get((callee.file, callee.line_start)) if callee.file in indexed else name
-        outside = [site for site in sites if site.file not in indexed]
+        # The index already holds calls into its own files; a definition it never
+        # saw (a file added after it was built) keeps every call the source found.
+        outside = (
+            [site for site in sites if site.file not in indexed]
+            if callee.file in indexed
+            else sites
+        )
         if target is not None and outside:
             callers.setdefault(target, []).extend(outside)
     return SymbolGraph(

@@ -1,3 +1,4 @@
+import importlib
 import shutil
 import subprocess
 import sys
@@ -191,6 +192,58 @@ def test_files_the_index_misses_come_from_source(tmp_path):
     assert [(s.file, s.line) for s in graph.callers["shop.late.late"]] == [("shop/late.py", 9)]
     # An indexed file's definitions come from the index only.
     assert "shop.order.calc_total" not in graph.definitions
+
+
+def test_a_call_from_an_indexed_file_into_a_new_file_is_kept(tmp_path):
+    """An indexed file edited to call a function added after the index was
+    built: the index can't hold that call, so the source graph's is kept."""
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "shop" / "late.py").write_text("def late(order):\n    return order\n")
+    order = tmp_path / "shop" / "order.py"
+    order.write_text(
+        order.read_text()
+        + "\n\nfrom shop.late import late\n\n\ndef use_late(order):\n    return late(order)\n"
+    )
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert [s.file for s in graph.callers["shop.late.late"]] == ["shop/order.py"]
+
+
+def test_a_malformed_index_falls_back_to_source(tmp_path, monkeypatch):
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+
+    def broken(index, repo_root):
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr(importlib.import_module("marginal.graph.build"), "read_scip_index", broken)
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert "shop.order.calc_total" in graph.definitions
+
+
+def test_skips_documents_outside_the_repo(tmp_path):
+    """A crafted index (it can come from the PR) can't point at `../.env` or `/proc`."""
+    from marginal.graph.indexes import scip_pb2
+
+    index = scip_pb2.Index()
+    for path in ("shop/a.py", "../outside.py", "/etc/passwd", "shop/../../x.py"):
+        document = index.documents.add(relative_path=path)
+        document.occurrences.add(
+            range=[0, 4, 5], symbol="scip-python python shop 0 `shop.a`/f().", symbol_roles=1
+        )
+        document.occurrences.add(range=[1, 0, 1], symbol="scip-python python shop 0 `shop.a`/f().")
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "a.py").write_text("def f():\nf()\n")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+
+    graph, files = read_scip_index(tmp_path / "index.scip", tmp_path)
+
+    assert files == {"shop/a.py"}
+    assert {s.file for sites in graph.callers.values() for s in sites} <= {"shop/a.py"}
 
 
 class _Occurrence:
