@@ -94,7 +94,7 @@ showcontent = true
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-extend-exclude = ["marginal/graph/scip_pb2.py"]  # generated
+extend-exclude = ["marginal/graph/indexes/scip_pb2.py"]  # generated
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

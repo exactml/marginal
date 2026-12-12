@@ -14,5 +14,5 @@ rebuild that index:
 3. Blank the absolute path the indexer records, and copy the index back:
 
    ```sh
-   python -c "import sys; from pathlib import Path; from marginal.graph import scip_pb2; i = scip_pb2.Index.FromString(Path(sys.argv[1]).read_bytes()); i.metadata.project_root = 'file:///fixture'; Path(sys.argv[2]).write_bytes(i.SerializeToString())" COPY/index.scip tests/unit/fixtures/scip/py/index.scip
+   python -c "import sys; from pathlib import Path; from marginal.graph.indexes import scip_pb2; i = scip_pb2.Index.FromString(Path(sys.argv[1]).read_bytes()); i.metadata.project_root = 'file:///fixture'; Path(sys.argv[2]).write_bytes(i.SerializeToString())" COPY/index.scip tests/unit/fixtures/scip/py/index.scip
    ```

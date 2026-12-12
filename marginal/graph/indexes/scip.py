@@ -25,7 +25,7 @@ def read_scip_index(index: Path, repo_root: Path) -> SymbolGraph:
     """
     from google.protobuf.message import DecodeError
 
-    from marginal.graph import scip_pb2
+    from marginal.graph.indexes import scip_pb2
 
     parsed = scip_pb2.Index()
     try:

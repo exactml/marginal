@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from marginal.context import graph_and_context
-from marginal.graph.scip import read_scip_index
+from marginal.graph.indexes.scip import read_scip_index
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scip"
 

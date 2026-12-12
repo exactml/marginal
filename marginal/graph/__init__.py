@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from marginal.graph.build import build_graph
 from marginal.graph.diff import ChangedDefinition, find_out_of_diff_callers
+from marginal.graph.indexes.scip import read_scip_index
 from marginal.graph.languages.python import build_symbol_graph
 from marginal.graph.schema import CallSite, Definition, SymbolGraph
-from marginal.graph.scip import read_scip_index
 
 __all__ = [
     "CallSite",
