@@ -1,0 +1,221 @@
+import subprocess
+
+import pytest
+
+from marginal.graph import (
+    build_fallback_graph,
+    build_symbol_graph,
+    build_tree_sitter_graph,
+    find_out_of_diff_callers,
+    treesitter,
+)
+
+pytest.importorskip("tree_sitter_typescript")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    return tmp_path
+
+
+def _write(repo, relative_path, content):
+    path = repo / relative_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+
+
+def _callers(graph, qualified_name):
+    return [(site.file, site.line) for site in graph.callers.get(qualified_name, [])]
+
+
+def test_a_changed_signature_surfaces_its_untouched_caller_in_another_file(repo):
+    _write(
+        repo,
+        "src/order.ts",
+        "export function calcTotal(order: Order, currency: string): number {\n"
+        "  return order.total;\n"
+        "}\n",
+    )
+    _write(
+        repo,
+        "src/checkout.ts",
+        "import { calcTotal } from './order';\n"
+        "\n"
+        "export function checkout(order: Order) {\n"
+        "  return calcTotal(order);\n"
+        "}\n",
+    )
+    graph = build_fallback_graph(repo)
+
+    files = [
+        {
+            "filename": "src/order.ts",
+            "patch": (
+                "@@ -1,3 +1,3 @@\n"
+                "-export function calcTotal(order: Order): number {\n"
+                "+export function calcTotal(order: Order, currency: string): number {\n"
+                "   return order.total;\n"
+                " }\n"
+            ),
+        }
+    ]
+
+    changed = find_out_of_diff_callers(graph, files)
+
+    assert [c.definition.qualified_name for c in changed] == ["src/order.ts:calcTotal"]
+    assert [(site.file, site.line) for site in changed[0].callers] == [("src/checkout.ts", 4)]
+
+
+def test_indexes_functions_classes_methods_and_function_valued_consts(repo):
+    _write(
+        repo,
+        "src/a.ts",
+        "export const add = (a: number, b: number) => a + b;\n"
+        "let mul = function (a, b) { return a * b; };\n"
+        "export class Cart {\n"
+        "  total() { return add(1, 2); }\n"
+        "  static empty = () => new Cart();\n"
+        "}\n"
+        "const limit = 3;\n",
+    )
+
+    graph = build_tree_sitter_graph(repo)
+
+    assert set(graph.definitions) == {
+        "src/a.ts:add",
+        "src/a.ts:mul",
+        "src/a.ts:Cart",
+        "src/a.ts:Cart.total",
+        "src/a.ts:Cart.empty",
+    }
+    cart = graph.definitions["src/a.ts:Cart"]
+    assert (cart.line_start, cart.line_end) == (3, 6)
+    assert _callers(graph, "src/a.ts:add") == [("src/a.ts", 4)]
+    assert _callers(graph, "src/a.ts:Cart") == [("src/a.ts", 5)]
+
+
+def test_resolves_a_method_call_by_its_property_name(repo):
+    _write(repo, "src/a.ts", "export class Cart {\n  checkout() {}\n}\n")
+    _write(repo, "src/b.ts", "export function pay(cart: Cart) {\n  cart.checkout();\n}\n")
+
+    graph = build_tree_sitter_graph(repo)
+
+    assert _callers(graph, "src/a.ts:Cart.checkout") == [("src/b.ts", 2)]
+
+
+def test_skips_functions_nested_inside_a_function_but_counts_their_calls(repo):
+    _write(repo, "src/a.ts", "export function helper() {}\n")
+    _write(
+        repo,
+        "src/b.ts",
+        "export function outer() {\n"
+        "  const inner = () => helper();\n"
+        "  function deeper() {}\n"
+        "  return inner();\n"
+        "}\n",
+    )
+
+    graph = build_tree_sitter_graph(repo)
+
+    assert set(graph.definitions) == {"src/a.ts:helper", "src/b.ts:outer"}
+    assert _callers(graph, "src/a.ts:helper") == [("src/b.ts", 2)]
+
+
+def test_prefers_the_same_file_definition_when_names_collide(repo):
+    _write(repo, "src/a.ts", "export function format() {}\n")
+    _write(repo, "src/b.ts", "function format() {}\nexport const show = () => format();\n")
+
+    graph = build_tree_sitter_graph(repo)
+
+    assert _callers(graph, "src/b.ts:format") == [("src/b.ts", 2)]
+    assert _callers(graph, "src/a.ts:format") == []
+
+
+def test_leaves_a_globally_ambiguous_call_unresolved(repo):
+    _write(repo, "src/a.ts", "export function format() {}\n")
+    _write(repo, "src/b.ts", "export function format() {}\n")
+    _write(repo, "src/c.ts", "export const show = () => format();\n")
+
+    graph = build_tree_sitter_graph(repo)
+
+    assert graph.callers == {}
+
+
+def test_indexes_tsx_and_javascript_files(repo):
+    _write(repo, "src/math.js", "export const add = (a, b) => a + b;\n")
+    _write(repo, "src/legacy.cjs", "function sum(xs) { return xs.reduce(add, 0); }\n")
+    _write(
+        repo,
+        "src/App.tsx",
+        "export function App() {\n  return <button onClick={() => add(1, 2)} />;\n}\n",
+    )
+    _write(repo, "src/cast.ts", "export const n = () => add(<number>value, 1);\n")
+
+    graph = build_tree_sitter_graph(repo)
+
+    assert set(graph.definitions) == {
+        "src/math.js:add",
+        "src/legacy.cjs:sum",
+        "src/App.tsx:App",
+        "src/cast.ts:n",
+    }
+    assert sorted(_callers(graph, "src/math.js:add")) == [("src/App.tsx", 2), ("src/cast.ts", 1)]
+
+
+def test_a_file_with_a_syntax_error_still_contributes_what_parsed(repo):
+    _write(repo, "src/a.ts", "export function helper() {}\nconst broken = ;\n")
+
+    graph = build_tree_sitter_graph(repo)
+
+    assert "src/a.ts:helper" in graph.definitions
+    assert graph.unparsed_files == []
+
+
+def test_lists_a_non_utf8_file_as_unparsed(repo):
+    (repo / "a.ts").write_bytes(b"export const s = '\xff';\n")
+
+    graph = build_tree_sitter_graph(repo)
+
+    assert graph.unparsed_files == ["a.ts"]
+
+
+def test_python_files_get_the_same_graph_as_build_symbol_graph(repo):
+    _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
+    _write(repo, "pkg/b.py", "def use():\n    return helper()\n")
+    _write(repo, "src/a.ts", "export function helper() {}\n")
+
+    graph = build_fallback_graph(repo)
+    python = build_symbol_graph(repo)
+
+    assert {k: v for k, v in graph.definitions.items() if k.startswith("pkg.")} == (
+        python.definitions
+    )
+    assert {k: v for k, v in graph.callers.items() if k.startswith("pkg.")} == python.callers
+    assert "src/a.ts:helper" in graph.definitions
+
+
+def test_skips_typescript_without_the_ts_extra(repo, monkeypatch, capsys):
+    def missing():
+        raise ImportError("No module named 'tree_sitter'")
+
+    monkeypatch.setattr(treesitter, "_parsers", missing)
+    _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
+    _write(repo, "src/a.ts", "export function helper() {}\n")
+
+    graph = build_fallback_graph(repo)
+
+    assert set(graph.definitions) == {"pkg.a.helper"}
+    assert capsys.readouterr().err.count("marginal-review[ts]") == 1
+
+
+def test_no_note_without_the_ts_extra_when_there_are_no_typescript_files(repo, monkeypatch, capsys):
+    def missing():
+        raise ImportError("No module named 'tree_sitter'")
+
+    monkeypatch.setattr(treesitter, "_parsers", missing)
+    _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
+
+    build_fallback_graph(repo)
+
+    assert capsys.readouterr().err == ""
