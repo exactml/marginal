@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
+from marginal.graph.errors import MissingExtraError, UnreadableIndexError
 from marginal.graph.schema import CallSite, Definition, SymbolGraph
 
 __all__ = ["read_scip_index"]
@@ -20,20 +21,24 @@ def read_scip_index(index: Path, repo_root: Path) -> SymbolGraph:
     runs an indexer); its document paths are taken as relative to
     `repo_root`. A reference counts as a caller whether it's a call or a
     function passed by name (`key=order_size`), except one on an import
-    statement. Raises `ImportError` without protobuf (the `scip` extra) and
-    `ValueError` on an index that doesn't parse or holds no documents.
+    statement. Raises `MissingExtraError` without protobuf (the `scip`
+    extra) and `UnreadableIndexError` on an index that can't be read,
+    doesn't parse or holds no documents.
     """
-    from google.protobuf.message import DecodeError
+    try:
+        from google.protobuf.message import DecodeError
 
-    from marginal.graph.indexes import scip_pb2
+        from marginal.graph.indexes import scip_pb2
+    except ImportError as exc:
+        raise MissingExtraError("it needs protobuf: pip install 'marginal-review[scip]'") from exc
 
     parsed = scip_pb2.Index()
     try:
         parsed.ParseFromString(index.read_bytes())
-    except DecodeError as exc:
-        raise ValueError(f"{index} isn't a SCIP index: {exc}") from exc
+    except (OSError, DecodeError) as exc:
+        raise UnreadableIndexError(f"{index} isn't a readable SCIP index: {exc}") from exc
     if not parsed.documents:
-        raise ValueError(f"{index} has no documents")
+        raise UnreadableIndexError(f"{index} has no documents")
 
     definitions: dict[str, Definition] = {}
     names: set[str] = set()

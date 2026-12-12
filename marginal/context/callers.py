@@ -12,6 +12,7 @@ from marginal.graph import (
     find_out_of_diff_callers,
     read_scip_index,
 )
+from marginal.graph.errors import GraphError
 
 
 def graph_and_context(
@@ -63,9 +64,7 @@ def _scip_graph(repo_root: str, scip_index: str) -> SymbolGraph | None:
         return None
     try:
         return read_scip_index(index, Path(repo_root))
-    except ImportError:
-        reason = "it needs protobuf: pip install 'marginal-review[scip]'"
-    except Exception as exc:
+    except GraphError as exc:
         reason = str(exc)
     print(
         f"marginal review: warning: couldn't read SCIP index {scip_index}, "

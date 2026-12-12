@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from marginal.context import graph_and_context
+from marginal.graph.errors import UnreadableIndexError
 from marginal.graph.indexes.scip import read_scip_index
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scip"
@@ -84,10 +85,10 @@ def test_definitions_span_their_body_including_an_arrow_function_const():
 
 
 @pytest.mark.parametrize("content", [b"not a scip index", b""])
-def test_unreadable_index_raises_value_error(tmp_path, content):
+def test_unreadable_index_raises_unreadable_index_error(tmp_path, content):
     (tmp_path / "index.scip").write_bytes(content)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(UnreadableIndexError):
         read_scip_index(tmp_path / "index.scip", tmp_path)
 
 
