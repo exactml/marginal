@@ -178,7 +178,10 @@ def _collect(root_node, file: str) -> tuple[list[_RawDefinition], list[_RawCall]
             if name is not None:
                 calls.append(_RawCall(file=file, line=node.start_point[0] + 1, name=name))
         child_in_function = in_function or kind in _FUNCTION_NODES
-        stack.extend((child, child_scope, child_in_function) for child in node.named_children)
+        # Reversed, so popping from the end visits nodes, and records calls, in source order.
+        stack.extend(
+            (child, child_scope, child_in_function) for child in reversed(node.named_children)
+        )
     return definitions, calls
 
 

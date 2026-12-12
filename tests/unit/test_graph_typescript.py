@@ -105,6 +105,15 @@ def test_resolves_a_method_call_by_its_property_name(repo):
     assert _callers(graph, "src/a.ts:Cart.checkout") == [("src/b.ts", 2)]
 
 
+def test_lists_a_files_callers_in_source_order(repo):
+    _write(repo, "src/a.ts", "export function pay() {}\n")
+    _write(repo, "src/b.ts", "pay();\nfunction f() {\n  pay();\n}\npay();\n")
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/a.ts:pay") == [("src/b.ts", 1), ("src/b.ts", 3), ("src/b.ts", 5)]
+
+
 def test_skips_functions_nested_inside_a_function_but_counts_their_calls(repo):
     _write(repo, "src/a.ts", "export function helper() {}\n")
     _write(
