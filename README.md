@@ -87,7 +87,7 @@ Each merged PR proposes what it decided; the team accepts it the way it accepts 
 
 ## What it reviews for
 
-- **Context over diff** — when a PR changes a function, marginal finds its callers outside the diff and shows them to the model, so a change that breaks one of them is flagged with that caller as evidence. (The caller index covers Python today.)
+- **Context over diff** — when a PR changes a function, marginal finds its callers outside the diff and shows them to the model, so a change that breaks one of them is flagged with that caller as evidence. (The caller index covers Python, plus TypeScript and JavaScript with `pip install "marginal-review[ts]"`.)
 - **Your team's rules** — Markdown policies in `.marginal/policies/` are checked against every diff, and anti-policies list the deliberate tradeoffs marginal must never re-litigate.
 - **Decisions your team already made** — rules and decisions accepted from earlier pull requests live in `.marginal/knowledge/`, and a PR that breaks one, or quietly reverses it, gets a finding that names where it came from. Merged PRs propose new ones for the team to review.
 - **Dependencies a PR adds or bumps** (opt-in, `dependencies.check: true`) — each package added or bumped in `pyproject.toml`, a requirements file or `package.json` is checked against PyPI or npm, with no model call: one that doesn't exist (often a name a coding agent made up, which anyone can register later), a recent lookalike of a popular package (`reqeusts`), a package published days ago, and an npm security placeholder each get a finding. For a version bump, the model sees the upstream release notes between the two versions next to the lines that use the package, and flags a change that affects them.
@@ -336,7 +336,7 @@ review:
   levels: {}                # off: route files to a cheaper or deeper model (see Review levels)
 
 context:
-  code_graph: true   # show the model callers outside the diff (Python)
+  code_graph: true   # show the model callers outside the diff (Python; TS/JS with the ts extra)
 
 proposals:
   enabled: false     # on: a merged PR posts the knowledge it proposes (see marginal propose)
@@ -409,7 +409,7 @@ A level applies when **any** of its rules matches. Inside one rule, **every** co
 | `max_changed_lines` | the diff adds plus removes at most this many lines in the file. It's the change's size, not the file's: 3 changed lines in a 5,000-line file count as 3. A file with no diff (binary, or too big for GitHub to send) never holds |
 | `outside_callers` | a definition the file changes is called outside the diff (from the code graph, so it needs `context.code_graph`) |
 
-`max_changed_lines` measures how big a change is, not how far it reaches: six changed lines can be a constant every function reads. `outside_callers` only sees function and method calls, and only in Python for now, so a changed constant, import or decorator, or any change in another language, is never caught by it. That's why the example scopes the small-change rule to tests: a small change to source code stays on `standard`.
+`max_changed_lines` measures how big a change is, not how far it reaches: six changed lines can be a constant every function reads. `outside_callers` only sees function and method calls, and only in Python, TypeScript and JavaScript (the last two need the `ts` extra), so a changed constant, import or decorator, or any change in another language, is never caught by it. That's why the example scopes the small-change rule to tests: a small change to source code stays on `standard`.
 
 With the config above:
 
