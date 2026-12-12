@@ -1,6 +1,6 @@
 name: Benchmark case
 description: Propose a real PR for the review-quality benchmark
-labels: [test]
+labels: [test, needs triage]
 body:
   - type: input
     id: repository

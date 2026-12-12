@@ -8,7 +8,7 @@ from pathlib import Path
 from marginal.graph import (
     ChangedDefinition,
     SymbolGraph,
-    build_symbol_graph,
+    build_graph,
     find_out_of_diff_callers,
     read_scip_index,
 )
@@ -37,7 +37,7 @@ def graph_and_context(
     if not enabled:
         return None, []
     try:
-        graph = _scip_graph(repo_root, scip_index) or build_symbol_graph(repo_root)
+        graph = _scip_graph(repo_root, scip_index) or build_graph(repo_root)
         if graph.unparsed_files:
             shown = ", ".join(graph.unparsed_files[:3])
             more = len(graph.unparsed_files) - 3
