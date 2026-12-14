@@ -2,6 +2,35 @@
 
 <!-- towncrier release notes start -->
 
+## marginal v0.7.1, 2026-12-14
+
+### Breaking Changes
+
+### Security
+
+### New Features
+
+- marginal can read a function's callers outside the diff from a [SCIP](https://github.com/sourcegraph/scip) index your workflow builds, so any language with a SCIP indexer gets them, and a call through an aliased import or to one of two same-named methods resolves to the right definition. Put the index at `index.scip` in the repo root, or point `context.scip_index` at it, and install `marginal-review[scip]`. Files the index doesn't cover, such as ones added after it was built, still use the built-in Python graph, and so does the whole repo without an index or with one marginal can't read.
+
+  ([ISSUE-387](https://github.com/exactml/marginal/issues/387),
+  [PR-393](https://github.com/exactml/marginal/pull/393) by [@exactml](https://github.com/exactml))
+
+- The review now shows the model callers outside the diff in TypeScript and JavaScript too, so a PR that changes `calcTotal(order)` to `calcTotal(order, currency)` gets the untouched `checkout.ts` call that still passes one argument. It needs `pip install "marginal-review[ts]"`; without it those files are skipped, with one note in the log. Calls resolve by name, as they do in Python: same file first, otherwise a name defined only once in the repo.
+
+  ([ISSUE-388](https://github.com/exactml/marginal/issues/388),
+  [PR-394](https://github.com/exactml/marginal/pull/394) by [@exactml](https://github.com/exactml))
+
+### Improvements
+
+### Fixes
+
+- The code graph reads only files git tracks, so an untracked build leftover, such as the `build/lib/` copy `pip install .` leaves, no longer adds a second copy of every definition, and a SCIP index that covers one has those documents skipped. A new file you review with `--local` still needs `git add -N`, as before.
+
+  ([ISSUE-398](https://github.com/exactml/marginal/issues/398),
+  [PR-399](https://github.com/exactml/marginal/pull/399) by [@exactml](https://github.com/exactml))
+
+### Warnings
+
 ## marginal v0.7.0, 2026-12-06
 
 ### Breaking Changes
