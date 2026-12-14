@@ -112,7 +112,10 @@ def _changed_since_index(
     }
     # GitHub's paths start at the repo's top folder; `repo_root` may be below it.
     below = _git(repo_root, "rev-parse", "--show-prefix").strip()
-    return {name.removeprefix(below) for name in names if name.startswith(below)}
+    uncommitted = _git(repo_root, "diff", "-z", "--name-only", "--no-renames", "--relative", "HEAD")
+    return {name.removeprefix(below) for name in names if name.startswith(below)} | (
+        set(uncommitted.split("\0")) - {""}
+    )
 
 
 def _source_reads(file: str) -> bool:
