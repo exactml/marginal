@@ -552,3 +552,34 @@ def test_a_deleted_file_no_source_builder_reads_loses_its_index_data(tmp_path):
     graph = build_graph(tmp_path, "index.scip")
 
     assert "shop/order/Total" not in graph.definitions
+
+
+@pytest.mark.parametrize(
+    "symbol, name",
+    [
+        ("scip-python python shop 0 `shop.order`/Order#save().", "save"),
+        ("scip-typescript npm shop 0 src/`order.ts`/Order#", "Order"),
+        ("scip-typescript npm shop 0 src/`order.ts`/calcTotal(+1).", "calcTotal"),
+        ("scip-typescript npm shop 0 src/`order.ts`/`my-name`().", None),
+        ("scip-typescript npm shop 0 src/`order.ts`/`a.b`.", None),
+    ],
+)
+def test_the_short_name_is_read_off_a_symbol_unless_escaped(symbol, name):
+    from marginal.graph.indexes.scip import _SHORT_NAME
+
+    match = _SHORT_NAME.search(symbol)
+    assert (match.group(1) if match else None) == name
+
+
+def test_the_compare_path_counts_uncommitted_edits(tmp_path):
+    from marginal.graph.build import _changed_since_index
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+    (tmp_path / "a.py").write_text("x = 1\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+    (tmp_path / "a.py").write_text("x = 2\n")
+
+    assert _changed_since_index(tmp_path, Path("index.scip.commit"), lambda b, h: []) == {"a.py"}

@@ -121,7 +121,8 @@ def _inside(repo_root: Path, relative_path: str) -> bool:
 
 
 # The last descriptor's name: `save` in `...Order#save().`, `Order` in `...Order#`.
-_SHORT_NAME = re.compile(r"([\w$]+)(?:\(\+?\d*\))?[.#]$")
+# A backtick-escaped name (`` `my-name`(). ``) isn't read.
+_SHORT_NAME = re.compile(r"(?<![\w$`])([\w$]+)(?:\(\+?\d*\))?[.#]$")
 
 
 def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> bool:
