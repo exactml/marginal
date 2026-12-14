@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: The release constraints file must pin the dependencies of the scip and
+  ts extras (protobuf, tree-sitter) so pinned installs of those extras are covered.
+why: marginal-action installs both extras since exactml/marginal-action#14
+about: .github/workflows/publish.yml
+source: .github/workflows/publish.yml:40
+pr: 401
+author: exactml
