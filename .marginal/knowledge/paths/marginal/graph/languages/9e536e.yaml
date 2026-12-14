@@ -1,0 +1,10 @@
+repo: marginal
+kind: rule
+statement: The code graph reads only files git tracks (including ones added with `git
+  add -N`), never untracked build leftovers.
+why: A workflow that runs `pip install .` before the review leaves a `build/lib/`
+  copy, and the graph held both `shop.catalog.price_of` and `build.lib.shop.catalog.price_of`
+about: marginal/graph/languages/python.py
+source: marginal/graph/languages/python.py:99
+pr: 399
+author: exactml

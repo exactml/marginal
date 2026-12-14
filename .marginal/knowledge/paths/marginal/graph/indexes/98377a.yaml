@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: The SCIP reader skips documents for files git doesn't track.
+why: A `pip install .` before indexing leaves an untracked `build/lib/` copy, and
+  the indexer indexes that copy too.
+about: marginal/graph/indexes/scip.py
+source: marginal/graph/indexes/scip.py:51
+pr: 399
+author: exactml

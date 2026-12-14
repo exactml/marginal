@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: The review-limit notice uses its own heading, not the review summary's,
+  so it is never recognised as a review summary.
+why: Its heading contained the summary's, so cost and run records could be written
+  onto it.
+about: marginal/review/render.py
+source: marginal/review/render.py:97
+pr: 372
+author: exactml

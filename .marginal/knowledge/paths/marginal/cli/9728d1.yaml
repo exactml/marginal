@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: The summary heading counts findings re-found from an earlier push when
+  it says what blocks, instead of saying 'No new issues'.
+why: A High found again on a later push still blocks the check, so the heading mustn't
+  say 'No new issues'.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:977
+pr: 372
+author: exactml

@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: Code-graph construction goes through a single entry point, `build_graph`
+  in graph/build.py, and callers.py no longer chooses which builder to use.
+why: 'callers.py no longer picks a builder itself, so the SCIP reader and the
+
+  tree-sitter fallback plug into one function instead of both editing it.'
+about: marginal/graph/build.py
+source: marginal/graph/build.py:13
+pr: 396
+author: exactml

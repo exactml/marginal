@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: A PR the config skips on purpose (skip label, draft, bot author) gets a
+  `skipped` check run instead of a failing one.
+why: 'A skip label is a choice the team made, and only people with triage access or
+  higher can add labels. Failing the check for it blocked the v0.6.0 release PR #365
+  until the label was removed and the review rerun.'
+about: marginal/review/verdict.py
+source: marginal/review/verdict.py:154
+pr: 370
+author: exactml

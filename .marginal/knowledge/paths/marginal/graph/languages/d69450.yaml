@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: '`.ts`/`.mts`/`.cts` files are parsed with the plain TypeScript grammar;
+  the TSX grammar is used for everything else.'
+why: '`.ts`/`.mts`/`.cts` use the plain TS grammar, because the TSX grammar misparses
+  `<number>value` casts.'
+about: marginal/graph/languages/typescript.py
+source: marginal/graph/languages/typescript.py:17
+pr: 394
+author: exactml

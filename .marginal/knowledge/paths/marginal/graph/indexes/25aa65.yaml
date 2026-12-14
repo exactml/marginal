@@ -1,0 +1,8 @@
+repo: marginal
+kind: decision
+statement: A class's callers are only the references that construct it, not type annotations.
+why: This matches the built-in Python graph.
+about: marginal/graph/indexes/scip.py
+source: marginal/graph/indexes/scip.py:77
+pr: 393
+author: exactml

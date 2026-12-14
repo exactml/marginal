@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: When a SCIP index is present, it is the main source of callers for the
+  files it covers that haven't changed since it was built; the built-in graph
+  covers the rest.
+why: one reader covers every language SCIP has an indexer for, and resolves calls
+  the name-match graph can't
+about: marginal/graph/build.py
+source: marginal/graph/build.py:26
+pr: 393
+author: exactml

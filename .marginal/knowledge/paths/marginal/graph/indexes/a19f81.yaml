@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: When a SCIP index's metadata.project_root is a folder inside the repo,
+  document paths are read relative to that folder rather than the repo root.
+why: That is the normal setup for a monorepo package.
+about: marginal/graph/indexes/scip.py
+source: marginal/graph/indexes/scip.py:52
+pr: 405
+author: exactml

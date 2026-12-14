@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: Findings an earlier review left open at or above `fail_on` still fail the
+  check even when the PR is skipped by the config.
+why: 'failure: a label skips the review, not what was already found'
+about: marginal/review/verdict.py
+source: marginal/review/verdict.py:152
+pr: 370
+author: exactml
