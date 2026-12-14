@@ -37,7 +37,7 @@ jobs:
           pip install build
           python -m build --wheel
           python -m venv "$RUNNER_TEMP/release"
-          "$RUNNER_TEMP/release/bin/pip" install "$(ls dist/*.whl)[anthropic,openai,oic,ui]"
+          "$RUNNER_TEMP/release/bin/pip" install "$(ls dist/*.whl)[anthropic,openai,oic,ui,scip,ts]"
           "$RUNNER_TEMP/release/bin/pip" freeze --exclude marginal-review > constraints.txt
           cat constraints.txt
 
