@@ -75,21 +75,26 @@ def _changed_since_index(
     if not _SHA.fullmatch(commit):
         return set()
     try:
-        return set(_git(repo_root, "diff", "--name-only", "--no-renames", commit).splitlines())
+        names = _git(repo_root, "diff", "--name-only", "--no-renames", "--relative", commit)
+        return set(names.splitlines())
     except subprocess.CalledProcessError:
         pass  # a shallow clone doesn't have the commit
     if compare is None:
         return set()
+    head = _git(repo_root, "rev-parse", "HEAD").strip()
     try:
-        files = compare(commit, _git(repo_root, "rev-parse", "HEAD").strip())
+        # Both ways: GitHub compares from the common ancestor, and the index
+        # may be on a newer `main` than the checkout.
+        sides = [compare(commit, head), compare(head, commit)]
     except Exception as exc:  # noqa: BLE001 - a commit GitHub doesn't know, no token, ...
         print(
             f"marginal review: warning: couldn't list files changed since {commit[:7]}: {exc}",
             file=sys.stderr,
         )
         return set()
-    if len(files) >= _COMPARE_LIMIT:
+    if any(len(side) >= _COMPARE_LIMIT for side in sides):
         return None
+    files = [*sides[0], *sides[1]]
     return {str(f["filename"]) for f in files} | {
         str(f["previous_filename"]) for f in files if f.get("previous_filename")
     }
@@ -142,8 +147,12 @@ def _mix(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGr
     for name, definition in source.definitions.items():
         if definition.file not in indexed:
             definitions.setdefault(name, definition)
+    source_by_file: dict[str, list[str]] = {}
+    for name, definition in source.definitions.items():
+        source_by_file.setdefault(definition.file, []).append(name)
     for name, definition in index.definitions.items():
-        target = None if definition.file in indexed else _same_name(name, definition.file, source)
+        in_file = source_by_file.get(definition.file, [])
+        target = None if definition.file in indexed else _same_name(name, in_file)
         sites = [site for site in index.callers.get(name, []) if site.file in indexed]
         if target is not None and sites:
             callers.setdefault(target, []).extend(sites)
@@ -168,16 +177,15 @@ def _mix(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGr
     )
 
 
-def _same_name(index_name: str, file: str, source: SymbolGraph) -> str | None:
-    """The one source definition in `file` named like the index's `index_name`:
+def _same_name(index_name: str, names: list[str]) -> str | None:
+    """The one source definition in `names` (one file's) named like the index's `index_name`:
     `shop.order/Order#save` is `Order.save`, which the Python graph calls
     `shop.order.Order.save` and the TypeScript one `shop/order.ts:Order.save`."""
     short = index_name.rsplit("/", 1)[-1].replace("#", ".")
     matches = [
         name
-        for name, definition in source.definitions.items()
-        if definition.file == file
-        and (name.endswith("." + short) or name.endswith(":" + short) or name == short)
+        for name in names
+        if name.endswith("." + short) or name.endswith(":" + short) or name == short
     ]
     return matches[0] if len(matches) == 1 else None
 
