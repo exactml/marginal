@@ -1,9 +1,0 @@
-repo: marginal
-kind: decision
-statement: Route caller graph construction through one shared build entry point.
-why: '#393 adds "SCIP when an index exists" here, and #394 adds the TypeScript builder,
-  so neither PR has to edit `callers.py` anymore.'
-about: marginal/graph/build.py
-source: marginal/graph/__init__.py:5
-pr: 396
-author: exactml
