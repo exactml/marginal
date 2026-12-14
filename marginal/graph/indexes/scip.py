@@ -154,12 +154,26 @@ def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> 
     return False
 
 
+_IMPORT_LINE = re.compile(r"\bimport\b|\brequire\(")
+_WORD = re.compile(r"[\w$]+")
+
+
 def _aliases(text: list[str], occurrences, symbol: str, short: str) -> set[str]:
-    """The names `symbol` is imported as: `ct` on a line of its own that reads
-    `calc_total as ct` (Python) or `calcTotal as ct` (TypeScript)."""
+    """The names `symbol` is imported as, read off its own occurrences: `ct`
+    on a line reading `calc_total as ct` (also inside a multi-line import),
+    or the name at its place on an import line (`import calc from './order'`,
+    `const { calcTotal: ct } = require(...)`)."""
     alias = re.compile(rf"(?<![\w$]){re.escape(short)}\s+as\s+([\w$]+)")
-    lines = {o.range[0] for o in occurrences if o.symbol == symbol and o.range[0] < len(text)}
-    return {found for line in lines for found in alias.findall(text[line])}
+    names: set[str] = set()
+    for o in occurrences:
+        line = o.range[0]
+        if o.symbol != symbol or line >= len(text):
+            continue
+        names.update(alias.findall(text[line]))
+        if _IMPORT_LINE.search(text[line]):
+            for at in _at(text[line], o.range[1], o.range[-1]):
+                names.update(_WORD.findall(at)[-1:])
+    return names
 
 
 def _at(line: str, start: int, end: int) -> tuple[str, str, str]:

@@ -644,3 +644,16 @@ def test_a_longer_name_or_an_unrelated_as_is_still_moved():
     # `with ... as f` isn't an import alias of `calc`.
     reference.range = [1, 11, 12]
     assert _moved(["with open(p) as f:", "    return f(x)    "], [reference], {symbol: None})
+
+
+def test_a_reference_through_a_default_import_is_not_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-typescript npm shop 0 src/`order.ts`/calcTotal()."
+    imported = _Occurrence(0, symbol)
+    imported.range = [0, 7, 11]
+    reference = _Occurrence(1, symbol)
+    reference.range = [1, 0, 4]
+    text = ["import calc from './order';", "calc(order);"]
+
+    assert not _moved(text, [imported, reference], {symbol: None})
