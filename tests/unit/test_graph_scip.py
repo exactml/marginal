@@ -608,6 +608,8 @@ def test_a_reference_through_an_import_alias_is_not_moved():
     from marginal.graph.indexes.scip import _moved
 
     symbol = "scip-python python shop 0 `shop.order`/calc_total()."
+    imported = _Occurrence(0, symbol)
+    imported.range = [0, 23, 39]  # scip-python's import range: `calc_total as ct`
     reference = _Occurrence(4, symbol)
     reference.range = [4, 11, 13]
     text = [
@@ -618,7 +620,7 @@ def test_a_reference_through_an_import_alias_is_not_moved():
         "    return ct(order)",
     ]
 
-    assert not _moved(text, [reference], {symbol: None})
+    assert not _moved(text, [imported, reference], {symbol: None})
 
 
 def test_a_src_layout_definition_is_linked_by_name(tmp_path):
@@ -628,3 +630,17 @@ def test_a_src_layout_definition_is_linked_by_name(tmp_path):
 
     assert _same_name("shop.order/calc_total", names) == "src.shop.order.calc_total"
     assert _same_name("shop.order/Order#calc_total", names) == "src.shop.order.Order.calc_total"
+
+
+def test_a_longer_name_or_an_unrelated_as_is_still_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-python python shop 0 `shop.order`/calc()."
+    reference = _Occurrence(1, symbol)
+    reference.range = [1, 11, 15]
+
+    # `calc_total` now sits where `calc` was recorded.
+    assert _moved(["import shop", "    return calc_total(x)"], [reference], {symbol: None})
+    # `with ... as f` isn't an import alias of `calc`.
+    reference.range = [1, 11, 12]
+    assert _moved(["with open(p) as f:", "    return f(x)    "], [reference], {symbol: None})
