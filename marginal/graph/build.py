@@ -51,7 +51,12 @@ def build_graph(
             file=sys.stderr,
         )
         return source
-    indexed = files - changed
+    # A file no source builder reads (Go, Java, or TS without the `ts` extra)
+    # keeps its index data even when stale: it's all there is for it.
+    unread = {d.file for d in graph.definitions.values()} - {
+        d.file for d in source.definitions.values()
+    }
+    indexed = (files - changed) | unread
     stale = {d.file for d in graph.definitions.values()} - indexed
     if stale:
         print(
