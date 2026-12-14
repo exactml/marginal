@@ -212,13 +212,38 @@ def test_find_out_of_diff_callers_counts_a_removed_line(repo):
         {
             "filename": "pkg/a.py",
             "patch": (
-                "@@ -2,5 +2,4 @@\n"
+                "@@ -2,6 +2,5 @@\n"
                 "     return 0\n"
                 " def changed():\n"
                 "     x = 1\n"
                 "-    print(x)\n"
                 "     return x\n"
                 " def after():\n"
+            ),
+        }
+    ]
+
+    changed = find_out_of_diff_callers(graph, files)
+
+    assert [c.definition.qualified_name for c in changed] == ["pkg.a.changed"]
+
+
+def test_find_out_of_diff_callers_skips_the_neighbour_above_an_edited_first_line(repo):
+    _write(repo, "pkg/a.py", NEIGHBOURS)
+    graph = build_python_graph(repo)
+
+    # `changed`'s signature is edited; `before` ends on the line right above it.
+    files = [
+        {
+            "filename": "pkg/a.py",
+            "patch": (
+                "@@ -1,5 +1,5 @@\n"
+                " def before():\n"
+                "     return 0\n"
+                "-def changed(a):\n"
+                "+def changed():\n"
+                "     x = 1\n"
+                "     return x\n"
             ),
         }
     ]
