@@ -133,7 +133,13 @@ def _python_repo(tmp_path):
     ]
 
 
+def _track(tmp_path):
+    """The graph reads only files git tracks; `git add -N` is enough."""
+    subprocess.run(["git", "add", "-N", "."], cwd=tmp_path, check=True)
+
+
 def _context(tmp_path, files):
+    _track(tmp_path)
     _, context = graph_and_context(str(tmp_path), files, enabled=True)
     return [(c.definition.qualified_name, [(s.file, s.line) for s in c.callers]) for c in context]
 
@@ -185,6 +191,8 @@ def test_files_the_index_misses_come_from_source(tmp_path):
         "    return calc_total(order, 'EUR')\n\n\ndef later(order):\n    return late(order)\n"
     )
 
+    _track(tmp_path)
+
     graph = build_graph(tmp_path, "index.scip")
 
     assert ("shop/late.py", 5) in [(s.file, s.line) for s in graph.callers["shop.order/calc_total"]]
@@ -206,6 +214,8 @@ def test_a_call_from_an_indexed_file_into_a_new_file_is_kept(tmp_path):
         + "\n\nfrom shop.late import late\n\n\ndef use_late(order):\n    return late(order)\n"
     )
 
+    _track(tmp_path)
+
     graph = build_graph(tmp_path, "index.scip")
 
     assert [s.file for s in graph.callers["shop.late.late"]] == ["shop/order.py"]
@@ -219,6 +229,8 @@ def test_a_malformed_index_falls_back_to_source(tmp_path, monkeypatch):
         raise IndexError("list index out of range")
 
     monkeypatch.setattr(importlib.import_module("marginal.graph.build"), "read_scip_index", broken)
+
+    _track(tmp_path)
 
     graph = build_graph(tmp_path, "index.scip")
 
@@ -239,11 +251,35 @@ def test_skips_documents_outside_the_repo(tmp_path):
     (tmp_path / "shop").mkdir()
     (tmp_path / "shop" / "a.py").write_text("def f():\nf()\n")
     (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    _track(tmp_path)
 
     graph, files = read_scip_index(tmp_path / "index.scip", tmp_path)
 
     assert files == {"shop/a.py"}
     assert {s.file for sites in graph.callers.values() for s in sites} <= {"shop/a.py"}
+
+
+def test_skips_documents_for_untracked_files(tmp_path):
+    """An index built after `pip install .` also covers its untracked `build/lib/` copy."""
+    from marginal.graph.indexes import scip_pb2
+
+    index = scip_pb2.Index()
+    for path, package in (("shop/a.py", "shop"), ("build/lib/shop/a.py", "build.lib.shop")):
+        symbol = f"scip-python python shop 0 `{package}.a`/f()."
+        document = index.documents.add(relative_path=path)
+        document.occurrences.add(range=[0, 4, 5], symbol=symbol, symbol_roles=1)
+        document.occurrences.add(range=[1, 0, 1], symbol=symbol)
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("def f():\nf()\n")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "-N", "shop"], cwd=tmp_path, check=True)
+
+    graph, files = read_scip_index(tmp_path / "index.scip", tmp_path)
+
+    assert files == {"shop/a.py"}
+    assert [d.file for d in graph.definitions.values()] == ["shop/a.py"]
 
 
 class _Occurrence:
@@ -307,6 +343,8 @@ def test_typescript_files_the_index_misses_come_from_tree_sitter(tmp_path):
         'export function late(o) {\n  return calcTotal(o, "EUR");\n}\n'
     )
     (tmp_path / "src" / "later.ts").write_text("late(null);\n")
+
+    _track(tmp_path)
 
     graph = build_graph(tmp_path, "index.scip")
 
