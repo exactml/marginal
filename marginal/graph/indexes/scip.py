@@ -129,7 +129,7 @@ def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> 
     """Whether a definition, or a reference to one, isn't at its recorded
     place in `text`. A reference may read as an import alias (`ct` after
     `calc_total as ct`)."""
-    aliases: set[str] | None = None
+    aliases: dict[str, set[str]] = {}
     for occurrence in occurrences:
         if occurrence.symbol not in definitions:
             continue
@@ -139,20 +139,27 @@ def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> 
             continue  # a name we can't read off the symbol, or one spanning lines
         if line >= len(text):
             return True
-        found = _at(text[line], start, end)
+        short = name.group(1)
         # An import's range can run on past the name: `calc_total as ct`.
-        if any(at.startswith(name.group(1)) for at in found):
+        here = re.compile(rf"{re.escape(short)}(?![\w$])")
+        found = _at(text[line], start, end)
+        if any(here.match(at) for at in _at(text[line], start, start + len(text[line]) * 4)):
             continue
         if occurrence.symbol_roles & _DEFINITION_ROLE:
             return True
-        if aliases is None:
-            aliases = set(_ALIAS.findall("\n".join(text)))
-        if not aliases & set(found):
+        if occurrence.symbol not in aliases:
+            aliases[occurrence.symbol] = _aliases(text, occurrences, occurrence.symbol, short)
+        if not aliases[occurrence.symbol] & set(found):
             return True
     return False
 
 
-_ALIAS = re.compile(r"\bas\s+([\w$]+)")
+def _aliases(text: list[str], occurrences, symbol: str, short: str) -> set[str]:
+    """The names `symbol` is imported as: `ct` on a line of its own that reads
+    `calc_total as ct` (Python) or `calcTotal as ct` (TypeScript)."""
+    alias = re.compile(rf"(?<![\w$]){re.escape(short)}\s+as\s+([\w$]+)")
+    lines = {o.range[0] for o in occurrences if o.symbol == symbol and o.range[0] < len(text)}
+    return {found for line in lines for found in alias.findall(text[line])}
 
 
 def _at(line: str, start: int, end: int) -> tuple[str, str, str]:
