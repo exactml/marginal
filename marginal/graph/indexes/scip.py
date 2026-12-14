@@ -140,11 +140,12 @@ def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> 
     return False
 
 
-def _at(line: str, start: int, end: int) -> tuple[str, str]:
-    """`line[start:end]` with the columns read as code points and as UTF-16
-    code units: indexers use either."""
+def _at(line: str, start: int, end: int) -> tuple[str, str, str]:
+    """`line[start:end]` with the columns read as code points, UTF-16 code
+    units and UTF-8 bytes: indexers use any of them."""
     utf16 = line.encode("utf-16-le")[start * 2 : end * 2].decode("utf-16-le", "replace")
-    return line[start:end], utf16
+    utf8 = line.encode()[start:end].decode(errors="replace")
+    return line[start:end], utf16, utf8
 
 
 def _hover_code(hover: str) -> str:

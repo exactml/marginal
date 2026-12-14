@@ -477,6 +477,8 @@ def test_a_definition_after_an_emoji_is_found_with_utf16_columns():
     start = len(line[: line.index("calcTotal")].encode("utf-16-le")) // 2
 
     assert "calcTotal" in _at(line, start, start + len("calcTotal"))
+    start = len(line[: line.index("calcTotal")].encode())
+    assert "calcTotal" in _at(line, start, start + len("calcTotal"))  # UTF-8 bytes
 
 
 def test_a_stale_file_no_source_builder_reads_keeps_its_index_data(tmp_path):
@@ -500,6 +502,7 @@ def test_a_stale_file_no_source_builder_reads_keeps_its_index_data(tmp_path):
     ).stdout
     (tmp_path / "index.scip.commit").write_text(commit)
     (tmp_path / "order.go").write_text("func Total() {}\n// edited\n")
+    (tmp_path / "main.go").write_text("Total()\n// edited\n")  # only calls, changed too
 
     graph = build_graph(tmp_path, "index.scip")
 
