@@ -6,7 +6,8 @@ import re
 import subprocess
 from collections import defaultdict
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from marginal.graph.errors import MissingExtraError, UnreadableIndexError
 from marginal.graph.schema import CallSite, Definition, SymbolGraph
@@ -121,7 +122,7 @@ def _root_prefix(repo_root: Path, project_root: str) -> str:
     uri = urlparse(project_root)
     if uri.scheme != "file":
         return ""
-    folder = Path(unquote(uri.path)).resolve()
+    folder = Path(url2pathname(uri.path)).resolve()
     root = repo_root.resolve()
     if folder == root or not folder.is_relative_to(root):
         return ""
