@@ -23,7 +23,7 @@ __all__ = ["build_graph"]
 
 # Files changed between two commits, shaped like `GitHubClient.get_compare_files`.
 Compare = Callable[[str, str], list[dict[str, object]]]
-_SHA = re.compile(r"[0-9a-f]{7,40}")
+_SHA = re.compile(r"[0-9a-f]{7,64}")  # sha1 or sha256
 # GitHub's compare API lists at most this many files and doesn't page them.
 _COMPARE_LIMIT = 300
 
@@ -213,7 +213,13 @@ def _same_name(index_name: str, file: str, source: SymbolGraph) -> str | None:
         definition = source.definitions.get(name)
         if definition is not None and definition.file == file:
             return name
-    return None
+    # A `src/` layout: the Python graph names the module from the path, `src.shop.order`.
+    below = [
+        name
+        for name, definition in source.definitions.items()
+        if definition.file == file and name.endswith(f".{module}.{short}")
+    ]
+    return below[0] if len(below) == 1 else None
 
 
 def _unique(sites: list[CallSite]) -> list[CallSite]:
