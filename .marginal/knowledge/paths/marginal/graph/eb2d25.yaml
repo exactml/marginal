@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: Keep unchanged files' index data when other indexed files have changed.
+why: Dropping the whole index on any mismatch (this issue's first plan) would drop
+  it on nearly every PR, since nearly every PR moves a line.
+about: marginal/graph/build.py
+source: marginal/graph/build.py:67
+pr: 406
+author: exactml
