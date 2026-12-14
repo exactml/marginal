@@ -41,7 +41,9 @@ oic = ["sqlalchemy>=2", "alembic>=1.13"]
 ui = ["starlette>=0.37", "uvicorn>=0.30"]
 # Reading callers from a SCIP index (`context.scip_index`); without it, the built-in graph.
 scip = ["protobuf>=4.25"]
-dev = ["ruff>=0.6", "pytest>=8", "pytest-asyncio>=0.24", "towncrier>=24.7", "anthropic>=0.34", "openai>=1.40", "starlette>=0.37", "uvicorn>=0.30", "httpx>=0.27", "protobuf>=4.25"]
+# TypeScript/JavaScript callers in the code graph; without it those files are skipped.
+ts = ["tree-sitter>=0.23", "tree-sitter-typescript>=0.23"]
+dev = ["ruff>=0.6", "pytest>=8", "pytest-asyncio>=0.24", "towncrier>=24.7", "anthropic>=0.34", "openai>=1.40", "starlette>=0.37", "uvicorn>=0.30", "httpx>=0.27", "protobuf>=4.25", "tree-sitter>=0.23", "tree-sitter-typescript>=0.23"]
 
 [tool.setuptools.packages.find]
 include = ["marginal*"]

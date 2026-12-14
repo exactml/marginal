@@ -293,3 +293,28 @@ def test_a_call_through_a_module_after_a_closing_brace_is_not_an_import():
     )
 
     assert lines == {0, 8, 9, 10}
+
+
+def test_typescript_files_the_index_misses_come_from_tree_sitter(tmp_path):
+    """`src/late.ts` was added after the index was built: tree-sitter supplies
+    its definition and calls, and its call into indexed `src/order.ts` lands
+    under the index's name for `calcTotal`."""
+    pytest.importorskip("tree_sitter_typescript")
+    shutil.copytree(FIXTURES / "ts", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "src" / "late.ts").write_text(
+        'import { calcTotal } from "./order";\n\n'
+        'export function late(o) {\n  return calcTotal(o, "EUR");\n}\n'
+    )
+    (tmp_path / "src" / "later.ts").write_text("late(null);\n")
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert graph.definitions["src/late.ts:late"].file == "src/late.ts"
+    assert [(s.file, s.line) for s in graph.callers["src/late.ts:late"]] == [("src/later.ts", 1)]
+    calc_total = next(
+        n
+        for n, d in graph.definitions.items()
+        if d.file == "src/order.ts" and n.endswith("calcTotal")
+    )
+    assert ("src/late.ts", 4) in [(s.file, s.line) for s in graph.callers[calc_total]]
