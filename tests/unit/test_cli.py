@@ -2076,7 +2076,7 @@ def test_review_omits_graph_context_when_code_graph_is_disabled(
 def test_review_skips_graph_context_outside_a_git_repo(
     tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
 ):
-    """`build_symbol_graph` needs `git ls-files`; outside a git working tree
+    """`build_python_graph` needs `git ls-files`; outside a git working tree
     it fails, and that failure must not fail the review -- just warn and
     skip the section, the same as `code_graph: false`."""
     monkeypatch.chdir(tmp_path)

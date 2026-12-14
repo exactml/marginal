@@ -2,7 +2,7 @@ import subprocess
 
 import pytest
 
-from marginal.graph import build_symbol_graph, find_out_of_diff_callers
+from marginal.graph import build_python_graph, find_out_of_diff_callers
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def _write(repo, relative_path, content):
 def test_find_out_of_diff_callers_surfaces_a_caller_outside_the_diff(repo):
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
     _write(repo, "pkg/b.py", "def use_helper():\n    return helper()\n")
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     files = [
         {
@@ -38,7 +38,7 @@ def test_find_out_of_diff_callers_surfaces_a_caller_outside_the_diff(repo):
 def test_find_out_of_diff_callers_excludes_a_caller_thats_also_in_the_diff(repo):
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
     _write(repo, "pkg/b.py", "def use_helper():\n    return helper()\n")
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     files = [
         {
@@ -68,7 +68,7 @@ def test_find_out_of_diff_callers_skips_unchanged_definitions(repo):
         "pkg/a.py",
         "def helper():\n    return 1\n\n\ndef untouched():\n    return 2\n",
     )
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     files = [
         {
@@ -84,7 +84,7 @@ def test_find_out_of_diff_callers_skips_unchanged_definitions(repo):
 
 def test_find_out_of_diff_callers_handles_a_missing_patch(repo):
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     files = [{"filename": "pkg/a.py"}]
 
@@ -97,7 +97,7 @@ def test_find_out_of_diff_callers_matches_a_hunk_that_only_partially_overlaps(re
         "pkg/a.py",
         "def helper():\n    return 1\n\n\ndef other():\n    return 2\n",
     )
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     # Hunk covers lines 2-3 (the tail of `helper` plus a blank line) --
     # only partially overlapping `helper`'s line_start..line_end span.
@@ -115,7 +115,7 @@ def test_find_out_of_diff_callers_matches_a_hunk_that_only_partially_overlaps(re
 
 def test_find_out_of_diff_callers_reports_each_touched_definition_once(repo):
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     # Two hunks in the same file both overlap `helper`'s span.
     files = [
@@ -146,7 +146,7 @@ def test_find_out_of_diff_callers_keeps_a_same_file_caller_outside_the_hunks(rep
         "def helper():\n    return 1\n" + "\n" * 30 + "def save():\n    return helper()\n",
     )
     _write(repo, "pkg/b.py", "def use_helper():\n    return helper()\n")
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
     files = [
         {
             "filename": "pkg/a.py",

@@ -2,14 +2,14 @@ import subprocess
 
 import pytest
 
-from marginal.graph import build_symbol_graph
+from marginal.graph import build_python_graph
 
 
 @pytest.fixture
 def repo(tmp_path):
     """A `tmp_path` initialized as an empty git repo.
 
-    `build_symbol_graph` lists files via `git ls-files`, so every fixture
+    `build_python_graph` lists files via `git ls-files`, so every fixture
     needs a real (if commit-less) repo underneath it -- `git init` alone is
     enough, `--others --exclude-standard` doesn't require any commits.
     """
@@ -23,7 +23,7 @@ def _write(repo, relative_path, content):
     path.write_text(content)
 
 
-def test_build_symbol_graph_indexes_module_and_class_level_definitions(repo):
+def test_build_python_graph_indexes_module_and_class_level_definitions(repo):
     _write(
         repo,
         "pkg/a.py",
@@ -36,7 +36,7 @@ def test_build_symbol_graph_indexes_module_and_class_level_definitions(repo):
         "        return helper()\n",
     )
 
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     assert set(graph.definitions) == {"pkg.a.helper", "pkg.a.Widget", "pkg.a.Widget.render"}
     helper = graph.definitions["pkg.a.helper"]
@@ -44,19 +44,19 @@ def test_build_symbol_graph_indexes_module_and_class_level_definitions(repo):
     assert (helper.line_start, helper.line_end) == (1, 2)
 
 
-def test_build_symbol_graph_skips_functions_nested_inside_a_function(repo):
+def test_build_python_graph_skips_functions_nested_inside_a_function(repo):
     _write(
         repo,
         "pkg/a.py",
         "def outer():\n    def inner():\n        return 1\n    return inner()\n",
     )
 
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     assert set(graph.definitions) == {"pkg.a.outer"}
 
 
-def test_build_symbol_graph_resolves_a_call_to_its_out_of_file_definition(repo):
+def test_build_python_graph_resolves_a_call_to_its_out_of_file_definition(repo):
     _write(
         repo,
         "pkg/a.py",
@@ -68,13 +68,13 @@ def test_build_symbol_graph_resolves_a_call_to_its_out_of_file_definition(repo):
         "from pkg.a import Widget\n\n\ndef use_widget():\n    return Widget().render()\n",
     )
 
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     render_callers = graph.callers["pkg.a.Widget.render"]
     assert [(site.file, site.line) for site in render_callers] == [("pkg/b.py", 5)]
 
 
-def test_build_symbol_graph_prefers_the_same_module_definition_when_names_collide(repo):
+def test_build_python_graph_prefers_the_same_module_definition_when_names_collide(repo):
     _write(repo, "pkg/b.py", "def shared():\n    pass\n")
     _write(
         repo,
@@ -82,13 +82,13 @@ def test_build_symbol_graph_prefers_the_same_module_definition_when_names_collid
         "def shared():\n    pass\n\n\ndef caller():\n    return shared()\n",
     )
 
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     assert "pkg.c.shared" in graph.callers
     assert "pkg.b.shared" not in graph.callers
 
 
-def test_build_symbol_graph_leaves_a_globally_ambiguous_call_unresolved(repo):
+def test_build_python_graph_leaves_a_globally_ambiguous_call_unresolved(repo):
     _write(repo, "pkg/a.py", "def shared():\n    pass\n")
     _write(repo, "pkg/b.py", "def shared():\n    pass\n")
     _write(
@@ -97,38 +97,38 @@ def test_build_symbol_graph_leaves_a_globally_ambiguous_call_unresolved(repo):
         "def caller():\n    return shared()\n",
     )
 
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     assert graph.callers.get("pkg.a.shared", []) == []
     assert graph.callers.get("pkg.b.shared", []) == []
 
 
-def test_build_symbol_graph_ignores_gitignored_files(repo):
+def test_build_python_graph_ignores_gitignored_files(repo):
     (repo / ".gitignore").write_text("ignored/\n")
     _write(repo, "ignored/a.py", "def should_not_appear():\n    pass\n")
     _write(repo, "pkg/a.py", "def should_appear():\n    pass\n")
 
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     assert set(graph.definitions) == {"pkg.a.should_appear"}
 
 
-def test_build_symbol_graph_handles_a_repo_with_no_python_files(repo):
+def test_build_python_graph_handles_a_repo_with_no_python_files(repo):
     (repo / "README.md").write_text("hello")
 
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     assert graph.definitions == {}
     assert graph.callers == {}
 
 
-def test_build_symbol_graph_skips_a_file_that_does_not_parse(repo):
+def test_build_python_graph_skips_a_file_that_does_not_parse(repo):
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
     _write(repo, "pkg/b.py", "from pkg.a import helper\n\n\ndef use():\n    return helper()\n")
     # Kept broken on purpose, like Django's tests_syntax_error.py fixture.
     _write(repo, "pkg/broken.py", "def broken(:\n")
 
-    graph = build_symbol_graph(repo)
+    graph = build_python_graph(repo)
 
     assert graph.unparsed_files == ["pkg/broken.py"]
     assert set(graph.definitions) == {"pkg.a.helper", "pkg.b.use"}

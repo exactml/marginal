@@ -5,7 +5,7 @@ import pytest
 from marginal.graph import (
     build,
     build_graph,
-    build_symbol_graph,
+    build_python_graph,
     build_typescript_graph,
     find_out_of_diff_callers,
 )
@@ -268,13 +268,13 @@ def test_lists_a_non_utf8_file_as_unparsed(repo):
     assert graph.unparsed_files == ["a.ts"]
 
 
-def test_python_files_get_the_same_graph_as_build_symbol_graph(repo):
+def test_python_files_get_the_same_graph_as_build_python_graph(repo):
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
     _write(repo, "pkg/b.py", "def use():\n    return helper()\n")
     _write(repo, "src/a.ts", "export function helper() {}\n")
 
     graph = build_graph(repo)
-    python = build_symbol_graph(repo)
+    python = build_python_graph(repo)
 
     assert {k: v for k, v in graph.definitions.items() if k.startswith("pkg.")} == (
         python.definitions

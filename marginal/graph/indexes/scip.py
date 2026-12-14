@@ -1,0 +1,213 @@
+"""Read a SCIP index (https://github.com/sourcegraph/scip) into a `SymbolGraph`."""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from pathlib import Path
+
+from marginal.graph.errors import MissingExtraError, UnreadableIndexError
+from marginal.graph.schema import CallSite, Definition, SymbolGraph
+
+__all__ = ["read_scip_index"]
+
+_DEFINITION_ROLE = 1
+
+
+def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]]:
+    """The functions and methods an indexer found, and every reference to
+    each from elsewhere in the repo, plus the files the index covers.
+
+    `index` is a SCIP index built by the user's own workflow (marginal never
+    runs an indexer); its document paths are taken as relative to
+    `repo_root`. A reference counts as a caller whether it's a call or a
+    function passed by name (`key=order_size`), except one on an import
+    statement. Raises `MissingExtraError` without protobuf (the `scip`
+    extra) and `UnreadableIndexError` on an index that can't be read,
+    doesn't parse or holds no documents.
+    """
+    try:
+        from google.protobuf.message import DecodeError
+
+        from marginal.graph.indexes import scip_pb2
+    except ImportError as exc:
+        raise MissingExtraError("it needs protobuf: pip install 'marginal-review[scip]'") from exc
+
+    parsed = scip_pb2.Index()
+    try:
+        parsed.ParseFromString(index.read_bytes())
+    except (OSError, DecodeError) as exc:
+        raise UnreadableIndexError(f"{index} isn't a readable SCIP index: {exc}") from exc
+    if not parsed.documents:
+        raise UnreadableIndexError(f"{index} has no documents")
+    # The index can come from the PR itself: a path outside the repo is never read or cited.
+    documents = [d for d in parsed.documents if _inside(repo_root, d.relative_path)]
+
+    hovers = {
+        info.symbol: info.documentation[0]
+        for document in documents
+        for info in document.symbols
+        if info.documentation
+    }
+    definitions: dict[str, Definition] = {}
+    names: set[str] = set()
+    for document in documents:
+        for occurrence in document.occurrences:
+            symbol = occurrence.symbol
+            if occurrence.symbol_roles & _DEFINITION_ROLE and _is_callable(
+                symbol, hovers.get(symbol, "")
+            ):
+                name = _qualified_name(symbol)
+                if name in names and symbol not in definitions:
+                    # Same path in two packages of a monorepo: keep the full symbol.
+                    name = symbol
+                names.add(name)
+                definitions[symbol] = _definition(name, document.relative_path, occurrence)
+
+    callers: dict[str, list[CallSite]] = defaultdict(list)
+    for document in documents:
+        text = _source_lines(repo_root / document.relative_path)
+        import_lines = _import_lines(text, document.occurrences)
+        for occurrence in document.occurrences:
+            line = occurrence.range[0]
+            if (
+                occurrence.symbol in definitions
+                and not occurrence.symbol_roles & _DEFINITION_ROLE
+                and line not in import_lines
+                and (not occurrence.symbol.endswith("#") or _constructs(text, occurrence.range))
+            ):
+                callers[definitions[occurrence.symbol].qualified_name].append(
+                    CallSite(file=document.relative_path, line=line + 1)
+                )
+
+    by_name = {d.qualified_name: d for d in definitions.values()}
+    files = {document.relative_path for document in documents}
+    return SymbolGraph(definitions=by_name, callers=dict(callers)), files
+
+
+def _inside(repo_root: Path, relative_path: str) -> bool:
+    root = repo_root.resolve()
+    return (
+        bool(relative_path)
+        and not Path(relative_path).is_absolute()
+        and (root / relative_path).resolve().is_relative_to(root)
+    )
+
+
+def _hover_code(hover: str) -> str:
+    """The first code line of a hover: `var f: (x: T) => U` from its fenced block."""
+    lines = [line for line in hover.splitlines() if line.strip() and not line.startswith("```")]
+    return lines[0].strip() if lines else ""
+
+
+# A variable whose type is a function: `var orderSize: (order: Order) => number`.
+_FUNCTION_VALUE = re.compile(r"^(?:var|let|const) [\w$]+: (?:<[^>]*>)?\(.*\) =>")
+
+
+def _is_callable(symbol: str, hover: str) -> bool:
+    """A function or method (`name().`, or `name(+1).` for an overload), a
+    class (its callers are the calls that construct it), or a variable whose
+    hover says it holds a function, such as `const f = () => {...}`."""
+    if symbol.startswith("local "):
+        return False
+    if symbol.endswith(")."):
+        return True
+    code = _hover_code(hover)
+    if symbol.endswith("#"):
+        return code.startswith("class ")
+    return symbol.endswith(".") and bool(_FUNCTION_VALUE.match(code))
+
+
+def _constructs(text: list[str], span) -> bool:
+    """Whether the class reference at `span` constructs it: `Order(...)` or
+    `new Order`, not a type annotation or `isinstance(x, Order)`.
+    shortcut: columns are taken as character offsets, true for ASCII
+    lines; a non-ASCII line before the name can shift them.
+    """
+    line, start, end = span[0], span[1], span[-1]
+    if line >= len(text) or len(span) != 3:
+        return False
+    return text[line][end:].lstrip().startswith("(") or text[line][:start].rstrip().endswith("new")
+
+
+def _source_lines(source: Path) -> list[str]:
+    try:
+        return source.read_text().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def _definition(name: str, file: str, occurrence) -> Definition:
+    # SCIP ranges are 0-based; a 3-element range is a single line.
+    span = occurrence.enclosing_range or occurrence.range
+    start = span[0]
+    end = span[2] if len(span) == 4 else start
+    return Definition(
+        qualified_name=name,
+        file=file,
+        line_start=start + 1,
+        line_end=end + 1,
+    )
+
+
+def _qualified_name(symbol: str) -> str:
+    """The symbol's descriptors without scheme and package:
+    `scip-python python shop 0.1.0 \\`shop.order\\`/Order#save().` becomes
+    `shop.order/Order#save`, and a class `shop.order/Order#` becomes
+    `shop.order/Order`."""
+    descriptors = symbol.split(" ", 4)[-1]
+    return descriptors.replace("`", "").removesuffix("#").removesuffix(".").removesuffix("()")
+
+
+def _is_module(symbol: str) -> bool:
+    # scip-typescript names a module `src/\`order.ts\`/`, scip-python `\`shop.order\`/__init__:`.
+    return symbol.endswith("/") or symbol.endswith("/__init__:")
+
+
+def _import_lines(text: list[str], occurrences) -> set[int]:
+    """0-based lines of the import statements in one document, given its
+    source `text`.
+
+    Neither scip-python nor scip-typescript sets the `Import` role, but
+    both emit a reference to the imported module on the import statement.
+    A line that references a module counts only when it reads as an import
+    (`import`, `from`, `export ... from`, `require(`), so a call through a
+    module name (`shop.order.calc_total()`, `order.calcTotal()`) stays a
+    call. shortcut: a statement spanning lines is followed by its brackets
+    in the source text -- `from m import (` down to `)`, a closing `}` up to
+    its `{` -- so a bracket inside a string there could cut it short;
+    replace with the parser from the tree-sitter fallback if it does.
+    """
+    modules = {
+        o.range[0]
+        for o in occurrences
+        if not o.symbol_roles & _DEFINITION_ROLE and _is_module(o.symbol)
+    }
+    lines: set[int] = set()
+    for anchor in modules:
+        if anchor >= len(text):
+            continue
+        head = text[anchor].lstrip()
+        # A line opening with `}` counts only as the end of an import (`} from "m"`),
+        # not as a call after a block (`} else if (order.calcTotal(o)) {`).
+        if not (
+            head.startswith(("import ", "from "))
+            or (head.startswith(("export ", "}")) and " from " in head)
+            or "require(" in head
+        ):
+            continue
+        first = last = anchor
+        if head.startswith("}"):
+            # Up to the line that opens the brace: `import {` or `const {`.
+            depth = 0
+            while first >= 0:
+                depth += text[first].count("}") - text[first].count("{")
+                if depth <= 0:
+                    break
+                first -= 1
+            first = max(first, 0)
+        elif head.startswith("from") and "(" in head and ")" not in head:
+            while last + 1 < len(text) and ")" not in text[last]:
+                last += 1
+        lines.update(range(first, last + 1))
+    return lines

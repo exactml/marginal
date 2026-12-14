@@ -1,4 +1,4 @@
-"""TypeScript/JavaScript symbol graph, parsed with tree-sitter."""
+"""TypeScript/JavaScript code graph, parsed with tree-sitter."""
 
 from __future__ import annotations
 

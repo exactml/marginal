@@ -1,0 +1,320 @@
+import importlib
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from marginal.context import graph_and_context
+from marginal.graph import build_graph
+from marginal.graph.errors import UnreadableIndexError
+from marginal.graph.indexes.scip import _import_lines, _is_callable, read_scip_index
+
+FIXTURES = Path(__file__).parent / "fixtures" / "scip"
+
+
+def _callers(language):
+    root = FIXTURES / language
+    graph, _ = read_scip_index(root / "index.scip", root)
+    return graph, {
+        name: [(site.file, site.line) for site in sites] for name, sites in graph.callers.items()
+    }
+
+
+def test_python_callers_resolve_aliases_and_same_named_methods():
+    _, callers = _callers("py")
+
+    assert callers == {
+        "shop.order/calc_total": [
+            ("shop/checkout.py", 5),
+            ("shop/legacy.py", 5),  # `ct(...)`, imported `as ct`
+            ("shop/modcall.py", 6),  # `shop.order.calc_total(...)` after `import shop.order`
+            ("shop/report.py", 12),
+            ("tests/check_order.py", 5),
+        ],
+        "shop.order/order_size": [("shop/report.py", 8)],  # `key=order_size`
+        "shop.order/Order": [("tests/check_order.py", 5)],  # `Order()`, not `order: Order`
+        "shop.order/Order#save": [("shop/checkout.py", 6)],
+        "shop.order/User#save": [("shop/admin.py", 5)],
+    }
+
+
+def test_typescript_callers_resolve_aliases_and_same_named_methods():
+    _, callers = _callers("ts")
+
+    assert callers == {
+        "src/order.ts/calcTotal": [
+            ("src/checkout.ts", 4),
+            ("src/legacy.ts", 4),  # `ct(...)`, imported `as ct`
+            ("src/modcall.ts", 5),  # `order.calcTotal(...)` after `import * as order`
+            ("src/report.ts", 16),
+            ("test/order.test.ts", 5),
+        ],
+        "src/order.ts/orderSize": [
+            ("src/report.ts", 8),
+            ("src/report.ts", 8),
+            ("src/report.ts", 12),  # `orders.map(orderSize)`
+        ],
+        "src/order.ts/Order": [("test/order.test.ts", 4)],  # `new Order()`, not `o: Order`
+        "src/order.ts/Order#save": [("src/checkout.ts", 5)],
+        "src/order.ts/User#save": [("src/admin.ts", 4)],
+        "test/order.test.ts/testCalcTotal": [("test/order.test.ts", 7)],
+    }
+
+
+@pytest.mark.parametrize("language", ["py", "ts"])
+def test_multi_line_import_is_not_a_caller(language):
+    _, callers = _callers(language)
+
+    report = "shop/report.py" if language == "py" else "src/report.ts"
+    import_lines = {1, 2, 3, 4, 5}
+    assert not [
+        site
+        for sites in callers.values()
+        for site in sites
+        if site[0] == report and site[1] in import_lines
+    ]
+
+
+def test_definitions_span_their_body_including_an_arrow_function_const():
+    graph, _ = _callers("ts")
+
+    size = graph.definitions["src/order.ts/orderSize"]
+    save = graph.definitions["src/order.ts/User#save"]
+    assert (size.file, size.line_start, size.line_end) == ("src/order.ts", 7, 9)
+    assert (save.line_start, save.line_end) == (19, 21)
+    # Classes are, for their constructor calls; fields and interfaces aren't.
+    assert {"src/order.ts/Order", "src/order.ts/User"} <= set(graph.definitions)
+    assert not {"src/order.ts/Order#lines", "src/order.ts/Line"} & set(graph.definitions)
+
+
+@pytest.mark.parametrize(
+    ("language", "name"), [("py", "shop.config/RATES"), ("ts", "src/config.ts/RATES")]
+)
+def test_a_multi_line_constant_is_not_a_callable(language, name):
+    graph, callers = _callers(language)
+
+    assert name not in graph.definitions
+    assert name not in callers
+
+
+@pytest.mark.parametrize(
+    ("hover", "callable_"),
+    [
+        ("```ts\nvar orderSize: (order: Order) => number\n```", True),
+        ("```ts\nconst pick: <T>(items: T[]) => T\n```", True),
+        ("```ts\nvar RATES: { EUR: number; USD: number; }\n```", False),
+        ("```ts\nvar handlers: { onSave: () => void; }\n```", False),
+    ],
+)
+def test_a_variable_is_callable_only_when_its_hover_type_is_a_function(hover, callable_):
+    """Whatever span the indexer gives its definition."""
+    assert _is_callable("scip-typescript npm fx 1.0.0 src/`a.ts`/x.", hover) is callable_
+
+
+@pytest.mark.parametrize("content", [b"not a scip index", b""])
+def test_unreadable_index_raises_unreadable_index_error(tmp_path, content):
+    (tmp_path / "index.scip").write_bytes(content)
+
+    with pytest.raises(UnreadableIndexError):
+        read_scip_index(tmp_path / "index.scip", tmp_path)
+
+
+def _python_repo(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "a.py").write_text("def helper():\n    return 1\n")
+    (tmp_path / "b.py").write_text("from a import helper\n\n\ndef use():\n    return helper()\n")
+    return [
+        {
+            "filename": "a.py",
+            "patch": "@@ -1,2 +1,2 @@\n def helper():\n-    return 0\n+    return 1",
+        }
+    ]
+
+
+def _context(tmp_path, files):
+    _, context = graph_and_context(str(tmp_path), files, enabled=True)
+    return [(c.definition.qualified_name, [(s.file, s.line) for s in c.callers]) for c in context]
+
+
+def test_without_an_index_the_built_in_graph_is_used(tmp_path, capsys):
+    files = _python_repo(tmp_path)
+
+    assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
+    assert capsys.readouterr().err == ""
+
+
+def test_an_index_in_the_repo_root_is_read(tmp_path):
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    files = [{"filename": "shop/order.py", "patch": "@@ -13,2 +13,2 @@\n def save(self):\n-x\n+y"}]
+
+    # The edit is inside `Order` too, whose callers are the calls that construct it.
+    assert _context(tmp_path, files) == [
+        ("shop.order/Order", [("tests/check_order.py", 5)]),
+        ("shop.order/Order#save", [("shop/checkout.py", 6)]),
+    ]
+
+
+def test_a_corrupt_index_falls_back_with_a_warning(tmp_path, capsys):
+    files = _python_repo(tmp_path)
+    (tmp_path / "index.scip").write_bytes(b"not a scip index")
+
+    assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
+    assert "couldn't read SCIP index index.scip, using the built-in" in capsys.readouterr().err
+
+
+def test_without_protobuf_the_index_falls_back_with_a_warning(tmp_path, capsys, monkeypatch):
+    files = _python_repo(tmp_path)
+    shutil.copy(FIXTURES / "py" / "index.scip", tmp_path)
+    monkeypatch.setitem(sys.modules, "google.protobuf.message", None)
+
+    assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
+    assert "marginal-review[scip]" in capsys.readouterr().err
+
+
+def test_files_the_index_misses_come_from_source(tmp_path):
+    """`shop/late.py` was added after the index was built: its definition and
+    its calls come from the Python builder, and its call into an indexed
+    file lands under the index's name for that definition."""
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "shop" / "late.py").write_text(
+        "from shop.order import calc_total\n\n\ndef late(order):\n"
+        "    return calc_total(order, 'EUR')\n\n\ndef later(order):\n    return late(order)\n"
+    )
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert ("shop/late.py", 5) in [(s.file, s.line) for s in graph.callers["shop.order/calc_total"]]
+    assert graph.definitions["shop.late.late"].file == "shop/late.py"
+    assert [(s.file, s.line) for s in graph.callers["shop.late.late"]] == [("shop/late.py", 9)]
+    # An indexed file's definitions come from the index only.
+    assert "shop.order.calc_total" not in graph.definitions
+
+
+def test_a_call_from_an_indexed_file_into_a_new_file_is_kept(tmp_path):
+    """An indexed file edited to call a function added after the index was
+    built: the index can't hold that call, so the source graph's is kept."""
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "shop" / "late.py").write_text("def late(order):\n    return order\n")
+    order = tmp_path / "shop" / "order.py"
+    order.write_text(
+        order.read_text()
+        + "\n\nfrom shop.late import late\n\n\ndef use_late(order):\n    return late(order)\n"
+    )
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert [s.file for s in graph.callers["shop.late.late"]] == ["shop/order.py"]
+
+
+def test_a_malformed_index_falls_back_to_source(tmp_path, monkeypatch):
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+
+    def broken(index, repo_root):
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr(importlib.import_module("marginal.graph.build"), "read_scip_index", broken)
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert "shop.order.calc_total" in graph.definitions
+
+
+def test_skips_documents_outside_the_repo(tmp_path):
+    """A crafted index (it can come from the PR) can't point at `../.env` or `/proc`."""
+    from marginal.graph.indexes import scip_pb2
+
+    index = scip_pb2.Index()
+    for path in ("shop/a.py", "../outside.py", "/etc/passwd", "shop/../../x.py"):
+        document = index.documents.add(relative_path=path)
+        document.occurrences.add(
+            range=[0, 4, 5], symbol="scip-python python shop 0 `shop.a`/f().", symbol_roles=1
+        )
+        document.occurrences.add(range=[1, 0, 1], symbol="scip-python python shop 0 `shop.a`/f().")
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "a.py").write_text("def f():\nf()\n")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+
+    graph, files = read_scip_index(tmp_path / "index.scip", tmp_path)
+
+    assert files == {"shop/a.py"}
+    assert {s.file for sites in graph.callers.values() for s in sites} <= {"shop/a.py"}
+
+
+class _Occurrence:
+    def __init__(self, line, symbol):
+        self.range = [line, 0, 1]
+        self.symbol = symbol
+        self.symbol_roles = 0
+
+
+def test_a_require_destructure_marks_only_its_own_lines():
+    """The walk up from `} = require(...)` stops at its `const {`, not at the
+    first `import` above it, so the call in between stays a caller."""
+    text = [
+        'import { Order } from "./order";',
+        "export function total() {",
+        "  return calcTotal();",
+        "}",
+        "const {",
+        "  calcTotal,",
+        '} = require("./order");',
+    ]
+    module = "scip-typescript npm fx 1.0.0 src/`order.ts`/"
+
+    lines = _import_lines(text, [_Occurrence(0, module), _Occurrence(6, module)])
+
+    assert lines == {0, 4, 5, 6}
+
+
+def test_a_call_through_a_module_after_a_closing_brace_is_not_an_import():
+    text = [
+        'import * as order from "./order";',
+        "function f(o) {",
+        "  if (!o) {",
+        "    return 0;",
+        "  } else if (order.calcTotal(o) > 0) {",
+        "    return 1;",
+        "  }",
+        "}",
+        "import {",
+        "  calcTotal,",
+        '} from "./order";',
+    ]
+    module = "scip-typescript npm fx 1.0.0 src/`order.ts`/"
+
+    lines = _import_lines(
+        text, [_Occurrence(0, module), _Occurrence(4, module), _Occurrence(10, module)]
+    )
+
+    assert lines == {0, 8, 9, 10}
+
+
+def test_typescript_files_the_index_misses_come_from_tree_sitter(tmp_path):
+    """`src/late.ts` was added after the index was built: tree-sitter supplies
+    its definition and calls, and its call into indexed `src/order.ts` lands
+    under the index's name for `calcTotal`."""
+    pytest.importorskip("tree_sitter_typescript")
+    shutil.copytree(FIXTURES / "ts", tmp_path, dirs_exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "src" / "late.ts").write_text(
+        'import { calcTotal } from "./order";\n\n'
+        'export function late(o) {\n  return calcTotal(o, "EUR");\n}\n'
+    )
+    (tmp_path / "src" / "later.ts").write_text("late(null);\n")
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert graph.definitions["src/late.ts:late"].file == "src/late.ts"
+    assert [(s.file, s.line) for s in graph.callers["src/late.ts:late"]] == [("src/later.ts", 1)]
+    calc_total = next(
+        n
+        for n, d in graph.definitions.items()
+        if d.file == "src/order.ts" and n.endswith("calcTotal")
+    )
+    assert ("src/late.ts", 4) in [(s.file, s.line) for s in graph.callers[calc_total]]
