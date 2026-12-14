@@ -32,16 +32,16 @@ class ChangedDefinition(BaseModel):
 def find_out_of_diff_callers(
     graph: SymbolGraph, files: list[dict[str, object]]
 ) -> list[ChangedDefinition]:
-    """Every `graph` definition a PR's diff touches, with its out-of-diff callers.
+    """Every `graph` definition a PR's diff changes, with its out-of-diff callers.
 
     `files` is the same GitHub "pull request files" shape `marginal.cli.review`
     already works with: each entry's `filename` and `patch` (a unified diff,
     absent or empty for a binary/oversized file GitHub didn't send one for --
     that file simply contributes no hunks, and so no changed definitions). A
-    definition counts as touched if any hunk's new-file line range overlaps
-    its `line_start`..`line_end` span; an unchanged definition is skipped
-    entirely, and a definition touched by more than one hunk is only
-    reported once.
+    definition counts as changed if its `line_start`..`line_end` span holds an
+    added line or the spot a line was removed from. The context lines around
+    an edit don't count, so a definition that only sits next to one is
+    skipped. A definition changed in more than one place is reported once.
 
     A caller counts as out of the diff unless its line is inside one of the
     diff's hunks, the part the model already sees -- a caller elsewhere in a
@@ -58,7 +58,7 @@ def find_out_of_diff_callers(
         filename = str(file["filename"])
         patch = str(file.get("patch", ""))
         candidates = definitions_by_file.get(filename, [])
-        for start, end in _hunk_ranges(patch):
+        for start, end in _changed_ranges(patch):
             for definition in candidates:
                 if definition.qualified_name in changed:
                     continue
@@ -81,6 +81,29 @@ def find_out_of_diff_callers(
 
 def _in_hunks(site: CallSite, hunks: dict[str, list[tuple[int, int]]]) -> bool:
     return any(start <= site.line <= end for start, end in hunks.get(site.file, []))
+
+
+def _changed_ranges(patch: str) -> list[tuple[int, int]]:
+    """The new-file `(start, end)` line ranges `patch` adds or removes lines at.
+
+    A removed line has no new-file line, so it marks the lines on both sides
+    of where it was.
+    """
+    ranges: list[tuple[int, int]] = []
+    line = 0
+    for text in patch.splitlines():
+        if match := _HUNK_HEADER.match(text):
+            line = int(match.group(1))
+        elif not line:
+            continue  # file headers before the first hunk, or a deleted file
+        elif text.startswith("+"):
+            ranges.append((line, line))
+            line += 1
+        elif text.startswith("-"):
+            ranges.append((max(line - 1, 1), line))
+        elif not text.startswith("\\"):
+            line += 1
+    return ranges
 
 
 def _hunk_ranges(patch: str) -> list[tuple[int, int]]:
