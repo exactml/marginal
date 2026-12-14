@@ -76,10 +76,12 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
                 names.add(name)
                 definitions[symbol] = _definition(name, document.relative_path, occurrence)
 
-    texts = {d.relative_path: _source_lines(repo_root / d.relative_path) for d in documents}
+    moved: set[str] = set()
     callers: dict[str, list[CallSite]] = defaultdict(list)
     for document in documents:
-        text = texts[document.relative_path]
+        text = _source_lines(repo_root / document.relative_path)
+        if _moved(text, document.occurrences, definitions):
+            moved.add(document.relative_path)
         import_lines = _import_lines(text, document.occurrences)
         for occurrence in document.occurrences:
             line = occurrence.range[0]
@@ -94,11 +96,7 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
                 )
 
     by_name = {d.qualified_name: d for d in definitions.values()}
-    files = {
-        d.relative_path
-        for d in documents
-        if not _moved(texts[d.relative_path], d.occurrences, definitions)
-    }
+    files = {d.relative_path for d in documents} - moved
     return SymbolGraph(definitions=by_name, callers=dict(callers)), files
 
 

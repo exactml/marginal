@@ -48,6 +48,9 @@ def build_graph(
     if index is None:
         return source
     graph, files = index
+    in_index = {d.file for d in graph.definitions.values()} | {
+        site.file for sites in graph.callers.values() for site in sites
+    }
     changed = _changed_since_index(root, Path(str(scip_index) + ".commit"), compare)
     if changed is None:
         print(
@@ -55,12 +58,9 @@ def build_graph(
             f"{_COMPARE_LIMIT} files behind, using the built-in code graph",
             file=sys.stderr,
         )
-        return source
+        changed = in_index
     # A file no source builder reads (Go, Java, or TS without the `ts` extra)
     # keeps its index data even when stale: it's all there is for it.
-    in_index = {d.file for d in graph.definitions.values()} | {
-        site.file for sites in graph.callers.values() for site in sites
-    }
     unread = {f for f in in_index if not _source_reads(f) and (root / f).is_file()}
     indexed = (files - changed) | unread
     stale = {d.file for d in graph.definitions.values()} - indexed
@@ -86,8 +86,8 @@ def _changed_since_index(
     if not _SHA.fullmatch(commit):
         return set()
     try:
-        names = _git(repo_root, "diff", "--name-only", "--no-renames", "--relative", commit)
-        return set(names.splitlines())
+        names = _git(repo_root, "diff", "-z", "--name-only", "--no-renames", "--relative", commit)
+        return set(names.split("\0")) - {""}
     except subprocess.CalledProcessError:
         pass  # a shallow clone doesn't have the commit
     if compare is None:
