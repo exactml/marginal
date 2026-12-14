@@ -2,28 +2,103 @@
 
 from __future__ import annotations
 
+import re
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from marginal.graph.indexes.scip import read_scip_index
 from marginal.graph.languages.python import build_python_graph
 from marginal.graph.languages.typescript import build_typescript_graph
-from marginal.graph.schema import SymbolGraph
+from marginal.graph.schema import CallSite, SymbolGraph
 
 __all__ = ["build_graph"]
 
+# Files changed between two commits, shaped like `GitHubClient.get_compare_files`.
+Compare = Callable[[str, str], list[dict[str, object]]]
+_SHA = re.compile(r"[0-9a-f]{7,40}")
+# GitHub's compare API lists at most this many files and doesn't page them.
+_COMPARE_LIMIT = 300
 
-def build_graph(repo_root: Path | str, scip_index: Path | str | None = None) -> SymbolGraph:
+
+def build_graph(
+    repo_root: Path | str,
+    scip_index: Path | str | None = None,
+    compare: Compare | None = None,
+) -> SymbolGraph:
     """The code graph for `repo_root`.
 
     With a readable SCIP index at `scip_index` (relative to `repo_root`),
     the files it covers come from the index and every other file from the
-    source builders. Without one, or with one that can't be read (a warning
-    says why), the whole graph comes from source.
+    source builders. A file changed since the index was built comes from
+    source too: the commit it was built from is read from `<scip_index>.commit`,
+    and the changed files from `git diff`, or from `compare` when that
+    commit isn't in the clone. Without one, or with one that can't be read
+    (a warning says why), the whole graph comes from source.
     """
-    index = _read_index(Path(repo_root), scip_index)
+    root = Path(repo_root)
+    index = _read_index(root, scip_index)
     source = _from_source(repo_root)
-    return source if index is None else _mix(*index, source)
+    if index is None:
+        return source
+    graph, files = index
+    changed = _changed_since_index(root, Path(str(scip_index) + ".commit"), compare)
+    if changed is None:
+        print(
+            f"marginal review: warning: SCIP index {scip_index} is more than "
+            f"{_COMPARE_LIMIT} files behind, using the built-in code graph",
+            file=sys.stderr,
+        )
+        return source
+    indexed = files - changed
+    stale = {d.file for d in graph.definitions.values()} - indexed
+    if stale:
+        print(
+            f"marginal review: note: {len(stale)} file(s) changed since {scip_index} "
+            "was built; their callers come from the built-in code graph",
+            file=sys.stderr,
+        )
+    return _mix(graph, indexed, source)
+
+
+def _changed_since_index(
+    repo_root: Path, commit_file: Path, compare: Compare | None
+) -> set[str] | None:
+    """The files changed from the commit in `commit_file` to the checkout,
+    working tree included: empty when that's unknown, `None` past the
+    compare API's limit."""
+    try:
+        commit = (repo_root / commit_file).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return set()
+    if not _SHA.fullmatch(commit):
+        return set()
+    try:
+        return set(_git(repo_root, "diff", "--name-only", "--no-renames", commit).splitlines())
+    except subprocess.CalledProcessError:
+        pass  # a shallow clone doesn't have the commit
+    if compare is None:
+        return set()
+    try:
+        files = compare(commit, _git(repo_root, "rev-parse", "HEAD").strip())
+    except Exception as exc:  # noqa: BLE001 - a commit GitHub doesn't know, no token, ...
+        print(
+            f"marginal review: warning: couldn't list files changed since {commit[:7]}: {exc}",
+            file=sys.stderr,
+        )
+        return set()
+    if len(files) >= _COMPARE_LIMIT:
+        return None
+    return {str(f["filename"]) for f in files} | {
+        str(f["previous_filename"]) for f in files if f.get("previous_filename")
+    }
+
+
+def _git(repo_root: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=repo_root, capture_output=True, check=True, text=True
+    ).stdout
 
 
 def _read_index(repo_root: Path, scip_index: Path | str | None):
@@ -50,13 +125,28 @@ def _mix(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGr
     starts. shortcut: a definition the two place on different lines (say,
     from its decorator) loses those calls; match on the name too if that
     shows up.
+
+    The index's own calls from an indexed file into a definition in a file
+    that changed since it was built (precise ones, such as through an
+    alias) are kept under the source definition with the same name.
     """
-    by_place = {(d.file, d.line_start): name for name, d in index.definitions.items()}
-    definitions = dict(index.definitions)
-    callers = {name: list(sites) for name, sites in index.callers.items()}
+    by_place = {
+        (d.file, d.line_start): name for name, d in index.definitions.items() if d.file in indexed
+    }
+    definitions = {n: d for n, d in index.definitions.items() if d.file in indexed}
+    callers = {
+        name: [site for site in sites if site.file in indexed]
+        for name, sites in index.callers.items()
+        if name in definitions
+    }
     for name, definition in source.definitions.items():
         if definition.file not in indexed:
             definitions.setdefault(name, definition)
+    for name, definition in index.definitions.items():
+        target = None if definition.file in indexed else _same_name(name, definition.file, source)
+        sites = [site for site in index.callers.get(name, []) if site.file in indexed]
+        if target is not None and sites:
+            callers.setdefault(target, []).extend(sites)
     for name, sites in source.callers.items():
         callee = source.definitions.get(name)
         if callee is None:
@@ -73,9 +163,28 @@ def _mix(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGr
             callers.setdefault(target, []).extend(outside)
     return SymbolGraph(
         definitions=definitions,
-        callers=callers,
+        callers={name: _unique(sites) for name, sites in callers.items()},
         unparsed_files=[f for f in source.unparsed_files if f not in indexed],
     )
+
+
+def _same_name(index_name: str, file: str, source: SymbolGraph) -> str | None:
+    """The one source definition in `file` named like the index's `index_name`:
+    `shop.order/Order#save` is `Order.save`, which the Python graph calls
+    `shop.order.Order.save` and the TypeScript one `shop/order.ts:Order.save`."""
+    short = index_name.rsplit("/", 1)[-1].replace("#", ".")
+    matches = [
+        name
+        for name, definition in source.definitions.items()
+        if definition.file == file
+        and (name.endswith("." + short) or name.endswith(":" + short) or name == short)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _unique(sites: list[CallSite]) -> list[CallSite]:
+    """`sites` without repeats: the index and the source can find the same call."""
+    return list({(site.file, site.line): site for site in sites}.values())
 
 
 def _from_source(repo_root: Path | str) -> SymbolGraph:

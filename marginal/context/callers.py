@@ -10,6 +10,7 @@ from marginal.graph import (
     build_graph,
     find_out_of_diff_callers,
 )
+from marginal.graph.build import Compare
 
 
 def graph_and_context(
@@ -18,13 +19,15 @@ def graph_and_context(
     *,
     enabled: bool,
     scip_index: str = "index.scip",
+    compare: Compare | None = None,
 ) -> tuple[SymbolGraph | None, list[ChangedDefinition]]:
     """The code graph and the PR's changed definitions with their out-of-diff
     callers, or `(None, [])`.
 
     The graph comes from the SCIP index at `scip_index` (relative to
-    `repo_root`) for the files it covers, and from source for the rest (see
-    `marginal.graph.build_graph`).
+    `repo_root`) for the files it covers, and from source for the rest and
+    for the files changed since the index was built (see
+    `marginal.graph.build_graph`, which `compare` is passed to).
 
     `(None, [])` both when `enabled` is `False` and when building the graph
     fails for any reason (`repo_root` isn't a git working tree, `git` isn't
@@ -35,7 +38,7 @@ def graph_and_context(
     if not enabled:
         return None, []
     try:
-        graph = build_graph(repo_root, scip_index)
+        graph = build_graph(repo_root, scip_index, compare)
         if graph.unparsed_files:
             shown = ", ".join(graph.unparsed_files[:3])
             more = len(graph.unparsed_files) - 3
