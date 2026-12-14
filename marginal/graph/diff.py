@@ -86,21 +86,30 @@ def _in_hunks(site: CallSite, hunks: dict[str, list[tuple[int, int]]]) -> bool:
 def _changed_ranges(patch: str) -> list[tuple[int, int]]:
     """The new-file `(start, end)` line ranges `patch` adds or removes lines at.
 
-    A removed line has no new-file line, so it marks the lines on both sides
-    of where it was.
+    Removed lines that added lines replace are marked by those. Removed lines
+    with no added ones after them have no new-file line, so they mark the
+    lines on both sides of where they were.
     """
     ranges: list[tuple[int, int]] = []
     line = 0
-    for text in patch.splitlines():
+    removed = False  # removed lines not yet replaced by added ones
+    for text in [*patch.splitlines(), None]:
+        is_removal_end = text is None or not text.startswith(("-", "+", "\\"))
+        if removed and is_removal_end:
+            ranges.append((max(line - 1, 1), line))
+            removed = False
+        if text is None:
+            break
         if match := _HUNK_HEADER.match(text):
             line = int(match.group(1))
         elif not line:
             continue  # file headers before the first hunk, or a deleted file
+        elif text.startswith("-"):
+            removed = True
         elif text.startswith("+"):
             ranges.append((line, line))
             line += 1
-        elif text.startswith("-"):
-            ranges.append((max(line - 1, 1), line))
+            removed = False
         elif not text.startswith("\\"):
             line += 1
     return ranges
