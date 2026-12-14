@@ -126,17 +126,33 @@ _SHORT_NAME = re.compile(r"(?<![\w$`])([\w$]+)(?:\(\+?\d*\))?[.#]$")
 
 
 def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> bool:
-    """Whether a definition's name isn't at its recorded place in `text`."""
+    """Whether a definition, or a reference to one, isn't at its recorded
+    place in `text`. A reference may read as an import alias (`ct` after
+    `calc_total as ct`)."""
+    aliases: set[str] | None = None
     for occurrence in occurrences:
-        if occurrence.symbol not in definitions or not occurrence.symbol_roles & _DEFINITION_ROLE:
+        if occurrence.symbol not in definitions:
             continue
         name = _SHORT_NAME.search(occurrence.symbol)
         line, start, end = occurrence.range[0], occurrence.range[1], occurrence.range[-1]
         if name is None or (len(occurrence.range) == 4 and occurrence.range[2] != line):
             continue  # a name we can't read off the symbol, or one spanning lines
-        if line >= len(text) or name.group(1) not in _at(text[line], start, end):
+        if line >= len(text):
+            return True
+        found = _at(text[line], start, end)
+        # An import's range can run on past the name: `calc_total as ct`.
+        if any(at.startswith(name.group(1)) for at in found):
+            continue
+        if occurrence.symbol_roles & _DEFINITION_ROLE:
+            return True
+        if aliases is None:
+            aliases = set(_ALIAS.findall("\n".join(text)))
+        if not aliases & set(found):
             return True
     return False
+
+
+_ALIAS = re.compile(r"\bas\s+([\w$]+)")
 
 
 def _at(line: str, start: int, end: int) -> tuple[str, str, str]:
