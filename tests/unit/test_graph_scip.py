@@ -390,3 +390,94 @@ def test_an_index_that_matches_no_repo_file_falls_back_with_a_warning(tmp_path, 
 
     assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
     assert "none of the 1 files in" in capsys.readouterr().err
+
+
+def _stale_index_repo(tmp_path):
+    """The Python fixture with its index committed, then a PR that adds 3
+    lines at the top of `shop/order.py` and a new file calling `calc_total`."""
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=tmp_path, check=True)
+    order = tmp_path / "shop" / "order.py"
+    order.write_text("import decimal\n\n\n" + order.read_text())
+    (tmp_path / "shop" / "late.py").write_text(
+        "from shop.order import calc_total\n\n\n"
+        "def late(order):\n    return calc_total(order, 'TRY')\n"
+    )
+    _track(tmp_path)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout
+    return head.strip()
+
+
+def _sites(graph, name):
+    return sorted((site.file, site.line) for site in graph.callers.get(name, []))
+
+
+@pytest.mark.parametrize("with_commit_file", [True, False])
+def test_a_file_changed_since_the_index_was_built_comes_from_source(tmp_path, with_commit_file):
+    commit = _stale_index_repo(tmp_path)
+    if with_commit_file:
+        (tmp_path / "index.scip.commit").write_text(commit + "\n")
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    # `shop/order.py` moved 3 lines: its definitions come from source, at their new lines.
+    calc_total = graph.definitions["shop.order.calc_total"]
+    assert (calc_total.line_start, calc_total.line_end) == (4, 5)
+    assert "shop.order/calc_total" not in graph.definitions
+    # The index's precise callers stay: `ct(...)` through an alias, and `order.save()`.
+    assert _sites(graph, "shop.order.calc_total") == [
+        ("shop/checkout.py", 5),
+        ("shop/late.py", 5),  # new file
+        ("shop/legacy.py", 5),  # `ct`, which name match can't see
+        ("shop/modcall.py", 6),
+        ("shop/report.py", 12),
+        ("tests/check_order.py", 5),
+    ]
+    assert _sites(graph, "shop.order.Order.save") == [("shop/checkout.py", 6)]
+    # An unchanged file still comes from the index.
+    assert "shop.report/grand_total" in graph.definitions
+
+
+def test_a_body_edit_that_moves_no_line_is_caught_by_the_commit_file(tmp_path):
+    """A new call at the end of an unchanged-looking file: only the commit file sees it."""
+    commit = _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text(commit)
+    admin = tmp_path / "shop" / "admin.py"
+    admin.write_text(
+        admin.read_text().replace("import User", "import User, order_size")
+        + "\n\ndef audit(order):\n    return order_size(order)\n"
+    )
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert ("shop/admin.py", 9) in _sites(graph, "shop.order.order_size")
+
+
+def test_a_commit_missing_from_a_shallow_clone_is_compared_through_the_api(tmp_path):
+    _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+    asked = []
+
+    def compare(base, head):
+        asked.append((base, head))
+        return [{"filename": "shop/order.py"}, {"filename": "shop/late.py"}]
+
+    graph = build_graph(tmp_path, "index.scip", compare)
+
+    assert asked and asked[0][0] == "a" * 40
+    assert "shop.order.calc_total" in graph.definitions
+
+
+def test_an_index_past_the_compare_limit_falls_back_to_source(tmp_path, capsys):
+    _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+
+    graph = build_graph(tmp_path, "index.scip", lambda b, h: [{"filename": "x"}] * 300)
+
+    assert not any("/" in name for name in graph.definitions)  # no index names
+    assert "more than 300 files behind" in capsys.readouterr().err
