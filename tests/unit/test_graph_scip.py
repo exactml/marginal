@@ -448,3 +448,23 @@ def test_an_index_past_the_compare_limit_falls_back_to_source(tmp_path, capsys):
 
     assert not any("/" in name for name in graph.definitions)  # no index names
     assert "more than 300 files behind" in capsys.readouterr().err
+
+
+def test_compare_paths_are_read_relative_to_a_repo_root_below_the_top_folder(tmp_path):
+    from marginal.graph.build import _changed_since_index
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "svc").mkdir()
+    (tmp_path / "svc" / "index.scip.commit").write_text("a" * 40)
+    (tmp_path / "svc" / "a.py").write_text("x = 1\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+
+    changed = _changed_since_index(
+        tmp_path / "svc",
+        Path("index.scip.commit"),
+        lambda b, h: [{"filename": "svc/a.py"}, {"filename": "other/b.py"}],
+    )
+
+    assert changed == {"a.py"}

@@ -95,9 +95,12 @@ def _changed_since_index(
     if any(len(side) >= _COMPARE_LIMIT for side in sides):
         return None
     files = [*sides[0], *sides[1]]
-    return {str(f["filename"]) for f in files} | {
+    names = {str(f["filename"]) for f in files} | {
         str(f["previous_filename"]) for f in files if f.get("previous_filename")
     }
+    # GitHub's paths start at the repo's top folder; `repo_root` may be below it.
+    below = _git(repo_root, "rev-parse", "--show-prefix").strip()
+    return {name.removeprefix(below) for name in names if name.startswith(below)}
 
 
 def _git(repo_root: Path, *args: str) -> str:
