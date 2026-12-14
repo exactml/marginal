@@ -356,3 +356,37 @@ def test_typescript_files_the_index_misses_come_from_tree_sitter(tmp_path):
         if d.file == "src/order.ts" and n.endswith("calcTotal")
     )
     assert ("src/late.ts", 4) in [(s.file, s.line) for s in graph.callers[calc_total]]
+
+
+def test_an_index_built_in_a_package_folder_reads_paths_from_its_project_root(tmp_path):
+    """`cd web && scip-typescript index` writes `src/order.ts` for `web/src/order.ts`."""
+    from marginal.graph.indexes import scip_pb2
+
+    shutil.copytree(FIXTURES / "ts", tmp_path / "web")
+    index = scip_pb2.Index()
+    index.ParseFromString((tmp_path / "web" / "index.scip").read_bytes())
+    index.metadata.project_root = (tmp_path / "web").as_uri()
+    (tmp_path / "web" / "index.scip").write_bytes(index.SerializeToString())
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    _track(tmp_path)
+    _, at_root = _callers("ts")
+
+    graph, files = read_scip_index(tmp_path / "web" / "index.scip", tmp_path)
+
+    assert files and all(f.startswith("web/") for f in files)
+    assert {
+        name: [(site.file, site.line) for site in sites] for name, sites in graph.callers.items()
+    } == {name: [(f"web/{file}", line) for file, line in sites] for name, sites in at_root.items()}
+
+
+def test_an_index_that_matches_no_repo_file_falls_back_with_a_warning(tmp_path, capsys):
+    from marginal.graph.indexes import scip_pb2
+
+    files = _python_repo(tmp_path)
+    index = scip_pb2.Index()
+    index.metadata.project_root = "file:///somewhere/else"
+    index.documents.add(relative_path="src/elsewhere.py")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+
+    assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
+    assert "none of the 1 files in" in capsys.readouterr().err
