@@ -623,15 +623,8 @@ def test_a_reference_through_an_import_alias_is_not_moved():
 
 def test_a_src_layout_definition_is_linked_by_name(tmp_path):
     from marginal.graph.build import _same_name
-    from marginal.graph.schema import Definition, SymbolGraph
 
-    file = "src/shop/order.py"
-    source = SymbolGraph(
-        definitions={
-            "src.shop.order.calc_total": Definition(
-                qualified_name="src.shop.order.calc_total", file=file, line_start=1, line_end=2
-            )
-        }
-    )
+    names = ["src.shop.order.calc_total", "src.shop.order.Order.calc_total"]
 
-    assert _same_name("shop.order/calc_total", file, source) == "src.shop.order.calc_total"
+    assert _same_name("shop.order/calc_total", names) == "src.shop.order.calc_total"
+    assert _same_name("shop.order/Order#calc_total", names) == "src.shop.order.Order.calc_total"

@@ -177,10 +177,15 @@ def _mix(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGr
     for name, definition in source.definitions.items():
         if definition.file not in indexed:
             definitions.setdefault(name, definition)
+    source_by_file: dict[str, list[str]] = {}
+    for name, definition in source.definitions.items():
+        source_by_file.setdefault(definition.file, []).append(name)
     for name, definition in index.definitions.items():
-        target = None if definition.file in indexed else _same_name(name, definition.file, source)
+        if definition.file in indexed:
+            continue
         sites = [site for site in index.callers.get(name, []) if site.file in indexed]
-        if target is not None and sites:
+        target = _same_name(name, source_by_file.get(definition.file, [])) if sites else None
+        if target is not None:
             callers.setdefault(target, []).extend(sites)
     for name, sites in source.callers.items():
         callee = source.definitions.get(name)
@@ -203,23 +208,19 @@ def _mix(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGr
     )
 
 
-def _same_name(index_name: str, file: str, source: SymbolGraph) -> str | None:
-    """The source definition in `file` with the index's `index_name`:
-    `shop.order/Order#save` is `shop.order.Order.save` in the Python graph,
-    and `src/order.ts/Order#save` is `<file>:Order.save` in the TypeScript one."""
+def _same_name(index_name: str, names: list[str]) -> str | None:
+    """The one of `names` (one file's source definitions) with the index's
+    `index_name`: `shop.order/Order#save` is `shop.order.Order.save` in the
+    Python graph (`src.shop.order.Order.save` in a `src/` layout) and
+    `<file>:Order.save` in the TypeScript one."""
     module, _, tail = index_name.rpartition("/")
     short = tail.replace("#", ".")
-    for name in (f"{module}.{short}", f"{file}:{short}"):
-        definition = source.definitions.get(name)
-        if definition is not None and definition.file == file:
-            return name
-    # A `src/` layout: the Python graph names the module from the path, `src.shop.order`.
-    below = [
+    matches = [
         name
-        for name, definition in source.definitions.items()
-        if definition.file == file and name.endswith(f".{module}.{short}")
+        for name in names
+        if name == f"{module}.{short}" or name.endswith((f".{module}.{short}", f":{short}"))
     ]
-    return below[0] if len(below) == 1 else None
+    return matches[0] if len(matches) == 1 else None
 
 
 def _unique(sites: list[CallSite]) -> list[CallSite]:
