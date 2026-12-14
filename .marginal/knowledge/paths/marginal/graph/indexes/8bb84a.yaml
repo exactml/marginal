@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: A SCIP index that matches no file in the repo raises UnreadableIndexError,
+  so the graph build warns and falls back to source instead of silently using the
+  name-match fallback.
+why: Nothing matched, so the whole index was dropped and the review silently used
+  the name-match fallback.
+about: marginal/graph/indexes/scip.py
+source: marginal/graph/indexes/scip.py:60
+pr: 405
+author: exactml
