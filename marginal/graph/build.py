@@ -56,7 +56,8 @@ def build_graph(
     if changed is None:
         print(
             f"marginal review: warning: SCIP index {scip_index} is more than "
-            f"{_COMPARE_LIMIT} files behind, using the built-in code graph",
+            f"{_COMPARE_LIMIT} files behind, using the built-in code graph "
+            "for every file it reads",
             file=sys.stderr,
         )
         changed = in_index
