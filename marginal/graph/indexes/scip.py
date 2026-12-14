@@ -135,9 +135,16 @@ def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> 
         line, start, end = occurrence.range[0], occurrence.range[1], occurrence.range[-1]
         if name is None or (len(occurrence.range) == 4 and occurrence.range[2] != line):
             continue  # a name we can't read off the symbol, or one spanning lines
-        if line >= len(text) or text[line][start:end] != name.group(1):
+        if line >= len(text) or name.group(1) not in _at(text[line], start, end):
             return True
     return False
+
+
+def _at(line: str, start: int, end: int) -> tuple[str, str]:
+    """`line[start:end]` with the columns read as code points and as UTF-16
+    code units: indexers use either."""
+    utf16 = line.encode("utf-16-le")[start * 2 : end * 2].decode("utf-16-le", "replace")
+    return line[start:end], utf16
 
 
 def _hover_code(hover: str) -> str:
