@@ -583,3 +583,55 @@ def test_the_compare_path_counts_uncommitted_edits(tmp_path):
     (tmp_path / "a.py").write_text("x = 2\n")
 
     assert _changed_since_index(tmp_path, Path("index.scip.commit"), lambda b, h: []) == {"a.py"}
+
+
+def test_a_call_only_file_with_shifted_lines_is_marked_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-python python shop 0 `shop.order`/calc_total()."
+    definitions = {symbol: None}
+    reference = _Occurrence(4, symbol)
+    reference.range = [4, 11, 21]
+    calls = [
+        "from shop.order import calc_total",
+        "",
+        "",
+        "def f(order):",
+        "    return calc_total(order)",
+    ]
+
+    assert not _moved(calls, [reference], definitions)
+    assert _moved(["", "", *calls], [reference], definitions)  # 2 lines added on top
+
+
+def test_a_reference_through_an_import_alias_is_not_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-python python shop 0 `shop.order`/calc_total()."
+    reference = _Occurrence(4, symbol)
+    reference.range = [4, 11, 13]
+    text = [
+        "from shop.order import calc_total as ct",
+        "",
+        "",
+        "def f(order):",
+        "    return ct(order)",
+    ]
+
+    assert not _moved(text, [reference], {symbol: None})
+
+
+def test_a_src_layout_definition_is_linked_by_name(tmp_path):
+    from marginal.graph.build import _same_name
+    from marginal.graph.schema import Definition, SymbolGraph
+
+    file = "src/shop/order.py"
+    source = SymbolGraph(
+        definitions={
+            "src.shop.order.calc_total": Definition(
+                qualified_name="src.shop.order.calc_total", file=file, line_start=1, line_end=2
+            )
+        }
+    )
+
+    assert _same_name("shop.order/calc_total", file, source) == "src.shop.order.calc_total"
