@@ -10,7 +10,7 @@ from pathlib import Path
 
 from marginal.graph.schema import CallSite, Definition, SymbolGraph
 
-__all__ = ["build_symbol_graph"]
+__all__ = ["build_python_graph"]
 
 
 @dataclass
@@ -35,7 +35,7 @@ class _FileSymbols:
     calls: list[_RawCall] = field(default_factory=list)
 
 
-def build_symbol_graph(repo_root: Path | str) -> SymbolGraph:
+def build_python_graph(repo_root: Path | str) -> SymbolGraph:
     """Parse every `*.py` file under `repo_root` into a `SymbolGraph`.
 
     `repo_root` must be a git working tree (or its root) -- the file list

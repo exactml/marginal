@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from marginal.graph.indexes.scip import read_scip_index
-from marginal.graph.languages.python import build_symbol_graph
+from marginal.graph.languages.python import build_python_graph
 from marginal.graph.languages.typescript import build_typescript_graph
 from marginal.graph.schema import SymbolGraph
 
@@ -85,7 +85,7 @@ def _from_source(repo_root: Path | str) -> SymbolGraph:
     files, so the merge is a plain union. A failure in the TypeScript half
     keeps the Python graph: one language's parser shouldn't cost the other.
     """
-    python = build_symbol_graph(repo_root)
+    python = build_python_graph(repo_root)
     try:
         typescript = build_typescript_graph(repo_root)
     except Exception as exc:  # noqa: BLE001 - any tree-sitter failure, not just ImportError
