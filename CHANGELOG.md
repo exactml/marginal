@@ -2,6 +2,35 @@
 
 <!-- towncrier release notes start -->
 
+## marginal v0.7.2, 2026-12-14
+
+### Breaking Changes
+
+### Security
+
+### New Features
+
+- A SCIP index built on an older commit, such as one built once on `main` and reused for every PR, no longer gives wrong callers. Write the commit it was built from next to it (`git rev-parse HEAD > index.scip.commit`): marginal reads the files changed since then from source, and keeps the index for the rest. Without that file, a file whose functions moved is read from source. Calls the index resolved precisely, such as through an import alias, are kept for the changed files too.
+
+  ([ISSUE-389](https://github.com/exactml/marginal/issues/389),
+  [PR-406](https://github.com/exactml/marginal/pull/406) by [@exactml](https://github.com/exactml))
+
+### Improvements
+
+### Fixes
+
+- The code graph no longer reports a function as changed just because it sits next to an edit. Only added and removed lines count, not the unchanged lines GitHub shows around them, so the review no longer pulls in the callers of untouched neighbours.
+
+  ([ISSUE-402](https://github.com/exactml/marginal/issues/402),
+  [PR-404](https://github.com/exactml/marginal/pull/404) by [@exactml](https://github.com/exactml))
+
+- A SCIP index built inside a package folder, such as `cd web && scip-typescript index`, is now read: its paths are taken as relative to the folder it was built in. An index that matches no file in the repo now prints a warning before the review falls back to the built-in code graph, instead of being dropped silently.
+
+  ([ISSUE-403](https://github.com/exactml/marginal/issues/403),
+  [PR-405](https://github.com/exactml/marginal/pull/405) by [@exactml](https://github.com/exactml))
+
+### Warnings
+
 ## marginal v0.7.1, 2026-12-14
 
 ### Breaking Changes
