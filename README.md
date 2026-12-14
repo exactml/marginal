@@ -338,6 +338,7 @@ review:
 context:
   code_graph: true   # show the model callers outside the diff (Python; TS/JS with the ts extra)
   scip_index: index.scip  # when this file exists, read callers from it for the files it covers (any language with a SCIP indexer; needs marginal-review[scip])
+  # Write the commit it was built from next to it (git rev-parse HEAD > index.scip.commit): files changed since then come from source
 
 proposals:
   enabled: false     # on: a merged PR posts the knowledge it proposes (see marginal propose)

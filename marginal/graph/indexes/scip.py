@@ -19,7 +19,11 @@ _DEFINITION_ROLE = 1
 
 def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]]:
     """The functions and methods an indexer found, and every reference to
-    each from elsewhere in the repo, plus the files the index covers.
+    each from elsewhere in the repo, plus the files the index still matches.
+
+    A file where a definition's name isn't at its recorded place in the
+    source (the file changed after the index was built) is left out of
+    those files; its definitions and references stay in the graph.
 
     `index` is a SCIP index built by the user's own workflow (marginal never
     runs an indexer). Its document paths are relative to its project root:
@@ -85,9 +89,12 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
                 names.add(name)
                 definitions[symbol] = _definition(name, document.relative_path, occurrence)
 
+    moved: set[str] = set()
     callers: dict[str, list[CallSite]] = defaultdict(list)
     for document in documents:
         text = _source_lines(repo_root / document.relative_path)
+        if _moved(text, document.occurrences, definitions):
+            moved.add(document.relative_path)
         import_lines = _import_lines(text, document.occurrences)
         for occurrence in document.occurrences:
             line = occurrence.range[0]
@@ -102,7 +109,7 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
                 )
 
     by_name = {d.qualified_name: d for d in definitions.values()}
-    files = {document.relative_path for document in documents}
+    files = {d.relative_path for d in documents} - moved
     return SymbolGraph(definitions=by_name, callers=dict(callers)), files
 
 
@@ -136,6 +143,70 @@ def _inside(repo_root: Path, relative_path: str) -> bool:
         and not Path(relative_path).is_absolute()
         and (root / relative_path).resolve().is_relative_to(root)
     )
+
+
+# The last descriptor's name: `save` in `...Order#save().`, `Order` in `...Order#`.
+# A backtick-escaped name (`` `my-name`(). ``) isn't read.
+_SHORT_NAME = re.compile(r"(?<![\w$`])([\w$]+)(?:\(\+?\d*\))?[.#]$")
+
+
+def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> bool:
+    """Whether a definition, or a reference to one, isn't at its recorded
+    place in `text`. A reference may read as an import alias (`ct` after
+    `calc_total as ct`)."""
+    aliases: dict[str, set[str]] = {}
+    for occurrence in occurrences:
+        if occurrence.symbol not in definitions:
+            continue
+        name = _SHORT_NAME.search(occurrence.symbol)
+        line, start, end = occurrence.range[0], occurrence.range[1], occurrence.range[-1]
+        if name is None or (len(occurrence.range) == 4 and occurrence.range[2] != line):
+            continue  # a name we can't read off the symbol, or one spanning lines
+        if line >= len(text):
+            return True
+        short = name.group(1)
+        # An import's range can run on past the name: `calc_total as ct`.
+        here = re.compile(rf"{re.escape(short)}(?![\w$])")
+        found = _at(text[line], start, end)
+        if any(here.match(at) for at in _at(text[line], start, start + len(text[line]) * 4)):
+            continue
+        if occurrence.symbol_roles & _DEFINITION_ROLE:
+            return True
+        if occurrence.symbol not in aliases:
+            aliases[occurrence.symbol] = _aliases(text, occurrences, occurrence.symbol, short)
+        if not aliases[occurrence.symbol] & set(found):
+            return True
+    return False
+
+
+_IMPORT_LINE = re.compile(r"\bimport\b|\brequire\(")
+_WORD = re.compile(r"[\w$]+")
+
+
+def _aliases(text: list[str], occurrences, symbol: str, short: str) -> set[str]:
+    """The names `symbol` is imported as, read off its own occurrences: `ct`
+    on a line reading `calc_total as ct` (also inside a multi-line import),
+    or the name at its place on an import line (`import calc from './order'`,
+    `const { calcTotal: ct } = require(...)`)."""
+    alias = re.compile(rf"(?<![\w$]){re.escape(short)}\s+as\s+([\w$]+)")
+    names: set[str] = set()
+    for o in occurrences:
+        line = o.range[0]
+        if o.symbol != symbol or line >= len(text):
+            continue
+        names.update(alias.findall(text[line]))
+        if _IMPORT_LINE.search(text[line]):
+            for at in _at(text[line], o.range[1], o.range[-1]):
+                names.update(_WORD.findall(at)[-1:])
+    return names
+
+
+def _at(line: str, start: int, end: int) -> tuple[str, str, str]:
+    """`line[start:end]` with the columns read as code points, UTF-16 code
+    units and UTF-8 bytes: indexers use any of them."""
+    utf16 = line.encode("utf-16-le")[start * 2 : end * 2].decode("utf-16-le", "replace")
+    utf8 = line.encode()[start:end].decode(errors="replace")
+    return line[start:end], utf16, utf8
 
 
 def _hover_code(hover: str) -> str:

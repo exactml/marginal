@@ -741,7 +741,11 @@ def _review_files(
     redacted = redact_patches(files)
     redacted_files = redacted_filenames(redacted)
     graph, graph_context = graph_and_context(
-        path, files, enabled=config.context.code_graph, scip_index=config.context.scip_index
+        path,
+        files,
+        enabled=config.context.code_graph,
+        scip_index=config.context.scip_index,
+        compare=client.get_compare_files,
     )
     calls = level_calls(redacted, config.review.levels, config.models, graph, graph_context)
     try:

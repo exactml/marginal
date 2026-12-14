@@ -358,6 +358,307 @@ def test_typescript_files_the_index_misses_come_from_tree_sitter(tmp_path):
     assert ("src/late.ts", 4) in [(s.file, s.line) for s in graph.callers[calc_total]]
 
 
+def _stale_index_repo(tmp_path):
+    """The Python fixture with its index committed, then a PR that adds 3
+    lines at the top of `shop/order.py` and a new file calling `calc_total`."""
+    shutil.copytree(FIXTURES / "py", tmp_path, dirs_exist_ok=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], cwd=tmp_path, check=True)
+    order = tmp_path / "shop" / "order.py"
+    order.write_text("import decimal\n\n\n" + order.read_text())
+    (tmp_path / "shop" / "late.py").write_text(
+        "from shop.order import calc_total\n\n\n"
+        "def late(order):\n    return calc_total(order, 'TRY')\n"
+    )
+    _track(tmp_path)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout
+    return head.strip()
+
+
+def _sites(graph, name):
+    return sorted((site.file, site.line) for site in graph.callers.get(name, []))
+
+
+@pytest.mark.parametrize("with_commit_file", [True, False])
+def test_a_file_changed_since_the_index_was_built_comes_from_source(tmp_path, with_commit_file):
+    commit = _stale_index_repo(tmp_path)
+    if with_commit_file:
+        (tmp_path / "index.scip.commit").write_text(commit + "\n")
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    # `shop/order.py` moved 3 lines: its definitions come from source, at their new lines.
+    calc_total = graph.definitions["shop.order.calc_total"]
+    assert (calc_total.line_start, calc_total.line_end) == (4, 5)
+    assert "shop.order/calc_total" not in graph.definitions
+    # The index's precise callers stay: `ct(...)` through an alias, and `order.save()`.
+    assert _sites(graph, "shop.order.calc_total") == [
+        ("shop/checkout.py", 5),
+        ("shop/late.py", 5),  # new file
+        ("shop/legacy.py", 5),  # `ct`, which name match can't see
+        ("shop/modcall.py", 6),
+        ("shop/report.py", 12),
+        ("tests/check_order.py", 5),
+    ]
+    assert _sites(graph, "shop.order.Order.save") == [("shop/checkout.py", 6)]
+    # An unchanged file still comes from the index.
+    assert "shop.report/grand_total" in graph.definitions
+
+
+def test_a_body_edit_that_moves_no_line_is_caught_by_the_commit_file(tmp_path):
+    """A new call at the end of an unchanged-looking file: only the commit file sees it."""
+    commit = _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text(commit)
+    admin = tmp_path / "shop" / "admin.py"
+    admin.write_text(
+        admin.read_text().replace("import User", "import User, order_size")
+        + "\n\ndef audit(order):\n    return order_size(order)\n"
+    )
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert ("shop/admin.py", 9) in _sites(graph, "shop.order.order_size")
+
+
+def test_a_commit_missing_from_a_shallow_clone_is_compared_through_the_api(tmp_path):
+    _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+    asked = []
+
+    def compare(base, head):
+        asked.append((base, head))
+        return [{"filename": "shop/order.py"}, {"filename": "shop/late.py"}]
+
+    graph = build_graph(tmp_path, "index.scip", compare)
+
+    head = asked[0][1]
+    assert asked == [("a" * 40, head), (head, "a" * 40)]  # both ways
+    assert "shop.order.calc_total" in graph.definitions
+
+
+def test_an_index_past_the_compare_limit_falls_back_to_source(tmp_path, capsys):
+    _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+
+    graph = build_graph(tmp_path, "index.scip", lambda b, h: [{"filename": "x"}] * 300)
+
+    assert not any("/" in name for name in graph.definitions)  # no index names
+    assert "more than 300 files behind" in capsys.readouterr().err
+
+
+def test_compare_paths_are_read_relative_to_a_repo_root_below_the_top_folder(tmp_path):
+    from marginal.graph.build import _changed_since_index
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "svc").mkdir()
+    (tmp_path / "svc" / "index.scip.commit").write_text("a" * 40)
+    (tmp_path / "svc" / "a.py").write_text("x = 1\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+
+    changed = _changed_since_index(
+        tmp_path / "svc",
+        Path("index.scip.commit"),
+        lambda b, h: [{"filename": "svc/a.py"}, {"filename": "other/b.py"}],
+    )
+
+    assert changed == {"a.py"}
+
+
+def test_a_definition_after_an_emoji_is_found_with_utf16_columns():
+    from marginal.graph.indexes.scip import _at
+
+    line = 'const s = "🎉"; function calcTotal() {}'
+    start = len(line[: line.index("calcTotal")].encode("utf-16-le")) // 2
+
+    assert "calcTotal" in _at(line, start, start + len("calcTotal"))
+    start = len(line[: line.index("calcTotal")].encode())
+    assert "calcTotal" in _at(line, start, start + len("calcTotal"))  # UTF-8 bytes
+
+
+def test_a_stale_file_no_source_builder_reads_keeps_its_index_data(tmp_path):
+    """A Go file the PR changed: the index's stale data beats nothing."""
+    from marginal.graph.indexes import scip_pb2
+
+    index = scip_pb2.Index()
+    symbol = "scip-go gomod shop 0 `shop/order`/Total()."
+    for path, role in (("order.go", 1), ("main.go", 0)):
+        document = index.documents.add(relative_path=path)
+        document.occurrences.add(range=[0, 5, 10], symbol=symbol, symbol_roles=role)
+    (tmp_path / "order.go").write_text("func Total() {}\n")
+    (tmp_path / "main.go").write_text("Total()\n")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout
+    (tmp_path / "index.scip.commit").write_text(commit)
+    (tmp_path / "order.go").write_text("func Total() {}\n// edited\n")
+    (tmp_path / "main.go").write_text("Total()\n// edited\n")  # only calls, changed too
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert _sites(graph, "shop/order/Total") == [("main.go", 1)]
+
+
+def test_a_deleted_function_isnt_linked_to_a_method_of_the_same_name(tmp_path):
+    """The PR removes top-level `calc_total`; a method `Order.calc_total` stays."""
+    commit = _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text(commit)
+    order = tmp_path / "shop" / "order.py"
+    order.write_text(
+        order.read_text()
+        .replace("def calc_total(order, currency):\n", "def _gone(order, currency):\n")
+        .replace(
+            '    def save(self):\n        print("order saved")',
+            "    def calc_total(self):\n        return 0",
+        )
+    )
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert ("shop/legacy.py", 5) not in _sites(graph, "shop.order.Order.calc_total")
+
+
+def test_a_deleted_file_no_source_builder_reads_loses_its_index_data(tmp_path):
+    from marginal.graph.indexes import scip_pb2
+
+    index = scip_pb2.Index()
+    symbol = "scip-go gomod shop 0 `shop/order`/Total()."
+    for path, role in (("order.go", 1), ("main.go", 0)):
+        document = index.documents.add(relative_path=path)
+        document.occurrences.add(range=[0, 5, 10], symbol=symbol, symbol_roles=role)
+    (tmp_path / "order.go").write_text("func Total() {}\n")
+    (tmp_path / "main.go").write_text("Total()\n")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout
+    (tmp_path / "index.scip.commit").write_text(commit)
+    subprocess.run(["git", "rm", "-q", "order.go"], cwd=tmp_path, check=True)
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert "shop/order/Total" not in graph.definitions
+
+
+@pytest.mark.parametrize(
+    "symbol, name",
+    [
+        ("scip-python python shop 0 `shop.order`/Order#save().", "save"),
+        ("scip-typescript npm shop 0 src/`order.ts`/Order#", "Order"),
+        ("scip-typescript npm shop 0 src/`order.ts`/calcTotal(+1).", "calcTotal"),
+        ("scip-typescript npm shop 0 src/`order.ts`/`my-name`().", None),
+        ("scip-typescript npm shop 0 src/`order.ts`/`a.b`.", None),
+    ],
+)
+def test_the_short_name_is_read_off_a_symbol_unless_escaped(symbol, name):
+    from marginal.graph.indexes.scip import _SHORT_NAME
+
+    match = _SHORT_NAME.search(symbol)
+    assert (match.group(1) if match else None) == name
+
+
+def test_the_compare_path_counts_uncommitted_edits(tmp_path):
+    from marginal.graph.build import _changed_since_index
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+    (tmp_path / "a.py").write_text("x = 1\n")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+    (tmp_path / "a.py").write_text("x = 2\n")
+
+    assert _changed_since_index(tmp_path, Path("index.scip.commit"), lambda b, h: []) == {"a.py"}
+
+
+def test_a_call_only_file_with_shifted_lines_is_marked_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-python python shop 0 `shop.order`/calc_total()."
+    definitions = {symbol: None}
+    reference = _Occurrence(4, symbol)
+    reference.range = [4, 11, 21]
+    calls = [
+        "from shop.order import calc_total",
+        "",
+        "",
+        "def f(order):",
+        "    return calc_total(order)",
+    ]
+
+    assert not _moved(calls, [reference], definitions)
+    assert _moved(["", "", *calls], [reference], definitions)  # 2 lines added on top
+
+
+def test_a_reference_through_an_import_alias_is_not_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-python python shop 0 `shop.order`/calc_total()."
+    imported = _Occurrence(0, symbol)
+    imported.range = [0, 23, 39]  # scip-python's import range: `calc_total as ct`
+    reference = _Occurrence(4, symbol)
+    reference.range = [4, 11, 13]
+    text = [
+        "from shop.order import calc_total as ct",
+        "",
+        "",
+        "def f(order):",
+        "    return ct(order)",
+    ]
+
+    assert not _moved(text, [imported, reference], {symbol: None})
+
+
+def test_a_src_layout_definition_is_linked_by_name(tmp_path):
+    from marginal.graph.build import _same_name
+
+    names = ["src.shop.order.calc_total", "src.shop.order.Order.calc_total"]
+
+    assert _same_name("shop.order/calc_total", names) == "src.shop.order.calc_total"
+    assert _same_name("shop.order/Order#calc_total", names) == "src.shop.order.Order.calc_total"
+
+
+def test_a_longer_name_or_an_unrelated_as_is_still_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-python python shop 0 `shop.order`/calc()."
+    reference = _Occurrence(1, symbol)
+    reference.range = [1, 11, 15]
+
+    # `calc_total` now sits where `calc` was recorded.
+    assert _moved(["import shop", "    return calc_total(x)"], [reference], {symbol: None})
+    # `with ... as f` isn't an import alias of `calc`.
+    reference.range = [1, 11, 12]
+    assert _moved(["with open(p) as f:", "    return f(x)    "], [reference], {symbol: None})
+
+
+def test_a_reference_through_a_default_import_is_not_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-typescript npm shop 0 src/`order.ts`/calcTotal()."
+    imported = _Occurrence(0, symbol)
+    imported.range = [0, 7, 11]
+    reference = _Occurrence(1, symbol)
+    reference.range = [1, 0, 4]
+    text = ["import calc from './order';", "calc(order);"]
+
+    assert not _moved(text, [imported, reference], {symbol: None})
+
+
 def test_an_index_built_in_a_package_folder_reads_paths_from_its_project_root(tmp_path):
     """`cd web && scip-typescript index` writes `src/order.ts` for `web/src/order.ts`."""
     from marginal.graph.indexes import scip_pb2
