@@ -469,7 +469,8 @@ def test_a_commit_missing_from_a_shallow_clone_is_compared_through_the_api(tmp_p
 
     graph = build_graph(tmp_path, "index.scip", compare)
 
-    assert asked and asked[0][0] == "a" * 40
+    head = asked[0][1]
+    assert asked == [("a" * 40, head), (head, "a" * 40)]  # both ways
     assert "shop.order.calc_total" in graph.definitions
 
 
