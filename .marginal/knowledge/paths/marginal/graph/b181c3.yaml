@@ -1,0 +1,11 @@
+repo: marginal
+kind: rule
+statement: A definition counts as changed only if it holds an added line or the spot
+  a line was removed from, not just a hunk's context lines.
+why: A GitHub patch carries up to 3 unchanged context lines on each side of an edit,
+  so a function that only sits next to the edit is reported as changed, and its callers
+  are added to the review.
+about: marginal/graph/diff.py
+source: marginal/graph/diff.py:61
+pr: 404
+author: exactml
