@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: A missing, unreadable or protobuf-less SCIP index makes the review warn
+  and fall back to the built-in source graph instead of failing.
+why: 'A missing, unreadable or protobuf-less index warns and falls back to
+
+  the built-in Python graph, so a review never fails over it.'
+about: marginal/graph/build.py
+source: marginal/graph/build.py:36
+pr: 393
+author: exactml
