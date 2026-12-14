@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: Without an index, a TS/JS member call is resolved by its property name
+  alone, accepting some false callers.
+why: This builder only runs when there is no index, so a few extra callers there are
+  preferred over none; the cost is extra prompt context, not a wrong finding by itself.
+about: marginal/graph/languages/typescript.py
+source: marginal/graph/languages/typescript.py:252
+pr: 394
+author: exactml
