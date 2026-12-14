@@ -468,3 +468,39 @@ def test_compare_paths_are_read_relative_to_a_repo_root_below_the_top_folder(tmp
     )
 
     assert changed == {"a.py"}
+
+
+def test_a_definition_after_an_emoji_is_found_with_utf16_columns():
+    from marginal.graph.indexes.scip import _at
+
+    line = 'const s = "🎉"; function calcTotal() {}'
+    start = len(line[: line.index("calcTotal")].encode("utf-16-le")) // 2
+
+    assert "calcTotal" in _at(line, start, start + len("calcTotal"))
+
+
+def test_a_stale_file_no_source_builder_reads_keeps_its_index_data(tmp_path):
+    """A Go file the PR changed: the index's stale data beats nothing."""
+    from marginal.graph.indexes import scip_pb2
+
+    index = scip_pb2.Index()
+    symbol = "scip-go gomod shop 0 `shop/order`/Total()."
+    for path, role in (("order.go", 1), ("main.go", 0)):
+        document = index.documents.add(relative_path=path)
+        document.occurrences.add(range=[0, 5, 10], symbol=symbol, symbol_roles=role)
+    (tmp_path / "order.go").write_text("func Total() {}\n")
+    (tmp_path / "main.go").write_text("Total()\n")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout
+    (tmp_path / "index.scip.commit").write_text(commit)
+    (tmp_path / "order.go").write_text("func Total() {}\n// edited\n")
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert _sites(graph, "shop/order/Total") == [("main.go", 1)]
