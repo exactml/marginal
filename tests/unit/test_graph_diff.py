@@ -105,7 +105,7 @@ def test_find_out_of_diff_callers_matches_a_hunk_that_only_partially_overlaps(re
     files = [
         {
             "filename": "pkg/a.py",
-            "patch": "@@ -2,2 +2,2 @@\n     return 1\n \n",
+            "patch": "@@ -2,2 +2,2 @@\n-    return 0\n+    return 1\n \n",
         }
     ]
 
@@ -163,3 +163,91 @@ def test_find_out_of_diff_callers_keeps_a_same_file_caller_outside_the_hunks(rep
         ("pkg/a.py", 34),
         ("pkg/b.py", 2),
     ]
+
+
+NEIGHBOURS = (
+    "def before():\n"
+    "    return 0\n"
+    "def changed():\n"
+    "    x = 1\n"
+    "    return x\n"
+    "def after():\n"
+    "    return 2\n"
+)
+
+
+def test_find_out_of_diff_callers_skips_a_neighbour_only_in_the_context_lines(repo):
+    _write(repo, "pkg/a.py", NEIGHBOURS)
+    graph = build_python_graph(repo)
+
+    # The hunk's 3 context lines on each side reach into `before` and `after`.
+    files = [
+        {
+            "filename": "pkg/a.py",
+            "patch": (
+                "@@ -1,7 +1,7 @@\n"
+                " def before():\n"
+                "     return 0\n"
+                " def changed():\n"
+                "-    x = 0\n"
+                "+    x = 1\n"
+                "     return x\n"
+                " def after():\n"
+                "     return 2\n"
+            ),
+        }
+    ]
+
+    changed = find_out_of_diff_callers(graph, files)
+
+    assert [c.definition.qualified_name for c in changed] == ["pkg.a.changed"]
+
+
+def test_find_out_of_diff_callers_counts_a_removed_line(repo):
+    _write(repo, "pkg/a.py", NEIGHBOURS)
+    graph = build_python_graph(repo)
+
+    # A line removed from the middle of `changed`, nothing added.
+    files = [
+        {
+            "filename": "pkg/a.py",
+            "patch": (
+                "@@ -2,6 +2,5 @@\n"
+                "     return 0\n"
+                " def changed():\n"
+                "     x = 1\n"
+                "-    print(x)\n"
+                "     return x\n"
+                " def after():\n"
+            ),
+        }
+    ]
+
+    changed = find_out_of_diff_callers(graph, files)
+
+    assert [c.definition.qualified_name for c in changed] == ["pkg.a.changed"]
+
+
+def test_find_out_of_diff_callers_skips_the_neighbour_above_an_edited_first_line(repo):
+    _write(repo, "pkg/a.py", NEIGHBOURS)
+    graph = build_python_graph(repo)
+
+    # `changed`'s signature is edited; `before` ends on the line right above it.
+    files = [
+        {
+            "filename": "pkg/a.py",
+            "patch": (
+                "@@ -1,5 +1,5 @@\n"
+                " def before():\n"
+                "     return 0\n"
+                "-def changed(a):\n"
+                "+def changed():\n"
+                "     x = 1\n"
+                "     return x\n"
+            ),
+        }
+    ]
+
+    changed = find_out_of_diff_callers(graph, files)
+
+    assert [c.definition.qualified_name for c in changed] == ["pkg.a.changed"]
