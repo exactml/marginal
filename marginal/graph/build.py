@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import re
 import subprocess
@@ -118,8 +119,12 @@ def _source_reads(file: str) -> bool:
     """Whether `_from_source` builds `file`'s definitions."""
     if file.endswith(".py"):
         return True
-    typescript = file.endswith((*_TYPESCRIPT_SUFFIXES, *_TSX_SUFFIXES))
-    return typescript and importlib.util.find_spec("tree_sitter_typescript") is not None
+    return file.endswith((*_TYPESCRIPT_SUFFIXES, *_TSX_SUFFIXES)) and _has_tree_sitter()
+
+
+@functools.cache
+def _has_tree_sitter() -> bool:
+    return importlib.util.find_spec("tree_sitter_typescript") is not None
 
 
 def _git(repo_root: Path, *args: str) -> str:
