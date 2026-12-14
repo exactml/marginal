@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import subprocess
 import sys
@@ -10,7 +11,11 @@ from pathlib import Path
 
 from marginal.graph.indexes.scip import read_scip_index
 from marginal.graph.languages.python import build_python_graph
-from marginal.graph.languages.typescript import build_typescript_graph
+from marginal.graph.languages.typescript import (
+    _TSX_SUFFIXES,
+    _TYPESCRIPT_SUFFIXES,
+    build_typescript_graph,
+)
 from marginal.graph.schema import CallSite, SymbolGraph
 
 __all__ = ["build_graph"]
@@ -53,8 +58,10 @@ def build_graph(
         return source
     # A file no source builder reads (Go, Java, or TS without the `ts` extra)
     # keeps its index data even when stale: it's all there is for it.
-    unread = {d.file for d in graph.definitions.values()} - {
-        d.file for d in source.definitions.values()
+    unread = {
+        d.file
+        for d in graph.definitions.values()
+        if not _source_reads(d.file) and (root / d.file).is_file()
     }
     indexed = (files - changed) | unread
     stale = {d.file for d in graph.definitions.values()} - indexed
@@ -108,6 +115,14 @@ def _changed_since_index(
     return {name.removeprefix(below) for name in names if name.startswith(below)}
 
 
+def _source_reads(file: str) -> bool:
+    """Whether `_from_source` builds `file`'s definitions."""
+    if file.endswith(".py"):
+        return True
+    typescript = file.endswith((*_TYPESCRIPT_SUFFIXES, *_TSX_SUFFIXES))
+    return typescript and importlib.util.find_spec("tree_sitter_typescript") is not None
+
+
 def _git(repo_root: Path, *args: str) -> str:
     return subprocess.run(
         ["git", *args], cwd=repo_root, capture_output=True, check=True, text=True
@@ -155,12 +170,8 @@ def _mix(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGr
     for name, definition in source.definitions.items():
         if definition.file not in indexed:
             definitions.setdefault(name, definition)
-    source_by_file: dict[str, list[str]] = {}
-    for name, definition in source.definitions.items():
-        source_by_file.setdefault(definition.file, []).append(name)
     for name, definition in index.definitions.items():
-        in_file = source_by_file.get(definition.file, [])
-        target = None if definition.file in indexed else _same_name(name, in_file)
+        target = None if definition.file in indexed else _same_name(name, definition.file, source)
         sites = [site for site in index.callers.get(name, []) if site.file in indexed]
         if target is not None and sites:
             callers.setdefault(target, []).extend(sites)
@@ -185,17 +196,17 @@ def _mix(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGr
     )
 
 
-def _same_name(index_name: str, names: list[str]) -> str | None:
-    """The one source definition in `names` (one file's) named like the index's `index_name`:
-    `shop.order/Order#save` is `Order.save`, which the Python graph calls
-    `shop.order.Order.save` and the TypeScript one `shop/order.ts:Order.save`."""
-    short = index_name.rsplit("/", 1)[-1].replace("#", ".")
-    matches = [
-        name
-        for name in names
-        if name.endswith("." + short) or name.endswith(":" + short) or name == short
-    ]
-    return matches[0] if len(matches) == 1 else None
+def _same_name(index_name: str, file: str, source: SymbolGraph) -> str | None:
+    """The source definition in `file` with the index's `index_name`:
+    `shop.order/Order#save` is `shop.order.Order.save` in the Python graph,
+    and `src/order.ts/Order#save` is `<file>:Order.save` in the TypeScript one."""
+    module, _, tail = index_name.rpartition("/")
+    short = tail.replace("#", ".")
+    for name in (f"{module}.{short}", f"{file}:{short}"):
+        definition = source.definitions.get(name)
+        if definition is not None and definition.file == file:
+            return name
+    return None
 
 
 def _unique(sites: list[CallSite]) -> list[CallSite]:
