@@ -504,3 +504,48 @@ def test_a_stale_file_no_source_builder_reads_keeps_its_index_data(tmp_path):
     graph = build_graph(tmp_path, "index.scip")
 
     assert _sites(graph, "shop/order/Total") == [("main.go", 1)]
+
+
+def test_a_deleted_function_isnt_linked_to_a_method_of_the_same_name(tmp_path):
+    """The PR removes top-level `calc_total`; a method `Order.calc_total` stays."""
+    commit = _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text(commit)
+    order = tmp_path / "shop" / "order.py"
+    order.write_text(
+        order.read_text()
+        .replace("def calc_total(order, currency):\n", "def _gone(order, currency):\n")
+        .replace(
+            '    def save(self):\n        print("order saved")',
+            "    def calc_total(self):\n        return 0",
+        )
+    )
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert ("shop/legacy.py", 5) not in _sites(graph, "shop.order.Order.calc_total")
+
+
+def test_a_deleted_file_no_source_builder_reads_loses_its_index_data(tmp_path):
+    from marginal.graph.indexes import scip_pb2
+
+    index = scip_pb2.Index()
+    symbol = "scip-go gomod shop 0 `shop/order`/Total()."
+    for path, role in (("order.go", 1), ("main.go", 0)):
+        document = index.documents.add(relative_path=path)
+        document.occurrences.add(range=[0, 5, 10], symbol=symbol, symbol_roles=role)
+    (tmp_path / "order.go").write_text("func Total() {}\n")
+    (tmp_path / "main.go").write_text("Total()\n")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout
+    (tmp_path / "index.scip.commit").write_text(commit)
+    subprocess.run(["git", "rm", "-q", "order.go"], cwd=tmp_path, check=True)
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    assert "shop/order/Total" not in graph.definitions
