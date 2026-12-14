@@ -141,10 +141,10 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
 
 
 def _list_files(root: Path) -> list[str]:
-    """Every TypeScript/JavaScript file under `root`, respecting `.gitignore`."""
+    """Every TypeScript/JavaScript file git tracks under `root`."""
     patterns = [f"*{suffix}" for suffix in (*_TYPESCRIPT_SUFFIXES, *_TSX_SUFFIXES)]
     result = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *patterns],
+        ["git", "ls-files", "-z", "--cached", "--", *patterns],
         cwd=root,
         capture_output=True,
         check=True,

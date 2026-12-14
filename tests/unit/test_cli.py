@@ -1977,6 +1977,7 @@ def _write_cross_file_caller_fixture(tmp_path):
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "a.py").write_text("def helper():\n    return 1\n")
     (tmp_path / "pkg" / "b.py").write_text("def use_helper():\n    return helper()\n")
+    subprocess.run(["git", "add", "-N", "pkg"], cwd=tmp_path, check=True)
 
 
 def test_review_includes_graph_context_for_an_out_of_diff_caller(
@@ -5025,6 +5026,7 @@ def test_build_graph_context_keeps_callers_when_a_file_does_not_parse(tmp_path, 
     (tmp_path / "a.py").write_text("def helper():\n    return 1\n")
     (tmp_path / "b.py").write_text("from a import helper\n\n\ndef use():\n    return helper()\n")
     (tmp_path / "broken.py").write_text("def broken(:\n")
+    subprocess.run(["git", "add", "-N", "."], cwd=tmp_path, check=True)
     files = [
         {
             "filename": "a.py",
