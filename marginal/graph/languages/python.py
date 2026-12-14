@@ -39,9 +39,9 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
     """Parse every `*.py` file under `repo_root` into a `SymbolGraph`.
 
     `repo_root` must be a git working tree (or its root) -- the file list
-    comes from `git ls-files`, which already resolves `.gitignore` and
-    tracked/untracked status correctly, rather than reimplementing that
-    logic here.
+    is the files git tracks (`git ls-files`), including any added with
+    `git add -N`. An untracked file, such as the `build/lib/` copy a
+    `pip install .` leaves, isn't code the PR has, so it isn't read.
 
     Only module-level and class-level (method) definitions are indexed;
     functions nested inside another function are not, though calls made
@@ -94,9 +94,9 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
 
 
 def _list_python_files(root: Path) -> list[str]:
-    """Every `*.py` file under `root`, respecting `.gitignore`."""
+    """Every `*.py` file git tracks under `root`."""
     result = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py"],
+        ["git", "ls-files", "-z", "--cached", "--", "*.py"],
         cwd=root,
         capture_output=True,
         check=True,

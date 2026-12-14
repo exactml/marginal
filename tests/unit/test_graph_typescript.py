@@ -24,6 +24,7 @@ def _write(repo, relative_path, content):
     path = repo / relative_path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
+    subprocess.run(["git", "add", "-N", "--", relative_path], cwd=repo, check=True)
 
 
 def _callers(graph, qualified_name):
@@ -262,6 +263,7 @@ def test_a_file_with_a_syntax_error_still_contributes_what_parsed(repo):
 
 def test_lists_a_non_utf8_file_as_unparsed(repo):
     (repo / "a.ts").write_bytes(b"export const s = '\xff';\n")
+    subprocess.run(["git", "add", "-N", "a.ts"], cwd=repo, check=True)
 
     graph = build_typescript_graph(repo)
 

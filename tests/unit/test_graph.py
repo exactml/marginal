@@ -9,9 +9,8 @@ from marginal.graph import build_python_graph
 def repo(tmp_path):
     """A `tmp_path` initialized as an empty git repo.
 
-    `build_python_graph` lists files via `git ls-files`, so every fixture
-    needs a real (if commit-less) repo underneath it -- `git init` alone is
-    enough, `--others --exclude-standard` doesn't require any commits.
+    `build_python_graph` reads only files git tracks, so `_write` stages
+    each file with `git add -N`; no commit is needed.
     """
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     return tmp_path
@@ -21,6 +20,7 @@ def _write(repo, relative_path, content):
     path = repo / relative_path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
+    subprocess.run(["git", "add", "-N", "--", relative_path], cwd=repo, check=True)
 
 
 def test_build_python_graph_indexes_module_and_class_level_definitions(repo):
@@ -105,7 +105,8 @@ def test_build_python_graph_leaves_a_globally_ambiguous_call_unresolved(repo):
 
 def test_build_python_graph_ignores_gitignored_files(repo):
     (repo / ".gitignore").write_text("ignored/\n")
-    _write(repo, "ignored/a.py", "def should_not_appear():\n    pass\n")
+    (repo / "ignored").mkdir()
+    (repo / "ignored" / "a.py").write_text("def should_not_appear():\n    pass\n")
     _write(repo, "pkg/a.py", "def should_appear():\n    pass\n")
 
     graph = build_python_graph(repo)
@@ -133,3 +134,14 @@ def test_build_python_graph_skips_a_file_that_does_not_parse(repo):
     assert graph.unparsed_files == ["pkg/broken.py"]
     assert set(graph.definitions) == {"pkg.a.helper", "pkg.b.use"}
     assert [(s.file, s.line) for s in graph.callers["pkg.a.helper"]] == [("pkg/b.py", 5)]
+
+
+def test_build_python_graph_skips_untracked_build_leftovers(repo):
+    """A `pip install .` leaves an untracked `build/lib/` copy; it isn't code the PR has."""
+    _write(repo, "pkg/a.py", "def helper():\n    pass\n")
+    (repo / "build" / "lib" / "pkg").mkdir(parents=True)
+    (repo / "build" / "lib" / "pkg" / "a.py").write_text("def helper():\n    pass\n")
+
+    graph = build_python_graph(repo)
+
+    assert set(graph.definitions) == {"pkg.a.helper"}

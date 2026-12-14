@@ -15,6 +15,7 @@ def _write(repo, relative_path, content):
     path = repo / relative_path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
+    subprocess.run(["git", "add", "-N", "--", relative_path], cwd=repo, check=True)
 
 
 def test_find_out_of_diff_callers_surfaces_a_caller_outside_the_diff(repo):

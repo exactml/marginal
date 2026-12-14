@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 from collections import defaultdict
 from pathlib import Path
 
@@ -20,7 +21,8 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
 
     `index` is a SCIP index built by the user's own workflow (marginal never
     runs an indexer); its document paths are taken as relative to
-    `repo_root`. A reference counts as a caller whether it's a call or a
+    `repo_root`, and a document for a file git doesn't track is skipped.
+    A reference counts as a caller whether it's a call or a
     function passed by name (`key=order_size`), except one on an import
     statement. Raises `MissingExtraError` without protobuf (the `scip`
     extra) and `UnreadableIndexError` on an index that can't be read,
@@ -41,7 +43,13 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
     if not parsed.documents:
         raise UnreadableIndexError(f"{index} has no documents")
     # The index can come from the PR itself: a path outside the repo is never read or cited.
-    documents = [d for d in parsed.documents if _inside(repo_root, d.relative_path)]
+    # An untracked file (a `build/lib/` copy the indexer also saw) isn't code the PR has.
+    tracked = _tracked_files(repo_root)
+    documents = [
+        d
+        for d in parsed.documents
+        if d.relative_path in tracked and _inside(repo_root, d.relative_path)
+    ]
 
     hovers = {
         info.symbol: info.documentation[0]
@@ -83,6 +91,17 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
     by_name = {d.qualified_name: d for d in definitions.values()}
     files = {document.relative_path for document in documents}
     return SymbolGraph(definitions=by_name, callers=dict(callers)), files
+
+
+def _tracked_files(repo_root: Path) -> set[str]:
+    result = subprocess.run(
+        ["git", "ls-files", "-z", "--cached"],
+        cwd=repo_root,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    return set(result.stdout.split("\0")) - {""}
 
 
 def _inside(repo_root: Path, relative_path: str) -> bool:
