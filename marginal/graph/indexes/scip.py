@@ -6,6 +6,7 @@ import re
 import subprocess
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from marginal.graph.errors import MissingExtraError, UnreadableIndexError
 from marginal.graph.schema import CallSite, Definition, SymbolGraph
@@ -20,13 +21,16 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
     each from elsewhere in the repo, plus the files the index covers.
 
     `index` is a SCIP index built by the user's own workflow (marginal never
-    runs an indexer); its document paths are taken as relative to
-    `repo_root`, and a document for a file git doesn't track is skipped.
+    runs an indexer). Its document paths are relative to its project root:
+    an indexer run in a package folder (`cd web && scip-typescript index`)
+    writes `src/a.ts` for `web/src/a.ts`. A project root outside `repo_root`
+    (an index built in another checkout) is taken as `repo_root` itself. A
+    document for a file git doesn't track is skipped.
     A reference counts as a caller whether it's a call or a
     function passed by name (`key=order_size`), except one on an import
     statement. Raises `MissingExtraError` without protobuf (the `scip`
     extra) and `UnreadableIndexError` on an index that can't be read,
-    doesn't parse or holds no documents.
+    doesn't parse, or holds no document for a file in the repo.
     """
     try:
         from google.protobuf.message import DecodeError
@@ -45,11 +49,19 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
     # The index can come from the PR itself: a path outside the repo is never read or cited.
     # An untracked file (a `build/lib/` copy the indexer also saw) isn't code the PR has.
     tracked = _tracked_files(repo_root)
+    prefix = _root_prefix(repo_root, parsed.metadata.project_root)
+    for document in parsed.documents:
+        document.relative_path = prefix + document.relative_path
     documents = [
         d
         for d in parsed.documents
         if d.relative_path in tracked and _inside(repo_root, d.relative_path)
     ]
+    if not documents:
+        raise UnreadableIndexError(
+            f"none of the {len(parsed.documents)} files in {index} is a file in this repo "
+            f"(project root {parsed.metadata.project_root or 'not set'})"
+        )
 
     hovers = {
         info.symbol: info.documentation[0]
@@ -102,6 +114,18 @@ def _tracked_files(repo_root: Path) -> set[str]:
         text=True,
     )
     return set(result.stdout.split("\0")) - {""}
+
+
+def _root_prefix(repo_root: Path, project_root: str) -> str:
+    """`web/` for an index built in `repo_root/web`, otherwise empty."""
+    uri = urlparse(project_root)
+    if uri.scheme != "file":
+        return ""
+    folder = Path(unquote(uri.path)).resolve()
+    root = repo_root.resolve()
+    if folder == root or not folder.is_relative_to(root):
+        return ""
+    return folder.relative_to(root).as_posix() + "/"
 
 
 def _inside(repo_root: Path, relative_path: str) -> bool:
