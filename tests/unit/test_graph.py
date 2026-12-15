@@ -188,10 +188,15 @@ def test_build_python_graph_resolves_a_relative_import(two_totals):
     assert _callers(graph, "pkg.money.total") == [("pkg/sub/__init__.py", 3), ("pkg/use.py", 3)]
 
 
-def test_build_python_graph_resolves_an_import_below_a_src_folder(repo):
+@pytest.mark.parametrize(
+    "caller",
+    ["from pkg.money import total\n\ntotal([1])\n", "from pkg.money import total as t\n\nt([1])\n"],
+    ids=["plain", "alias"],
+)
+def test_build_python_graph_resolves_an_import_below_a_src_folder(repo, caller):
     _write(repo, "src/pkg/money.py", "def total(xs):\n    return sum(xs)\n")
     _write(repo, "other/stats.py", "def total(xs):\n    return len(xs)\n")
-    _write(repo, "tests/test_money.py", "from pkg.money import total\n\ntotal([1])\n")
+    _write(repo, "tests/test_money.py", caller)
 
     graph = build_python_graph(repo)
 

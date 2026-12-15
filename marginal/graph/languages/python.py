@@ -256,7 +256,9 @@ def _resolve_call(
             # The repo path may sit above the import root (`src/pkg/...` is
             # imported as `pkg...`), so a unique suffix match counts too.
             matches = [
-                d for d in by_simple.get(call.name, []) if d.qualified_name.endswith("." + target)
+                d
+                for d in by_simple.get(target.rpartition(".")[2], [])  # `t` aliases `total`
+                if d.qualified_name.endswith("." + target)
             ]
             if len(matches) == 1:
                 return matches[0]
