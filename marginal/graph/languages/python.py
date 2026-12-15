@@ -148,6 +148,8 @@ def _module_imports(tree: ast.Module, file: str) -> dict[str, str]:
             for alias in node.names:
                 if alias.name != "*":
                     bound[alias.asname or alias.name] = f"{source}.{alias.name}".lstrip(".")
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            bound.pop(node.name, None)  # a later definition replaces the import
     return bound
 
 

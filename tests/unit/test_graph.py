@@ -215,3 +215,16 @@ def test_build_python_graph_keeps_todays_rule_when_no_import_matches(two_totals,
     # Two `total`s and no usable import: left unresolved, never guessed.
     assert _callers(graph, "pkg.money.total") == []
     assert _callers(graph, "other.stats.total") == []
+
+
+def test_build_python_graph_prefers_a_later_definition_over_the_import_it_replaces(two_totals):
+    _write(
+        two_totals,
+        "app/use.py",
+        "from pkg.money import total\n\n\ndef total(xs):\n    return 0\n\n\ntotal([1])\n",
+    )
+
+    graph = build_python_graph(two_totals)
+
+    assert _callers(graph, "app.use.total") == [("app/use.py", 8)]
+    assert _callers(graph, "pkg.money.total") == []
