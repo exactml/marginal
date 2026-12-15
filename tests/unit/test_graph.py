@@ -145,3 +145,73 @@ def test_build_python_graph_skips_untracked_build_leftovers(repo):
     graph = build_python_graph(repo)
 
     assert set(graph.definitions) == {"pkg.a.helper"}
+
+
+def _callers(graph, name):
+    return [(site.file, site.line) for site in graph.callers.get(name, [])]
+
+
+@pytest.fixture
+def two_totals(repo):
+    """`total` defined twice, so a bare name match can't pick one."""
+    _write(repo, "pkg/money.py", "def total(xs):\n    return sum(xs)\n")
+    _write(repo, "other/stats.py", "def total(xs):\n    return len(xs)\n")
+    return repo
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "from pkg.money import total\n\ntotal([1])\n",
+        "from pkg.money import total as t\n\nt([1])\n",
+        "import pkg.money\n\npkg.money.total([1])\n",
+        "import pkg.money as m\n\nm.total([1])\n",
+        "from pkg import money\n\nmoney.total([1])\n",
+    ],
+    ids=["from-import", "alias", "module-path", "module-alias", "from-package"],
+)
+def test_build_python_graph_resolves_a_call_through_the_files_imports(two_totals, caller):
+    _write(two_totals, "app/use.py", caller)
+
+    graph = build_python_graph(two_totals)
+
+    assert _callers(graph, "pkg.money.total") == [("app/use.py", 3)]
+    assert _callers(graph, "other.stats.total") == []
+
+
+def test_build_python_graph_resolves_a_relative_import(two_totals):
+    _write(two_totals, "pkg/use.py", "from .money import total\n\ntotal([1])\n")
+    _write(two_totals, "pkg/sub/__init__.py", "from ..money import total as t\n\nt([1])\n")
+
+    graph = build_python_graph(two_totals)
+
+    assert _callers(graph, "pkg.money.total") == [("pkg/sub/__init__.py", 3), ("pkg/use.py", 3)]
+
+
+def test_build_python_graph_resolves_an_import_below_a_src_folder(repo):
+    _write(repo, "src/pkg/money.py", "def total(xs):\n    return sum(xs)\n")
+    _write(repo, "other/stats.py", "def total(xs):\n    return len(xs)\n")
+    _write(repo, "tests/test_money.py", "from pkg.money import total\n\ntotal([1])\n")
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "src.pkg.money.total") == [("tests/test_money.py", 3)]
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "from pkg.money import *\n\ntotal([1])\n",
+        "try:\n    from pkg.money import total\nexcept ImportError:\n    pass\n\ntotal([1])\n",
+        "from os.path import total\n\ntotal([1])\n",
+    ],
+    ids=["star", "conditional", "not-in-repo"],
+)
+def test_build_python_graph_keeps_todays_rule_when_no_import_matches(two_totals, caller):
+    _write(two_totals, "app/use.py", caller)
+
+    graph = build_python_graph(two_totals)
+
+    # Two `total`s and no usable import: left unresolved, never guessed.
+    assert _callers(graph, "pkg.money.total") == []
+    assert _callers(graph, "other.stats.total") == []
