@@ -228,7 +228,9 @@ def test_a_malformed_index_falls_back_to_source(tmp_path, monkeypatch):
     def broken(index, repo_root):
         raise IndexError("list index out of range")
 
-    monkeypatch.setattr(importlib.import_module("marginal.graph.build"), "read_scip_index", broken)
+    monkeypatch.setattr(
+        importlib.import_module("marginal.graph.indexes.scip"), "read_scip_index", broken
+    )
 
     _track(tmp_path)
 
@@ -451,7 +453,7 @@ def test_an_index_past_the_compare_limit_falls_back_to_source(tmp_path, capsys):
 
 
 def test_compare_paths_are_read_relative_to_a_repo_root_below_the_top_folder(tmp_path):
-    from marginal.graph.build import _changed_since_index
+    from marginal.graph.changes import ChangeDetector
 
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     (tmp_path / "svc").mkdir()
@@ -461,13 +463,12 @@ def test_compare_paths_are_read_relative_to_a_repo_root_below_the_top_folder(tmp
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
 
-    changed = _changed_since_index(
+    changes = ChangeDetector(
         tmp_path / "svc",
-        Path("index.scip.commit"),
         lambda b, h: [{"filename": "svc/a.py"}, {"filename": "other/b.py"}],
-    )
+    ).since(Path("index.scip.commit"))
 
-    assert changed == {"a.py"}
+    assert changes.files == {"a.py"}
 
 
 def test_a_definition_after_an_emoji_is_found_with_utf16_columns():
@@ -572,7 +573,7 @@ def test_the_short_name_is_read_off_a_symbol_unless_escaped(symbol, name):
 
 
 def test_the_compare_path_counts_uncommitted_edits(tmp_path):
-    from marginal.graph.build import _changed_since_index
+    from marginal.graph.changes import ChangeDetector
 
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     (tmp_path / "index.scip.commit").write_text("a" * 40)
@@ -582,7 +583,9 @@ def test_the_compare_path_counts_uncommitted_edits(tmp_path):
     subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
     (tmp_path / "a.py").write_text("x = 2\n")
 
-    assert _changed_since_index(tmp_path, Path("index.scip.commit"), lambda b, h: []) == {"a.py"}
+    changes = ChangeDetector(tmp_path, lambda b, h: []).since(Path("index.scip.commit"))
+
+    assert changes.files == {"a.py"}
 
 
 def test_a_call_only_file_with_shifted_lines_is_marked_moved():
@@ -624,7 +627,7 @@ def test_a_reference_through_an_import_alias_is_not_moved():
 
 
 def test_a_src_layout_definition_is_linked_by_name(tmp_path):
-    from marginal.graph.build import _same_name
+    from marginal.graph.reconcile import _same_name
 
     names = ["src.shop.order.calc_total", "src.shop.order.Order.calc_total"]
 
@@ -691,3 +694,29 @@ def test_an_index_that_matches_no_repo_file_falls_back_with_a_warning(tmp_path, 
 
     assert _context(tmp_path, files) == [("a.helper", [("b.py", 5)])]
     assert "none of the 1 files in" in capsys.readouterr().err
+
+
+def test_change_detection_names_each_outcome(tmp_path):
+    from marginal.graph.changes import ChangeDetector
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    (tmp_path / "a.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    commit_file = Path("index.scip.commit")
+    detector = ChangeDetector(tmp_path, lambda b, h: [{"filename": "a.py"}] * 300)
+
+    assert detector.since(commit_file).status == "unknown"  # no commit file
+
+    (tmp_path / commit_file).write_text("not a sha")
+    assert detector.since(commit_file).status == "unknown"
+
+    (tmp_path / commit_file).write_text(head)
+    assert detector.since(commit_file).status == "known"  # in the clone: git diff
+
+    (tmp_path / commit_file).write_text("b" * 40)
+    assert detector.since(commit_file).status == "too_many"  # not in the clone: compare
