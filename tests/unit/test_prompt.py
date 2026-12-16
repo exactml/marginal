@@ -64,9 +64,9 @@ def test_pr_map_shows_the_other_levels_files_calls_and_definitions(tmp_path):
     section = build_pr_map_section(mine, others, graph, context, str(tmp_path))
 
     assert section is not None
-    assert "  pkg/callers.py:2 calls `pkg.build.build_graph`" in section
+    assert "  `pkg.build.build_graph` (pkg/build.py:2) is called from pkg/callers.py:2" in section
     # Inside the other level's hunk, so the caller context leaves it out.
-    assert "  pkg/callers.py:1 `pkg.callers.graph_and_context` is called from pkg/build.py:3" in (
+    assert "`pkg.callers.graph_and_context` (pkg/callers.py:1) is called from pkg/build.py:3" in (
         section
     )
     assert "  pkg/build.py:2  def build_graph(root, api_key=" in section
@@ -100,14 +100,34 @@ def test_pr_map_is_empty_when_one_level_reviews_everything(tmp_path):
     assert build_pr_map_section(mine, [], graph, context, str(tmp_path)) is None
 
 
-def test_pr_map_drops_file_names_first_when_cut(tmp_path, monkeypatch):
+def test_pr_map_lists_a_definitions_call_sites_on_one_line(tmp_path):
     mine, others, graph, context = _split_pr(tmp_path)
-    others += [{"filename": f"docs/page_{i}.md", "status": "modified"} for i in range(50)]
-    monkeypatch.setattr(prompt, "_PR_MAP_CHARS", 400)
+    graph.callers[_BUILD.qualified_name] = [
+        CallSite(file="pkg/callers.py", line=n) for n in (2, 5, 9, 12, 20)
+    ] + [CallSite(file="pkg/other.py", line=1)]
 
     section = build_pr_map_section(mine, others, graph, context, str(tmp_path))
 
-    assert section is not None and len(section) < 600
-    assert "calls `pkg.build.build_graph`" in section
-    assert "docs/page_49.md" not in section
+    assert section is not None
+    assert "is called from pkg/callers.py:2, 5, 9 (+2 more)" in section
+    assert "pkg/other.py" not in section
+
+
+def test_pr_map_keeps_file_names_when_calls_fill_it(tmp_path, monkeypatch):
+    mine, others, graph, context = _split_pr(tmp_path)
+    many = [
+        Definition(qualified_name=f"pkg.build.f{i}", file="pkg/build.py", line_start=2, line_end=3)
+        for i in range(40)
+    ]
+    context += [ChangedDefinition(definition=d) for d in many]
+    for d in many:
+        graph.callers[d.qualified_name] = [CallSite(file="pkg/callers.py", line=2)]
+    monkeypatch.setattr(prompt, "_PR_MAP_CHARS", 600)
+
+    section = build_pr_map_section(mine, others, graph, context, str(tmp_path))
+
+    assert section is not None and len(section) < 800
+    assert "  pkg/build.py (added)" in section
+    assert "  pkg/build.py:2  def build_graph(" in section
+    assert "`pkg.build.f39`" not in section
     assert section.endswith("more not shown)")

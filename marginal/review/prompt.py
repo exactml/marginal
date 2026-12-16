@@ -30,6 +30,8 @@ _GRAPH_CONTEXT_SNIPPET_RADIUS = 2
 _PR_MAP_CHARS = 4000
 # Characters kept from a definition's first line in the PR map.
 _PR_MAP_LINE_CHARS = 160
+# Call sites listed per definition in the PR map; the rest are counted.
+_PR_MAP_SITES = 3
 
 # Most-recent maintainer-answered threads folded into the prompt, and the
 # characters kept from each thread's comment and from its replies -- bounds
@@ -235,9 +237,10 @@ def build_pr_map_section(
     ones another review level reads, so a level reviewing only `files` still
     knows what the rest of the PR adds. `None` when there are no others.
 
-    Calls between the two sides come first, then the first line of each
-    definition the others change, then their names. Cut to `_PR_MAP_CHARS`
-    in that order, so file names go first when space runs out.
+    Shows the calls between the two sides (one line per definition), the
+    first line of each definition the others change, and their names. Cut to
+    `_PR_MAP_CHARS` keeping the names first, then the definitions: a name is
+    what stops a level reporting a file the PR adds as missing.
     """
     if not others:
         return None
@@ -245,51 +248,57 @@ def build_pr_map_section(
     theirs = {str(f["filename"]) for f in others}
     changed = [c.definition for c in graph_context]
     callers = graph.callers if graph is not None else {}
-    calls = [
-        f"  {site.file}:{site.line} calls `{d.qualified_name}`"
-        for d in changed
-        if d.file in theirs
-        for site in callers.get(d.qualified_name, [])
-        if site.file in mine
-    ] + [
-        # A caller inside another level's hunk counts as in the diff, so
-        # the graph context leaves it out; only this map shows it.
-        f"  {d.file}:{d.line_start} `{d.qualified_name}` is called from {site.file}:{site.line}"
-        for d in changed
-        if d.file in mine
-        for site in callers.get(d.qualified_name, [])
-        if site.file in theirs
-    ]
+    calls = []
+    for d in changed:
+        # Both ways: a caller inside another level's hunk counts as in the
+        # diff, so the caller context leaves it out and only this map shows it.
+        side = mine if d.file in theirs else theirs if d.file in mine else set()
+        sites = [s for s in callers.get(d.qualified_name, []) if s.file in side]
+        if sites:
+            calls.append(
+                f"  `{d.qualified_name}` ({d.file}:{d.line_start}) is called from {_sites(sites)}"
+            )
     definitions = [
         f"  {d.file}:{d.line_start}  {line}"
         for d in changed
         if d.file in theirs and (line := _first_line(repo_root, d)) is not None
     ]
     names = [f"  {f['filename']} ({f.get('status', 'modified')})" for f in others]
-    lines = ["Other files in this pull request, reviewed separately. Only their shape is shown:"]
-    used = len(lines[0])
-    left_out = 0
-    for title, group in (
+    head = "Other files in this pull request, reviewed separately. Only their shape is shown:"
+    groups = [
         ("Calls between this part and those files:", calls),
         ("Definitions changed in those files:", definitions),
         ("Files:", names),
-    ):
-        if not group:
-            continue
-        if left_out or used + len(title) + len(group[0]) > _PR_MAP_CHARS:
-            left_out += len(group)
-            continue
-        lines += ["", title]
-        used += len(title)
-        for i, line in enumerate(group):
-            if used + len(line) > _PR_MAP_CHARS:
-                left_out += len(group) - i
+    ]
+    used = len(head)
+    kept: dict[str, list[str]] = {}
+    for title, group in reversed(groups):
+        kept[title] = []
+        for line in group:
+            if used + len(title) + len(line) > _PR_MAP_CHARS:
                 break
-            lines.append(line)
+            kept[title].append(line)
             used += len(line)
+        if kept[title]:
+            used += len(title)
+    lines = [head]
+    for title, _ in groups:
+        if kept[title]:
+            lines += ["", title, *kept[title]]
+    left_out = sum(len(group) for _, group in groups) - sum(map(len, kept.values()))
     if left_out:
         lines += ["", f"({left_out} more not shown)"]
     return "\n".join(lines)
+
+
+def _sites(sites: list[CallSite]) -> str:
+    """Call sites as `a.py:3, 9, b.py:4`, the first `_PR_MAP_SITES` of them."""
+    parts, last = [], None
+    for site in sites[:_PR_MAP_SITES]:
+        parts.append(str(site.line) if site.file == last else f"{site.file}:{site.line}")
+        last = site.file
+    more = len(sites) - _PR_MAP_SITES
+    return ", ".join(parts) + (f" (+{more} more)" if more > 0 else "")
 
 
 def _first_line(repo_root: str, definition: Definition) -> str | None:
