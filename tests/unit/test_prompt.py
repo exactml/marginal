@@ -76,6 +76,16 @@ def test_pr_map_shows_the_other_levels_files_calls_and_definitions(tmp_path):
     assert "pkg/callers.py:1  def" not in section
 
 
+def test_pr_map_leaves_out_a_definition_in_a_file_that_isnt_utf8(tmp_path):
+    mine, others, graph, context = _split_pr(tmp_path)
+    (tmp_path / "pkg" / "build.py").write_bytes(b"\xff\xfe\x00def build_graph():\n")
+
+    section = build_pr_map_section(mine, others, graph, context, str(tmp_path))
+
+    assert section is not None and "Definitions changed" not in section
+    assert "  pkg/build.py (added)" in section
+
+
 def test_pr_map_without_a_graph_lists_the_files(tmp_path):
     mine, others, _, _ = _split_pr(tmp_path)
 

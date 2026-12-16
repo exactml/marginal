@@ -296,7 +296,7 @@ def _first_line(repo_root: str, definition: Definition) -> str | None:
     """The line a definition starts on, secrets redacted, or `None` if unreadable."""
     try:
         lines = Path(repo_root, definition.file).read_text().splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     if not 0 < definition.line_start <= len(lines):
         return None
