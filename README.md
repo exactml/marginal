@@ -189,6 +189,8 @@ jobs:
       && !(github.head_ref == 'marginal/knowledge'
         && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    # Fail fast if a run stalls (~2m median) instead of waiting GitHub's 6h default.
+    timeout-minutes: 10
     permissions:
       pull-requests: write
       # Resolving a review thread (marginal closes ones a later push fixed)
