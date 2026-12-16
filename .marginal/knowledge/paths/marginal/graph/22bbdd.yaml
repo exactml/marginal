@@ -4,7 +4,7 @@ statement: An unreadable or protobuf-less SCIP index makes the review warn and
   fall back to the built-in source graph instead of failing; a missing one falls
   back without a warning.
 why: The index is optional context, so a review never fails over it.
-about: marginal/graph/build.py
-source: marginal/graph/build.py:36
+about: marginal/graph/indexes/scip.py
+source: marginal/graph/indexes/scip.py:124
 pr: 393
 author: exactml
