@@ -122,7 +122,13 @@ from marginal.review.render import (
     with_calls_marker,
 )
 from marginal.review.replies import RESOLVED_MARKER, ReplyThread, maintainer_replies
-from marginal.review.routing import STANDARD, LevelCall, coverage_lines, level_calls
+from marginal.review.routing import (
+    STANDARD,
+    LevelCall,
+    coverage_lines,
+    level_calls,
+    seen_text,
+)
 from marginal.review.schema import FindingsResponse, Knowledge, Severity
 from marginal.review.verdict import (
     OpenFinding,
@@ -1368,6 +1374,8 @@ async def _generate_findings(
     """
     # Release notes go with the deepest call: a bump's callers can be anywhere.
     deepest = calls[0]
+    reviewed = len({str(f["filename"]) for c in calls for f in c.files})
+    split = len(calls) > 1
 
     def build(call: LevelCall, dependencies: str, why: str | None) -> str:
         names = {str(f["filename"]) for f in call.files}
@@ -1463,6 +1471,7 @@ async def _generate_findings(
             continue
         for finding in outcome.findings:
             finding._by = call.key()
+            finding._seen = seen_text(call, reviewed) if split else None
         findings += outcome.findings
         found_knowledge += outcome.knowledge
     return findings, found_knowledge, digest
