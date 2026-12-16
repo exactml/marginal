@@ -228,9 +228,7 @@ def test_a_malformed_index_falls_back_to_source(tmp_path, monkeypatch):
     def broken(index, repo_root):
         raise IndexError("list index out of range")
 
-    monkeypatch.setattr(
-        importlib.import_module("marginal.graph.indexes.scip"), "read_scip_index", broken
-    )
+    monkeypatch.setattr(importlib.import_module("marginal.graph.index"), "read_scip_index", broken)
 
     _track(tmp_path)
 
