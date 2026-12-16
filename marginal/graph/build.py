@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from marginal.graph.changes import ChangeDetector, Compare
-from marginal.graph.indexes.scip import ScipIndexReader
+from marginal.graph.index import ScipIndexReader
 from marginal.graph.reconcile import SymbolReconciler
 from marginal.graph.schema import SymbolGraph
 from marginal.graph.source import SourceGraphBuilder
