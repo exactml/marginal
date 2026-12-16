@@ -42,7 +42,7 @@ from marginal.context.knowledge import KNOWLEDGE_DIR, AcceptedClaim, load_accept
 from marginal.context.local import LocalCheckout
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
-from marginal.graph import ChangedDefinition
+from marginal.graph import ChangedDefinition, SymbolGraph
 from marginal.providers.base import record_usage, reset_usage, usage
 from marginal.providers.errors import MissingCredentialsError, ProviderError, ProviderResponseError
 from marginal.providers.factory import get_provider
@@ -83,6 +83,7 @@ from marginal.review.prompt import (
     PromptOverBudget,
     build_finding_prompt,
     build_graph_context_section,
+    build_pr_map_section,
     estimate_tokens,
 )
 from marginal.review.redact import redact_patches, redacted_filenames
@@ -805,6 +806,7 @@ def _review_files(
                 last_prompt_hash=last_prompt_hash,
                 # The model and post-processing settings change the result too.
                 settings=config.model_dump_json(),
+                graph=graph,
             )
         )
     except PromptOverBudget as exc:
@@ -1344,13 +1346,15 @@ async def _generate_findings(
     last_prompt_hash: str | None = None,
     settings: str = "",
     why: str | None = None,
+    graph: SymbolGraph | None = None,
 ) -> tuple[list[Finding], list[Knowledge], str]:
     """Generate unvalidated `Finding`s, and any business `Knowledge` the diff
     states, with one model call per level in `calls` (deepest first), each
     over its own files' diffs and their `graph_context`, plus `policies`,
     maintainer `replies`, `anti_policies`, the triggering CI run's
     `ci_conclusion`, the team's `accepted` rules and decisions, and `why`,
-    what people wrote about the change.
+    what people wrote about the change. When the review is split, each level
+    also gets a map of the other levels' files, with calls from `graph`.
 
     Returns them with the hash of every prompt together. Each call records
     its token usage, and a level whose call fails with a `ProviderError`
@@ -1367,6 +1371,7 @@ async def _generate_findings(
 
     def build(call: LevelCall, dependencies: str, why: str | None) -> str:
         names = {str(f["filename"]) for f in call.files}
+        others = [f for c in calls if c is not call for f in c.files]
         # The note stays when the notes are dropped, so the model never repeats a check.
         section = "\n\n".join(filter(None, [dependency_note, dependencies]))
         return build_finding_prompt(
@@ -1381,6 +1386,7 @@ async def _generate_findings(
             accepted,
             section,
             why,
+            build_pr_map_section(call.files, others, graph, graph_context, repo_root),
         )
 
     # The budget bounds the whole review, so every level's prompt counts toward it.

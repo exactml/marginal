@@ -5472,10 +5472,13 @@ def test_review_levels_send_each_file_once_to_its_level(
     assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
 
     [light_prompt] = _prompts(providers["claude-haiku-5-5"])
-    assert "docs/usage.md" in light_prompt and "src/" not in light_prompt
+    assert "--- docs/usage.md ---" in light_prompt and "--- src/" not in light_prompt
     deep_prompt, standard_prompt = _prompts(providers["claude-opus-5-5"])
-    assert "src/auth/token.py" in deep_prompt and "src/app.py" not in deep_prompt
-    assert "src/app.py" in standard_prompt and "token.py" not in standard_prompt
+    assert "--- src/auth/token.py ---" in deep_prompt and "--- src/app.py" not in deep_prompt
+    assert "--- src/app.py ---" in standard_prompt and "--- src/auth" not in standard_prompt
+    # Each level still knows the files the others review, by name only.
+    assert "  src/auth/token.py (modified)" in standard_prompt
+    assert "  docs/usage.md (modified)" in deep_prompt
     efforts = [
         c.kwargs["effort"]
         for p in providers.values()
@@ -5578,7 +5581,7 @@ def test_a_failing_level_hands_its_files_to_the_reviewer(
 
     # deep, standard, then the fallback with the light file
     *_, fallback_prompt = _prompts(providers["claude-opus-5-5"])
-    assert "docs/usage.md" in fallback_prompt and "src/" not in fallback_prompt
+    assert "--- docs/usage.md ---" in fallback_prompt and "--- src/" not in fallback_prompt
     levels = json.loads(capsys.readouterr().out)["levels"]
     light = next(lv for lv in levels if lv["level"] == "light")
     assert "not_found" in light["error"]

@@ -12,7 +12,7 @@ from importlib import resources
 from pathlib import Path, PurePosixPath
 
 from marginal.context.knowledge import AcceptedClaim
-from marginal.graph import CallSite, ChangedDefinition
+from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
 from marginal.review.redact import redact_secrets
 from marginal.review.replies import ReplyThread
 from marginal.review.schema import MAX_FINDINGS_PER_REVIEW, MAX_KNOWLEDGE_PER_REVIEW
@@ -24,6 +24,12 @@ MAX_GRAPH_CONTEXT_CALLERS = 10
 
 # Lines of source shown above and below a caller's own line.
 _GRAPH_CONTEXT_SNIPPET_RADIUS = 2
+
+# Characters of the PR map each level gets: enough for a few dozen lines, so
+# a PR with hundreds of files can't crowd the level's own diff out.
+_PR_MAP_CHARS = 4000
+# Characters kept from a definition's first line in the PR map.
+_PR_MAP_LINE_CHARS = 160
 
 # Most-recent maintainer-answered threads folded into the prompt, and the
 # characters kept from each thread's comment and from its replies -- bounds
@@ -88,12 +94,14 @@ def build_finding_prompt(
     accepted: list[AcceptedClaim] | None = None,
     dependencies: str = "",
     why: str | None = None,
+    pr_map: str | None = None,
 ) -> str:
     """The reviewer prompt. `files` must already be `redact_patches` output.
     With `knowledge`, it also asks for the business rules and decisions the
     diff states; `accepted` are the ones the team already accepted.
     `dependencies` is the section on bumped packages, if any, and `why` the
-    section with what people wrote about the change (`why_section`)."""
+    section with what people wrote about the change (`why_section`), and
+    `pr_map` the other levels' files (`build_pr_map_section`)."""
     diff = "\n\n".join(f"--- {file['filename']} ---\n{file['patch']}" for file in files)
     sections = [FINDING_PROMPT_INSTRUCTIONS]
     if knowledge:
@@ -134,6 +142,8 @@ def build_finding_prompt(
         sections.append(why)
     if any(file.get("redacted") for file in files):
         sections.append(REDACTION_NOTE)
+    if pr_map:
+        sections.append(pr_map)
     sections.append(diff)
     return "\n\n".join(sections)
 
@@ -212,6 +222,86 @@ def build_graph_context_section(
         "check whether the change is compatible with how they're used there:\n\n"
         + "\n\n".join(blocks)
     )
+
+
+def build_pr_map_section(
+    files: list[dict[str, object]],
+    others: list[dict[str, object]],
+    graph: SymbolGraph | None,
+    graph_context: list[ChangedDefinition],
+    repo_root: str,
+) -> str | None:
+    """A prompt section showing the shape of the PR's `others` files, the
+    ones another review level reads, so a level reviewing only `files` still
+    knows what the rest of the PR adds. `None` when there are no others.
+
+    Calls between the two sides come first, then the first line of each
+    definition the others change, then their names. Cut to `_PR_MAP_CHARS`
+    in that order, so file names go first when space runs out.
+    """
+    if not others:
+        return None
+    mine = {str(f["filename"]) for f in files}
+    theirs = {str(f["filename"]) for f in others}
+    changed = [c.definition for c in graph_context]
+    callers = graph.callers if graph is not None else {}
+    calls = [
+        f"  {site.file}:{site.line} calls `{d.qualified_name}`"
+        for d in changed
+        if d.file in theirs
+        for site in callers.get(d.qualified_name, [])
+        if site.file in mine
+    ] + [
+        # A caller inside another level's hunk counts as in the diff, so
+        # the graph context leaves it out; only this map shows it.
+        f"  {d.file}:{d.line_start} `{d.qualified_name}` is called from {site.file}:{site.line}"
+        for d in changed
+        if d.file in mine
+        for site in callers.get(d.qualified_name, [])
+        if site.file in theirs
+    ]
+    definitions = [
+        f"  {d.file}:{d.line_start}  {line}"
+        for d in changed
+        if d.file in theirs and (line := _first_line(repo_root, d)) is not None
+    ]
+    names = [f"  {f['filename']} ({f.get('status', 'modified')})" for f in others]
+    lines = ["Other files in this pull request, reviewed separately. Only their shape is shown:"]
+    used = len(lines[0])
+    left_out = 0
+    for title, group in (
+        ("Calls between this part and those files:", calls),
+        ("Definitions changed in those files:", definitions),
+        ("Files:", names),
+    ):
+        if not group:
+            continue
+        if left_out or used + len(title) + len(group[0]) > _PR_MAP_CHARS:
+            left_out += len(group)
+            continue
+        lines += ["", title]
+        used += len(title)
+        for i, line in enumerate(group):
+            if used + len(line) > _PR_MAP_CHARS:
+                left_out += len(group) - i
+                break
+            lines.append(line)
+            used += len(line)
+    if left_out:
+        lines += ["", f"({left_out} more not shown)"]
+    return "\n".join(lines)
+
+
+def _first_line(repo_root: str, definition: Definition) -> str | None:
+    """The line a definition starts on, secrets redacted, or `None` if unreadable."""
+    try:
+        lines = Path(repo_root, definition.file).read_text().splitlines()
+    except OSError:
+        return None
+    if not 0 < definition.line_start <= len(lines):
+        return None
+    line = " ".join(lines[definition.line_start - 1].split())
+    return redact_secrets(line)[:_PR_MAP_LINE_CHARS]
 
 
 def is_test_path(path: str) -> bool:
