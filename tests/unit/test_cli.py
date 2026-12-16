@@ -5495,6 +5495,27 @@ def test_review_levels_send_each_file_once_to_its_level(
     assert levels[1]["why"] == {"src/app.py": "no level rule matched"}
 
 
+def test_a_split_review_over_budget_drops_the_pr_map_before_giving_up(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    providers = _providers_by_model(
+        mock_provider, {"claude-opus-5-5": empty, "claude-haiku-5-5": empty}
+    )
+    # Only the map pushes the prompts over the budget.
+    monkeypatch.setattr(
+        "marginal.cli.review.estimate_tokens",
+        lambda prompt: 10**9 if "reviewed separately" in prompt else 1,
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+
+    prompts = _prompts(providers["claude-opus-5-5"]) + _prompts(providers["claude-haiku-5-5"])
+    assert len(prompts) == 3
+    assert not any("reviewed separately" in p for p in prompts)
+    assert "the other levels' files" in capsys.readouterr().err
+
+
 def test_every_level_call_sees_what_people_wrote(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):
@@ -5630,7 +5651,12 @@ def test_the_prompt_budget_covers_every_level_together(
     assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
 
     assert all(not _prompts(provider) for provider in providers.values())
-    assert f"3 review prompts are an estimated {sum(sizes):,} tokens" in capsys.readouterr().err
+    # Reported after the PR maps were dropped to try to fit.
+    err = capsys.readouterr().err
+    estimated = int(
+        re.search(r"3 review prompts are an estimated ([\d,]+) tokens", err)[1].replace(",", "")
+    )
+    assert max(sizes) < estimated < sum(sizes)
 
 
 def test_an_over_budget_review_reports_no_level_calls(

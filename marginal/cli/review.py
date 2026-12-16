@@ -1377,9 +1377,9 @@ async def _generate_findings(
     reviewed = len({str(f["filename"]) for c in calls for f in c.files})
     split = len(calls) > 1
 
-    def build(call: LevelCall, dependencies: str, why: str | None) -> str:
+    def build(call: LevelCall, dependencies: str, why: str | None, pr_map: bool = True) -> str:
         names = {str(f["filename"]) for f in call.files}
-        others = [f for c in calls if c is not call for f in c.files]
+        others = [f for c in calls if c is not call for f in c.files] if pr_map else []
         # The note stays when the notes are dropped, so the model never repeats a check.
         section = "\n\n".join(filter(None, [dependency_note, dependencies]))
         return build_finding_prompt(
@@ -1402,15 +1402,16 @@ async def _generate_findings(
     # people wrote (capped in `why_section`); release notes go to the deepest.
     prompts = [build(c, dependencies if c is deepest else "", why) for c in calls]
     estimated_tokens = sum(map(estimate_tokens, prompts))
-    if estimated_tokens > max_prompt_tokens and (dependencies or why):
-        # Release notes and what people wrote are extra context: drop them
-        # before giving up the review.
-        prompts = [build(c, "", None) for c in calls]
+    if estimated_tokens > max_prompt_tokens and (dependencies or why or split):
+        # Release notes, what people wrote and the PR map are extra context:
+        # drop them before giving up the review.
+        prompts = [build(c, "", None, pr_map=False) for c in calls]
         estimated_tokens = sum(map(estimate_tokens, prompts))
         if estimated_tokens <= max_prompt_tokens:
             print(
-                "marginal review: left out the bumped dependencies' release notes and "
-                "what people wrote about the change to stay under review.max_prompt_tokens",
+                "marginal review: left out the bumped dependencies' release notes, "
+                "what people wrote about the change and the other levels' files "
+                "to stay under review.max_prompt_tokens",
                 file=sys.stderr,
             )
     if estimated_tokens > max_prompt_tokens:
