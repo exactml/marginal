@@ -3,11 +3,11 @@ import subprocess
 import pytest
 
 from marginal.graph import (
-    build,
     build_graph,
     build_python_graph,
     build_typescript_graph,
     find_out_of_diff_callers,
+    source,
 )
 from marginal.graph.languages import typescript
 
@@ -315,7 +315,7 @@ def test_a_typescript_crash_keeps_the_python_graph(repo, monkeypatch, capsys):
     def crash(_repo_root):
         raise RuntimeError("parser blew up")
 
-    monkeypatch.setattr(build, "build_typescript_graph", crash)
+    monkeypatch.setattr(source, "build_typescript_graph", crash)
     _write(repo, "pkg/a.py", "def helper():\n    return 1\n")
     _write(repo, "src/a.ts", "export function helper() {}\n")
 
