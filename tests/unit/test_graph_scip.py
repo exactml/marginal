@@ -718,3 +718,22 @@ def test_change_detection_names_each_outcome(tmp_path):
 
     (tmp_path / commit_file).write_text("b" * 40)
     assert detector.since(commit_file).status == "too_many"  # not in the clone: compare
+
+
+@pytest.mark.parametrize("failing", ["HEAD", "--show-prefix"])
+def test_a_git_failure_on_the_compare_path_is_unknown(tmp_path, monkeypatch, failing):
+    """Not an exception that drops the whole graph."""
+    from marginal.graph.changes import ChangeDetector
+
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+
+    def git(self, *args):
+        # `git diff <commit>` fails (not in the clone), then `rev-parse <failing>`.
+        if args[-1] in ("a" * 40, failing):
+            raise subprocess.CalledProcessError(128, ["git", *args])
+        return ""
+
+    monkeypatch.setattr(ChangeDetector, "_git", git)
+    detector = ChangeDetector(tmp_path, lambda b, h: [])
+
+    assert detector.since(Path("index.scip.commit")).status == "unknown"
