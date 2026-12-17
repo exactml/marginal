@@ -84,11 +84,13 @@ from marginal.review.prompt import (
     CALLEES,
     CALLERS,
     DROPPABLE_CONTEXT,
+    ENCLOSING,
     PR_MAP,
     RELEASE_NOTES,
     WHY,
     PromptOverBudget,
     build_callees_section,
+    build_enclosing_section,
     build_finding_prompt,
     build_graph_context_section,
     build_pr_map_section,
@@ -254,7 +256,9 @@ def run_review(
     turned off, or the graph failing to build at all (not a git checkout,
     `git` missing, a tracked file with invalid syntax) all leave the prompt
     exactly as it would be without this section -- never something that
-    fails the review itself.
+    fails the review itself. The same graph gives the innermost definition
+    around each change, whose source is shown too
+    (`marginal.review.prompt.build_enclosing_section`).
 
     The prompt also carries any maintainer replies to marginal's own inline
     comments on this PR (`marginal.review.replies.maintainer_replies`), so
@@ -1425,6 +1429,9 @@ async def _generate_findings(
             callees=None
             if CALLEES in dropped
             else build_callees_section(call.files, graph, graph_context, repo_root),
+            enclosing=None
+            if ENCLOSING in dropped
+            else build_enclosing_section(call.files, graph_context, repo_root),
         )
 
     # The budget bounds the whole review, so every level's prompt counts toward it.
