@@ -450,6 +450,22 @@ def test_an_index_past_the_compare_limit_falls_back_to_source(tmp_path, capsys):
     assert "more than 300 files behind" in capsys.readouterr().err
 
 
+def test_an_index_whose_changes_cant_be_listed_falls_back_to_source(tmp_path, capsys):
+    """The commit isn't in the clone and the compare API fails."""
+    _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+
+    def compare(base, head):
+        raise RuntimeError("404 Not Found")
+
+    graph = build_graph(tmp_path, "index.scip", compare)
+
+    assert not any("/" in name for name in graph.definitions)  # no index names
+    err = capsys.readouterr().err
+    assert "couldn't list files changed since aaaaaaa: 404 Not Found" in err
+    assert "built from a commit marginal couldn't compare" in err
+
+
 def test_compare_paths_are_read_relative_to_a_repo_root_below_the_top_folder(tmp_path):
     from marginal.graph.changes import ChangeDetector
 
@@ -718,10 +734,11 @@ def test_change_detection_names_each_outcome(tmp_path):
 
     (tmp_path / commit_file).write_text("b" * 40)
     assert detector.since(commit_file).status == "too_many"  # not in the clone: compare
+    assert ChangeDetector(tmp_path).since(commit_file).status == "uncompared"  # no compare
 
 
 @pytest.mark.parametrize("failing", ["HEAD", "--show-prefix"])
-def test_a_git_failure_on_the_compare_path_is_unknown(tmp_path, monkeypatch, failing):
+def test_a_git_failure_on_the_compare_path_is_uncompared(tmp_path, monkeypatch, failing):
     """Not an exception that drops the whole graph."""
     from marginal.graph.changes import ChangeDetector
 
@@ -736,4 +753,4 @@ def test_a_git_failure_on_the_compare_path_is_unknown(tmp_path, monkeypatch, fai
     monkeypatch.setattr(ChangeDetector, "_git", git)
     detector = ChangeDetector(tmp_path, lambda b, h: [])
 
-    assert detector.since(Path("index.scip.commit")).status == "unknown"
+    assert detector.since(Path("index.scip.commit")).status == "uncompared"
