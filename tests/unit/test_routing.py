@@ -1,8 +1,11 @@
 import pytest
 
-from marginal.config.schema import Level, LevelRule, ReviewLevels
+from marginal.config.schema import Level, LevelRule, ModelSpec, ReviewLevels
 from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
-from marginal.review.routing import route_files
+from marginal.review.evidence import Checks
+from marginal.review.render import why_lines
+from marginal.review.routing import LevelCall, route_files, seen_text
+from marginal.review.schema import Finding, Severity
 
 # The recommended setup: docs are always light, a test change of at most 50
 # lines is light, and deep's rules are checked first.
@@ -178,3 +181,21 @@ def test_unlinked_files_keep_their_own_level():
     )
 
     assert [r.level for r in routes] == ["deep", "light"]
+
+
+def test_a_finding_from_a_split_review_says_what_its_call_read():
+    files = [{"filename": f"src/{n}.py"} for n in "abc"]
+    standard = LevelCall("standard", ModelSpec(provider="openai", model="gpt-6.1"), None, files)
+    stand_in = LevelCall(
+        "standard",
+        ModelSpec(provider="anthropic", model="claude-opus-5-5"),
+        None,
+        files[:1],
+        fallback_for="light",
+    )
+    finding = Finding(file="src/a.py", line=None, severity=Severity.HIGH, message="m", trigger="t")
+    finding._checks = Checks(quotes=(), trigger_concrete=True, caller_shown=False)
+    finding._seen = seen_text(standard, 6)
+
+    assert "- **Seen:** 🔍 Standard · gpt-6.1 · 3 of 6 files" in why_lines(finding)
+    assert seen_text(stand_in, 6) == "👀 Quick look · claude-opus-5-5 · 1 of 6 files"

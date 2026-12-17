@@ -5313,7 +5313,7 @@ def test_review_drops_release_notes_rather_than_the_review_when_over_budget(
     prompt = mock_provider.return_value.generate_structured.call_args.args[0]
     assert "bumps the dependencies" not in prompt
     assert "marginal already checked these packages" in prompt
-    assert "left out the bumped dependencies' release notes" in capsys.readouterr().err
+    assert "left out the release notes and what people wrote" in capsys.readouterr().err
 
 
 def test_review_tells_the_model_the_registry_checks_ran_even_with_no_bump(
@@ -5472,10 +5472,13 @@ def test_review_levels_send_each_file_once_to_its_level(
     assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
 
     [light_prompt] = _prompts(providers["claude-haiku-5-5"])
-    assert "docs/usage.md" in light_prompt and "src/" not in light_prompt
+    assert "--- docs/usage.md ---" in light_prompt and "--- src/" not in light_prompt
     deep_prompt, standard_prompt = _prompts(providers["claude-opus-5-5"])
-    assert "src/auth/token.py" in deep_prompt and "src/app.py" not in deep_prompt
-    assert "src/app.py" in standard_prompt and "token.py" not in standard_prompt
+    assert "--- src/auth/token.py ---" in deep_prompt and "--- src/app.py" not in deep_prompt
+    assert "--- src/app.py ---" in standard_prompt and "--- src/auth" not in standard_prompt
+    # Each level still knows the files the others review, by name only.
+    assert "  src/auth/token.py (modified)" in standard_prompt
+    assert "  docs/usage.md (modified)" in deep_prompt
     efforts = [
         c.kwargs["effort"]
         for p in providers.values()
@@ -5490,6 +5493,129 @@ def test_review_levels_send_each_file_once_to_its_level(
     ]
     assert levels[2]["why"] == {"docs/usage.md": "review.levels.light.rules[0]: paths docs/*"}
     assert levels[1]["why"] == {"src/app.py": "no level rule matched"}
+
+
+def test_a_split_review_over_budget_drops_the_pr_map_before_giving_up(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    providers = _providers_by_model(
+        mock_provider, {"claude-opus-5-5": empty, "claude-haiku-5-5": empty}
+    )
+    # Only the map pushes the prompts over the budget.
+    monkeypatch.setattr(
+        "marginal.cli.review.estimate_tokens",
+        lambda prompt: 10**9 if "reviewed separately" in prompt else 1,
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+
+    prompts = _prompts(providers["claude-opus-5-5"]) + _prompts(providers["claude-haiku-5-5"])
+    assert len(prompts) == 3
+    assert not any("reviewed separately" in p for p in prompts)
+    assert "left out the other levels' files to stay" in capsys.readouterr().err
+
+
+def test_a_level_cant_post_on_a_file_another_level_reviewed(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    def found(file, severity):
+        return Finding(
+            file=file,
+            line=2,
+            severity=severity,
+            message="Blocks the event loop.",
+            trigger="time.sleep(1)",
+            evidence=[Evidence(file=file, line=2, quote="time.sleep(1)")],
+        )
+
+    _providers_by_model(
+        mock_provider,
+        {
+            "claude-opus-5-5": FindingsResponse(findings=[]),
+            # src/app.py is the standard level's: the light level saw only its map line.
+            "claude-haiku-5-5": FindingsResponse(
+                findings=[
+                    found("src/app.py", Severity.HIGH),
+                    found("docs/usage.md", Severity.MEDIUM),
+                ]
+            ),
+        },
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+
+    out = capsys.readouterr()
+    assert [(f["file"], f["severity"]) for f in json.loads(out.out)["findings"]] == [
+        ("docs/usage.md", "medium")
+    ]
+    assert "left out 1 finding(s) a level reported on lines another level reviewed" in out.err
+
+
+def test_a_level_can_post_on_a_caller_line_outside_another_levels_diff(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    # docs/usage.md:40 is outside its diff: the light level never saw it, the
+    # others saw it as a caller.
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "usage.md").write_text("intro\n" * 39 + "time.sleep(1)\n")
+    caller = Finding(
+        file="docs/usage.md",
+        line=40,
+        severity=Severity.HIGH,
+        message="Still calls the old signature.",
+        trigger="time.sleep(1)",
+        evidence=[Evidence(file="docs/usage.md", line=40, quote="time.sleep(1)")],
+    )
+    _providers_by_model(
+        mock_provider,
+        {
+            "claude-opus-5-5": FindingsResponse(findings=[caller]),
+            "claude-haiku-5-5": FindingsResponse(findings=[]),
+        },
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+
+    out = capsys.readouterr()
+    assert [(f["file"], f["line"]) for f in json.loads(out.out)["findings"]] == [
+        ("docs/usage.md", 40)
+    ]
+    assert "left out" not in out.err
+
+
+def test_a_split_review_over_budget_keeps_the_map_when_dropping_the_rest_fits(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    providers = _providers_by_model(
+        mock_provider, {"claude-opus-5-5": empty, "claude-haiku-5-5": empty}
+    )
+    # Only what people wrote pushes the prompts over the budget.
+    monkeypatch.setattr(
+        "marginal.cli.review.estimate_tokens",
+        lambda prompt: 10**9 if "auditors asked" in prompt else 1,
+    )
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".marginal").mkdir()
+    (tmp_path / ".marginal" / "config.yaml").write_text(
+        LEVELS_CONFIG + "proposals:\n  enabled: true\n"
+    )
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = {
+        **_pull_request(),
+        "number": 42,
+        "body": "Rotate tokens hourly because the auditors asked for it.",
+    }
+    client.list_pull_request_commits.return_value = []
+    client.get_pull_request_files.return_value = ROUTED_FILES
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--format", "json"]) == 0
+
+    prompts = _prompts(providers["claude-opus-5-5"]) + _prompts(providers["claude-haiku-5-5"])
+    assert len(prompts) == 3
+    assert all("reviewed separately" in p and "auditors asked" not in p for p in prompts)
+    assert "left out the release notes and what people wrote to stay" in capsys.readouterr().err
 
 
 def test_every_level_call_sees_what_people_wrote(
@@ -5578,7 +5704,7 @@ def test_a_failing_level_hands_its_files_to_the_reviewer(
 
     # deep, standard, then the fallback with the light file
     *_, fallback_prompt = _prompts(providers["claude-opus-5-5"])
-    assert "docs/usage.md" in fallback_prompt and "src/" not in fallback_prompt
+    assert "--- docs/usage.md ---" in fallback_prompt and "--- src/" not in fallback_prompt
     levels = json.loads(capsys.readouterr().out)["levels"]
     light = next(lv for lv in levels if lv["level"] == "light")
     assert "not_found" in light["error"]
@@ -5627,7 +5753,12 @@ def test_the_prompt_budget_covers_every_level_together(
     assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
 
     assert all(not _prompts(provider) for provider in providers.values())
-    assert f"3 review prompts are an estimated {sum(sizes):,} tokens" in capsys.readouterr().err
+    # Reported after the PR maps were dropped to try to fit.
+    err = capsys.readouterr().err
+    estimated = int(
+        re.search(r"3 review prompts are an estimated ([\d,]+) tokens", err)[1].replace(",", "")
+    )
+    assert max(sizes) < estimated < sum(sizes)
 
 
 def test_an_over_budget_review_reports_no_level_calls(

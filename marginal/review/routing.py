@@ -182,6 +182,13 @@ def level_calls(
     return calls
 
 
+def seen_text(call: LevelCall, reviewed: int) -> str:
+    """What one call of a split review read, for a finding it produced:
+    its depth, the model that ran (a stand-in shows as itself) and its files."""
+    depth = _DEPTH[call.fallback_for or call.level].replace("**", "")
+    return f"{depth} · {call.model.model} · {len(call.files)} of {reviewed} files"
+
+
 def coverage_lines(
     calls: list[LevelCall], skipped: list[tuple[str, str]], total: int, shown: int = 3
 ) -> list[str]:

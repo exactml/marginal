@@ -291,8 +291,9 @@ def finding_lines(finding: Finding) -> list[str]:
 
 def why_lines(finding: Finding) -> list[str]:
     """A folded "Why marginal flagged this" block: the trigger, each verified
-    quote, and the assumptions. Model-written text goes through
-    `redact_secrets`, like everything else marginal posts."""
+    quote, the assumptions and, on a split review, what the model saw.
+    Model-written text goes through `redact_secrets`, like everything else
+    marginal posts."""
     checks = finding.checks
     if checks is None:
         return []
@@ -307,6 +308,8 @@ def why_lines(finding: Finding) -> list[str]:
         )
     if finding.assumptions:
         lines.append("- **Assumed:** " + "; ".join(redact_secrets(a) for a in finding.assumptions))
+    if finding.seen:
+        lines.append(f"- **Seen:** {finding.seen}")
     return [*lines, "", "</details>"]
 
 

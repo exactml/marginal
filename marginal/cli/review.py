@@ -42,7 +42,8 @@ from marginal.context.knowledge import KNOWLEDGE_DIR, AcceptedClaim, load_accept
 from marginal.context.local import LocalCheckout
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
-from marginal.graph import ChangedDefinition
+from marginal.graph import ChangedDefinition, SymbolGraph
+from marginal.graph.diff import _hunk_ranges
 from marginal.providers.base import record_usage, reset_usage, usage
 from marginal.providers.errors import MissingCredentialsError, ProviderError, ProviderResponseError
 from marginal.providers.factory import get_provider
@@ -83,6 +84,7 @@ from marginal.review.prompt import (
     PromptOverBudget,
     build_finding_prompt,
     build_graph_context_section,
+    build_pr_map_section,
     estimate_tokens,
 )
 from marginal.review.redact import redact_patches, redacted_filenames
@@ -121,7 +123,13 @@ from marginal.review.render import (
     with_calls_marker,
 )
 from marginal.review.replies import RESOLVED_MARKER, ReplyThread, maintainer_replies
-from marginal.review.routing import STANDARD, LevelCall, coverage_lines, level_calls
+from marginal.review.routing import (
+    STANDARD,
+    LevelCall,
+    coverage_lines,
+    level_calls,
+    seen_text,
+)
 from marginal.review.schema import FindingsResponse, Knowledge, Severity
 from marginal.review.verdict import (
     OpenFinding,
@@ -805,6 +813,7 @@ def _review_files(
                 last_prompt_hash=last_prompt_hash,
                 # The model and post-processing settings change the result too.
                 settings=config.model_dump_json(),
+                graph=graph,
             )
         )
     except PromptOverBudget as exc:
@@ -1344,13 +1353,16 @@ async def _generate_findings(
     last_prompt_hash: str | None = None,
     settings: str = "",
     why: str | None = None,
+    graph: SymbolGraph | None = None,
 ) -> tuple[list[Finding], list[Knowledge], str]:
     """Generate unvalidated `Finding`s, and any business `Knowledge` the diff
     states, with one model call per level in `calls` (deepest first), each
     over its own files' diffs and their `graph_context`, plus `policies`,
     maintainer `replies`, `anti_policies`, the triggering CI run's
     `ci_conclusion`, the team's `accepted` rules and decisions, and `why`,
-    what people wrote about the change.
+    what people wrote about the change. When the review is split, each level
+    also gets a map of the other levels' files, with calls from `graph`, and
+    a finding a level reports in another level's diff is left out.
 
     Returns them with the hash of every prompt together. Each call records
     its token usage, and a level whose call fails with a `ProviderError`
@@ -1364,9 +1376,15 @@ async def _generate_findings(
     """
     # Release notes go with the deepest call: a bump's callers can be anywhere.
     deepest = calls[0]
+    hunks = {
+        str(f["filename"]): _hunk_ranges(str(f.get("patch", ""))) for c in calls for f in c.files
+    }
+    reviewed = len(hunks)
+    split = len(calls) > 1
 
-    def build(call: LevelCall, dependencies: str, why: str | None) -> str:
+    def build(call: LevelCall, dependencies: str, why: str | None, pr_map: bool = True) -> str:
         names = {str(f["filename"]) for f in call.files}
+        others = [f for c in calls if c is not call for f in c.files] if pr_map else []
         # The note stays when the notes are dropped, so the model never repeats a check.
         section = "\n\n".join(filter(None, [dependency_note, dependencies]))
         return build_finding_prompt(
@@ -1381,6 +1399,7 @@ async def _generate_findings(
             accepted,
             section,
             why,
+            build_pr_map_section(call.files, others, graph, graph_context, repo_root),
         )
 
     # The budget bounds the whole review, so every level's prompt counts toward it.
@@ -1388,15 +1407,25 @@ async def _generate_findings(
     # people wrote (capped in `why_section`); release notes go to the deepest.
     prompts = [build(c, dependencies if c is deepest else "", why) for c in calls]
     estimated_tokens = sum(map(estimate_tokens, prompts))
-    if estimated_tokens > max_prompt_tokens and (dependencies or why):
-        # Release notes and what people wrote are extra context: drop them
-        # before giving up the review.
-        prompts = [build(c, "", None) for c in calls]
+    # Release notes, what people wrote and then the PR map are extra context:
+    # drop them before giving up the review. The map goes last, since without
+    # it a level can report a file the PR adds as missing.
+    left_out: list[str] = []
+    for pr_map, applies, extra in [
+        (True, bool(dependencies or why), "release notes and what people wrote"),
+        (False, split, "other levels' files"),
+    ]:
+        if estimated_tokens <= max_prompt_tokens:
+            break
+        if not applies:
+            continue
+        left_out.append(extra)
+        prompts = [build(c, "", None, pr_map=pr_map) for c in calls]
         estimated_tokens = sum(map(estimate_tokens, prompts))
         if estimated_tokens <= max_prompt_tokens:
             print(
-                "marginal review: left out the bumped dependencies' release notes and "
-                "what people wrote about the change to stay under review.max_prompt_tokens",
+                f"marginal review: left out the {' and '.join(left_out)} to stay under "
+                "review.max_prompt_tokens",
                 file=sys.stderr,
             )
     if estimated_tokens > max_prompt_tokens:
@@ -1444,6 +1473,7 @@ async def _generate_findings(
     calls.extend(fallbacks)
     findings: list[Finding] = []
     found_knowledge: list[Knowledge] = []
+    outside = 0
     for call, outcome in zip(calls, outcomes, strict=True):
         if isinstance(outcome, ProviderError):
             if call.level == STANDARD:
@@ -1455,10 +1485,27 @@ async def _generate_findings(
                 file=sys.stderr,
             )
             continue
+        # Another level's diff reaches this one only as the PR map: the level
+        # that read those lines judges them. A line outside that diff, shown
+        # here as a caller, is one no other level saw, so it stays.
+        theirs = hunks.keys() - {str(f["filename"]) for f in call.files}
         for finding in outcome.findings:
+            if finding.file in theirs and (
+                finding.line is None
+                or any(start <= finding.line <= end for start, end in hunks[finding.file])
+            ):
+                outside += 1
+                continue
             finding._by = call.key()
-        findings += outcome.findings
+            finding._seen = seen_text(call, reviewed) if split else None
+            findings.append(finding)
         found_knowledge += outcome.knowledge
+    if outside:
+        print(
+            f"marginal review: left out {outside} finding(s) a level reported on "
+            "lines another level reviewed",
+            file=sys.stderr,
+        )
     return findings, found_knowledge, digest
 
 
