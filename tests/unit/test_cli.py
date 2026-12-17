@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import subprocess
@@ -14,6 +15,7 @@ from marginal.cli import main
 from marginal.cli.init import WORKFLOW_TEMPLATE
 from marginal.cli.review import (
     _changed_since_last_review,
+    _generate_findings,
     _partial,
     _post_review,
     _Summary,
@@ -52,11 +54,15 @@ from marginal.review.dedup import (
 from marginal.review.knowledge import posted_knowledge
 from marginal.review.output import build_json_result
 from marginal.review.prompt import (
+    CALLERS,
     FINDING_PROMPT_INSTRUCTIONS,
     KNOWLEDGE_INSTRUCTIONS,
     MAX_GRAPH_CONTEXT_CALLERS,
     MAX_REPLY_THREADS,
     REDACTION_NOTE,
+    RELEASE_NOTES,
+    REPLIES,
+    WHY,
     build_finding_prompt,
     build_graph_context_section,
     build_replies_section,
@@ -90,6 +96,7 @@ from marginal.review.render import (
     why_lines,
 )
 from marginal.review.replies import ReplyThread
+from marginal.review.routing import LevelCall
 from marginal.review.schema import MAX_FINDINGS_PER_REVIEW, FindingsResponse, Knowledge
 
 
@@ -5313,7 +5320,77 @@ def test_review_drops_release_notes_rather_than_the_review_when_over_budget(
     prompt = mock_provider.return_value.generate_structured.call_args.args[0]
     assert "bumps the dependencies" not in prompt
     assert "marginal already checked these packages" in prompt
-    assert "left out the release notes and what people wrote" in capsys.readouterr().err
+    assert "left out the release notes to stay" in capsys.readouterr().err
+
+
+def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, replies=True):
+    """One level's review with release notes, what people wrote, a maintainer
+    reply and a caller, each estimated at 1,000 tokens and the rest at none."""
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "checkout.py").write_text("from shop.cart import total\n\ntotal(items)\n")
+    files = [
+        {"filename": "shop/cart.py", "patch": "@@ -1 +1,2 @@\n def total(items):\n+    return 0"}
+    ]
+    changed = ChangedDefinition(
+        definition=Definition(
+            qualified_name="shop.cart.total", file="shop/cart.py", line_start=1, line_end=2
+        ),
+        callers=[CallSite(file="shop/checkout.py", line=3)],
+    )
+    markers = ["Release notes for", "auditors asked", "Maintainer reply", "is called from"]
+    monkeypatch.setattr(
+        "marginal.cli.review.estimate_tokens", lambda p: sum(1000 for m in markers if m in p)
+    )
+    provider = MagicMock()
+    provider.generate_structured = AsyncMock(return_value=FindingsResponse(findings=[]))
+    monkeypatch.setattr("marginal.cli.review.get_provider", lambda spec: provider)
+    model = ModelSpec(provider="anthropic", model="m")
+    thread = ReplyThread(path="shop/cart.py", line=2, comment="c", replies=("Intended.",))
+    *_, left_out = asyncio.run(
+        _generate_findings(
+            [LevelCall("standard", model, None, files)],
+            model,
+            [],
+            [changed],
+            str(tmp_path),
+            [thread] if replies else [],
+            max_prompt_tokens=max_prompt_tokens,
+            knowledge=True,
+            dependencies="Release notes for requests 2.32.0: verify=False fix",
+            dependency_note="marginal already checked these packages",
+            why="What people wrote: the auditors asked for it.",
+        )
+    )
+    return left_out, provider.generate_structured.call_args.args[0]
+
+
+@pytest.mark.parametrize(
+    ("max_prompt_tokens", "expected"),
+    [
+        (4000, []),
+        (3000, [RELEASE_NOTES]),
+        (2000, [RELEASE_NOTES, WHY]),
+        (1000, [RELEASE_NOTES, WHY, REPLIES]),
+        (0, [RELEASE_NOTES, WHY, REPLIES, CALLERS]),
+    ],
+)
+def test_an_over_budget_review_drops_the_lowest_priority_context_first(
+    tmp_path, monkeypatch, max_prompt_tokens, expected
+):
+    left_out, prompt = _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens)
+
+    # Reviewed, not skipped, with what was left out counted.
+    assert left_out == expected
+    assert ("Release notes for" in prompt) is (RELEASE_NOTES not in expected)
+    assert ("is called from" in prompt) is (CALLERS not in expected)
+    assert "marginal already checked these packages" in prompt
+    assert "--- shop/cart.py ---" in prompt
+
+
+def test_an_over_budget_review_counts_only_the_context_it_had(tmp_path, monkeypatch):
+    left_out, _ = _review_with_all_context(tmp_path, monkeypatch, 0, replies=False)
+
+    assert left_out == [RELEASE_NOTES, WHY, CALLERS]
 
 
 def test_review_tells_the_model_the_registry_checks_ran_even_with_no_bump(
@@ -5615,7 +5692,7 @@ def test_a_split_review_over_budget_keeps_the_map_when_dropping_the_rest_fits(
     prompts = _prompts(providers["claude-opus-5-5"]) + _prompts(providers["claude-haiku-5-5"])
     assert len(prompts) == 3
     assert all("reviewed separately" in p and "auditors asked" not in p for p in prompts)
-    assert "left out the release notes and what people wrote to stay" in capsys.readouterr().err
+    assert "left out what people wrote to stay" in capsys.readouterr().err
 
 
 def test_every_level_call_sees_what_people_wrote(

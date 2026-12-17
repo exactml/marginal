@@ -81,6 +81,12 @@ from marginal.review.evidence import (
 from marginal.review.knowledge import knowledge_marker
 from marginal.review.output import build_json_result
 from marginal.review.prompt import (
+    CALLERS,
+    DROPPABLE_CONTEXT,
+    PR_MAP,
+    RELEASE_NOTES,
+    REPLIES,
+    WHY,
     PromptOverBudget,
     build_finding_prompt,
     build_graph_context_section,
@@ -792,7 +798,7 @@ def _review_files(
     replies = maintainer_replies(review_comments)
     sources = _why_sources(client, pull_request, replies) if config.proposals.enabled else {}
     try:
-        found, found_knowledge, reviewed_hash = asyncio.run(
+        found, found_knowledge, reviewed_hash, left_out = asyncio.run(
             _generate_findings(
                 calls,
                 reviewer_model,
@@ -826,6 +832,12 @@ def _review_files(
         decisions = decide(dependency_issues, view, max_comments=config.review.max_comments)
         # No model was called, so there are no calls to report.
         return [d.finding for d in decisions if d.posted], [], redacted_files, exc, [], None, []
+    if left_out:
+        print(
+            f"marginal review: left out {', '.join(left_out)} to stay under "
+            "review.max_prompt_tokens",
+            file=sys.stderr,
+        )
 
     # A cited id the prompt didn't list would count a citation that never happened.
     listed = {claim.id for claim in accepted}
@@ -1354,7 +1366,7 @@ async def _generate_findings(
     settings: str = "",
     why: str | None = None,
     graph: SymbolGraph | None = None,
-) -> tuple[list[Finding], list[Knowledge], str]:
+) -> tuple[list[Finding], list[Knowledge], str, list[str]]:
     """Generate unvalidated `Finding`s, and any business `Knowledge` the diff
     states, with one model call per level in `calls` (deepest first), each
     over its own files' diffs and their `graph_context`, plus `policies`,
@@ -1364,12 +1376,14 @@ async def _generate_findings(
     also gets a map of the other levels' files, with calls from `graph`, and
     a finding a level reports in another level's diff is left out.
 
-    Returns them with the hash of every prompt together. Each call records
+    Returns them with the hash of every prompt together and the context
+    sections left out to fit `max_prompt_tokens`, dropped in
+    `DROPPABLE_CONTEXT` order until the prompts fit. Each call records
     its token usage, and a level whose call fails with a `ProviderError`
     gets its `error` set and its prompt sent to `models.reviewer` in one
     more call, appended to `calls`. Raises `PromptOverBudget` without
-    touching a provider if a built prompt is estimated over
-    `max_prompt_tokens`, `_SamePrompt` if the prompts hash to
+    touching a provider if the prompts are still estimated over
+    `max_prompt_tokens` with all of it left out, `_SamePrompt` if the prompts hash to
     `last_prompt_hash`, and `ProviderError` if the `standard` call fails.
     The checks run on the final prompt strings, so every section the builder
     adds counts toward them.
@@ -1382,52 +1396,44 @@ async def _generate_findings(
     reviewed = len(hunks)
     split = len(calls) > 1
 
-    def build(call: LevelCall, dependencies: str, why: str | None, pr_map: bool = True) -> str:
+    def build(call: LevelCall, dropped: list[str]) -> str:
         names = {str(f["filename"]) for f in call.files}
-        others = [f for c in calls if c is not call for f in c.files] if pr_map else []
+        others = [f for c in calls if c is not call for f in c.files]
+        notes = dependencies if call is deepest and RELEASE_NOTES not in dropped else ""
         # The note stays when the notes are dropped, so the model never repeats a check.
-        section = "\n\n".join(filter(None, [dependency_note, dependencies]))
+        section = "\n\n".join(filter(None, [dependency_note, notes]))
         return build_finding_prompt(
             call.files,
             policies,
-            [d for d in graph_context if d.definition.file in names],
+            [] if CALLERS in dropped else [d for d in graph_context if d.definition.file in names],
             repo_root,
-            replies,
+            None if REPLIES in dropped else replies,
             anti_policies,
             ci_conclusion,
             knowledge,
             accepted,
             section,
-            why,
-            build_pr_map_section(call.files, others, graph, graph_context, repo_root),
+            None if WHY in dropped else why,
+            build_pr_map_section(
+                call.files, [] if PR_MAP in dropped else others, graph, graph_context, repo_root
+            ),
         )
 
     # The budget bounds the whole review, so every level's prompt counts toward it.
     # Each level is asked for knowledge about its own files, so each sees what
     # people wrote (capped in `why_section`); release notes go to the deepest.
-    prompts = [build(c, dependencies if c is deepest else "", why) for c in calls]
-    estimated_tokens = sum(map(estimate_tokens, prompts))
-    # Release notes, what people wrote and then the PR map are extra context:
-    # drop them before giving up the review. The map goes last, since without
-    # it a level can report a file the PR adds as missing.
     left_out: list[str] = []
-    for pr_map, applies, extra in [
-        (True, bool(dependencies or why), "release notes and what people wrote"),
-        (False, split, "other levels' files"),
-    ]:
+    prompts = [build(c, left_out) for c in calls]
+    estimated_tokens = sum(map(estimate_tokens, prompts))
+    for section in DROPPABLE_CONTEXT:
         if estimated_tokens <= max_prompt_tokens:
             break
-        if not applies:
-            continue
-        left_out.append(extra)
-        prompts = [build(c, "", None, pr_map=pr_map) for c in calls]
-        estimated_tokens = sum(map(estimate_tokens, prompts))
-        if estimated_tokens <= max_prompt_tokens:
-            print(
-                f"marginal review: left out the {' and '.join(left_out)} to stay under "
-                "review.max_prompt_tokens",
-                file=sys.stderr,
-            )
+        trimmed = [build(c, [*left_out, section]) for c in calls]
+        # A section this review doesn't have isn't counted as left out.
+        if trimmed != prompts:
+            left_out.append(section)
+            prompts = trimmed
+            estimated_tokens = sum(map(estimate_tokens, prompts))
     if estimated_tokens > max_prompt_tokens:
         what = "review prompt is" if len(calls) == 1 else f"{len(calls)} review prompts are"
         raise PromptOverBudget(
@@ -1506,7 +1512,7 @@ async def _generate_findings(
             "lines another level reviewed",
             file=sys.stderr,
         )
-    return findings, found_knowledge, digest
+    return findings, found_knowledge, digest, left_out
 
 
 def _usage_since(

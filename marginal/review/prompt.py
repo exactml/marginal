@@ -45,6 +45,20 @@ _REPLY_TEXT_CHARS = 1500
 # hand, and one long one would cost tokens on every review that loads it.
 _ACCEPTED_STATEMENT_CHARS = 300
 
+# The context `review.max_prompt_tokens` may leave out, in the order it goes:
+# each source keeps its own cap, and this only decides what is dropped first.
+# The diff, instructions, policies, anti-policies and accepted knowledge are
+# never dropped. Replies go before callers: they are the bigger section (ten
+# threads of up to ~2,000 characters each) and a re-posted finding is still
+# caught by its fingerprint. The PR map goes last, since without it a level
+# can report a file the PR adds as missing.
+RELEASE_NOTES = "the release notes"
+WHY = "what people wrote"
+REPLIES = "the maintainer replies"
+CALLERS = "the callers"
+PR_MAP = "the other levels' files"
+DROPPABLE_CONTEXT = (RELEASE_NOTES, WHY, REPLIES, CALLERS, PR_MAP)
+
 # Rough characters-per-token ratio for estimating a prompt's size without a
 # provider-specific tokenizer. Code and diffs tokenize denser than English
 # prose (~4 chars/token), so 3 errs toward over-counting: the cap stays a
