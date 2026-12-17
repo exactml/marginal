@@ -81,12 +81,14 @@ from marginal.review.evidence import (
 from marginal.review.knowledge import knowledge_marker
 from marginal.review.output import build_json_result
 from marginal.review.prompt import (
+    CALLEES,
     CALLERS,
     DROPPABLE_CONTEXT,
     PR_MAP,
     RELEASE_NOTES,
     WHY,
     PromptOverBudget,
+    build_callees_section,
     build_finding_prompt,
     build_graph_context_section,
     build_pr_map_section,
@@ -245,7 +247,9 @@ def run_review(
     diff -- `marginal.graph.build_graph` indexes the repo, and
     `marginal.graph.find_out_of_diff_callers` maps the diff's changed
     definitions to those out-of-diff call sites, each folded in as a short
-    source snippet (bounded to `MAX_GRAPH_CONTEXT_CALLERS` total). This is
+    source snippet (bounded to `MAX_GRAPH_CONTEXT_CALLERS` total), and shows
+    the unchanged definitions the diff's added lines call, each with its
+    signature and the start of its body (`MAX_GRAPH_CONTEXT_CALLEES`). This is
     best-effort: a definition with no out-of-diff callers, `code_graph`
     turned off, or the graph failing to build at all (not a git checkout,
     `git` missing, a tracked file with invalid syntax) all leave the prompt
@@ -788,12 +792,13 @@ def _review_files(
         )
     dependency_issues = dependency_findings(changes, config.dependencies.internal)
     # Checked against what the model was shown: the (redacted) diff and the
-    # caller context, plus the rest of each file from the checkout.
+    # caller and callee context, plus the rest of each file from the checkout.
     context = build_graph_context_section(graph_context, path) or ""
+    callees = build_callees_section(redacted, graph, graph_context, path) or ""
     bumps = bumps_section(changes, path, config.dependencies.internal)
     # A bump's trigger names the API its release notes changed (`getheaders()`),
     # which the model was shown there, not in the diff.
-    view = CodeView(path, redacted, f"{context}\n{bumps}")
+    view = CodeView(path, redacted, f"{context}\n{callees}\n{bumps}")
     replies = maintainer_replies(review_comments)
     sources = _why_sources(client, pull_request, replies) if config.proposals.enabled else {}
     try:
@@ -1371,9 +1376,10 @@ async def _generate_findings(
     over its own files' diffs and their `graph_context`, plus `policies`,
     maintainer `replies`, `anti_policies`, the triggering CI run's
     `ci_conclusion`, the team's `accepted` rules and decisions, and `why`,
-    what people wrote about the change. When the review is split, each level
-    also gets a map of the other levels' files, with calls from `graph`, and
-    a finding a level reports in another level's diff is left out.
+    what people wrote about the change, and the definitions from `graph` its
+    files' added lines call. When the review is split, each level also gets
+    a map of the other levels' files, with calls from `graph`, and a finding
+    a level reports in another level's diff is left out.
 
     Returns them with the hash of every prompt together and the context
     sections left out to fit `max_prompt_tokens`, dropped in
@@ -1416,6 +1422,9 @@ async def _generate_findings(
             build_pr_map_section(
                 call.files, [] if PR_MAP in dropped else others, graph, graph_context, repo_root
             ),
+            callees=None
+            if CALLEES in dropped
+            else build_callees_section(call.files, graph, graph_context, repo_root),
         )
 
     # The budget bounds the whole review, so every level's prompt counts toward it.
