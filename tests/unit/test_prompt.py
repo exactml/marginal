@@ -4,7 +4,12 @@ import pytest
 
 from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
 from marginal.review import prompt
-from marginal.review.prompt import build_pr_map_section, load_prompt
+from marginal.review.prompt import (
+    MAX_GRAPH_CONTEXT_CALLEES,
+    build_callees_section,
+    build_pr_map_section,
+    load_prompt,
+)
 
 PROMPTS = sorted(
     p.name.removesuffix(".md")
@@ -143,3 +148,89 @@ def test_pr_map_keeps_file_names_when_calls_fill_it(tmp_path, monkeypatch):
     assert "  pkg/build.py:2  def build_graph(" in section
     assert "`pkg.build.f39`" not in section
     assert section.endswith("more not shown)")
+
+
+# -- Callees: the definitions the diff's added lines call -----------------
+
+_TO_MONEY = Definition(
+    qualified_name="shop.money.to_money", file="shop/money.py", line_start=3, line_end=7
+)
+# `checkout` keeps `total()` on a context line and adds two calls to `to_money`.
+_CHECKOUT_PATCH = (
+    "@@ -1,2 +1,4 @@\n def checkout(order):\n+    amount = to_money(order.total())\n"
+    "+    fee = to_money(1)\n     return amount\n"
+)
+
+
+def _callee_pr(tmp_path):
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "money.py").write_text(
+        "import decimal\n\n"
+        "def to_money(\n    value,\n) -> float:\n"
+        "    api_key='sk-ant-api03-abcdefghijklmnopqrstuv'\n"
+        "    return float(value)\n\n\n"
+        "def unrelated():\n    pass\n"
+    )
+    total = Definition(
+        qualified_name="shop.order.total", file="shop/order.py", line_start=1, line_end=2
+    )
+    graph = SymbolGraph(
+        definitions={d.qualified_name: d for d in (_TO_MONEY, total)},
+        callers={
+            _TO_MONEY.qualified_name: [
+                CallSite(file="shop/checkout.py", line=2),
+                CallSite(file="shop/checkout.py", line=3),
+            ],
+            # Called on a context line only.
+            total.qualified_name: [CallSite(file="shop/checkout.py", line=4)],
+        },
+    )
+    return [{"filename": "shop/checkout.py", "patch": _CHECKOUT_PATCH}], graph
+
+
+def test_callees_show_an_added_calls_definition_from_another_file_once(tmp_path):
+    files, graph = _callee_pr(tmp_path)
+
+    section = build_callees_section(files, graph, [], str(tmp_path))
+
+    assert section is not None
+    assert section.count("shop/money.py:3  def to_money( value, ) -> float:\n") == 1
+    assert "7:     return float(value)" in section
+    assert "sk-ant-api03" not in section
+    # The body stops at the definition's end.
+    assert "unrelated" not in section
+    assert "shop/order.py" not in section
+
+
+def test_callees_leave_out_a_callee_the_pr_changes(tmp_path):
+    files, graph = _callee_pr(tmp_path)
+
+    changed = [ChangedDefinition(definition=_TO_MONEY)]
+
+    assert build_callees_section(files, graph, changed, str(tmp_path)) is None
+
+
+def test_callees_skip_an_unresolved_name(tmp_path):
+    files, graph = _callee_pr(tmp_path)
+    graph.definitions.pop(_TO_MONEY.qualified_name)
+
+    assert build_callees_section(files, graph, [], str(tmp_path)) is None
+
+
+def test_callees_need_a_graph(tmp_path):
+    files, _ = _callee_pr(tmp_path)
+
+    assert build_callees_section(files, None, [], str(tmp_path)) is None
+
+
+def test_callees_stop_at_the_cap(tmp_path):
+    files, graph = _callee_pr(tmp_path)
+    for i in range(MAX_GRAPH_CONTEXT_CALLEES + 1):
+        name = f"shop.money.f{i}"
+        graph.definitions[name] = _TO_MONEY.model_copy(update={"qualified_name": name})
+        graph.callers[name] = [CallSite(file="shop/checkout.py", line=2)]
+
+    section = build_callees_section(files, graph, [], str(tmp_path))
+
+    assert section is not None
+    assert section.count("def to_money(") == MAX_GRAPH_CONTEXT_CALLEES

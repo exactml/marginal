@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from marginal.context.knowledge import AcceptedClaim
 from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
+from marginal.review.evidence import _new_lines
 from marginal.review.redact import redact_secrets
 from marginal.review.replies import ReplyThread
 from marginal.review.schema import MAX_FINDINGS_PER_REVIEW, MAX_KNOWLEDGE_PER_REVIEW
@@ -21,6 +22,11 @@ from marginal.review.schema import MAX_FINDINGS_PER_REVIEW, MAX_KNOWLEDGE_PER_RE
 # changed definition -- bounds the prompt against a definition with a huge
 # fan-out, independent of repo size.
 MAX_GRAPH_CONTEXT_CALLERS = 10
+
+# Definitions the diff's added lines call, shown with their signature and
+# the first `_CALLEE_BODY_LINES` lines of their body.
+MAX_GRAPH_CONTEXT_CALLEES = 10
+_CALLEE_BODY_LINES = 5
 
 # Lines of source shown above and below a caller's own line.
 _GRAPH_CONTEXT_SNIPPET_RADIUS = 2
@@ -54,9 +60,10 @@ _ACCEPTED_STATEMENT_CHARS = 300
 # adds as missing.
 RELEASE_NOTES = "the release notes"
 WHY = "what people wrote"
+CALLEES = "the called definitions"
 CALLERS = "the callers"
 PR_MAP = "the other levels' files"
-DROPPABLE_CONTEXT = (RELEASE_NOTES, WHY, CALLERS, PR_MAP)
+DROPPABLE_CONTEXT = (RELEASE_NOTES, WHY, CALLEES, CALLERS, PR_MAP)
 
 # Rough characters-per-token ratio for estimating a prompt's size without a
 # provider-specific tokenizer. Code and diffs tokenize denser than English
@@ -111,13 +118,15 @@ def build_finding_prompt(
     dependencies: str = "",
     why: str | None = None,
     pr_map: str | None = None,
+    callees: str | None = None,
 ) -> str:
     """The reviewer prompt. `files` must already be `redact_patches` output.
     With `knowledge`, it also asks for the business rules and decisions the
     diff states; `accepted` are the ones the team already accepted.
     `dependencies` is the section on bumped packages, if any, and `why` the
-    section with what people wrote about the change (`why_section`), and
-    `pr_map` the other levels' files (`build_pr_map_section`)."""
+    section with what people wrote about the change (`why_section`),
+    `pr_map` the other levels' files (`build_pr_map_section`), and `callees`
+    the definitions the diff's added lines call (`build_callees_section`)."""
     diff = "\n\n".join(f"--- {file['filename']} ---\n{file['patch']}" for file in files)
     sections = [FINDING_PROMPT_INSTRUCTIONS]
     if knowledge:
@@ -147,6 +156,8 @@ def build_finding_prompt(
             "review). Weigh it as context only: a failing run is not itself a finding, "
             "and a passing one doesn't clear the diff -- flag only what the diff shows."
         )
+    if callees:
+        sections.append(callees)
     graph_section = build_graph_context_section(graph_context, repo_root)
     if graph_section:
         sections.append(graph_section)
@@ -240,6 +251,57 @@ def build_graph_context_section(
     )
 
 
+def build_callees_section(
+    files: list[dict[str, object]],
+    graph: SymbolGraph | None,
+    graph_context: list[ChangedDefinition],
+    repo_root: str,
+) -> str | None:
+    """A prompt section showing the definitions that `files`' added lines
+    call, each once with its signature and the start of its body, so the
+    model can check a new call against what it takes and returns.
+
+    Leaves out a callee the PR changes (in `graph_context`): the diff or the
+    PR map shows it. `None` without a graph or with nothing to show. Bounded
+    to `MAX_GRAPH_CONTEXT_CALLEES`, in the order the diff calls them.
+    """
+    if graph is None:
+        return None
+    added = {str(f["filename"]): _new_lines(str(f.get("patch") or ""))[1] for f in files}
+    order = {name: i for i, name in enumerate(added)}
+    changed = {c.definition.qualified_name for c in graph_context}
+    calls = sorted(
+        (order[site.file], site.line, name)
+        for name, sites in graph.callers.items()
+        if name not in changed
+        for site in sites
+        if site.line in added.get(site.file, ())
+    )
+    blocks: list[str] = []
+    seen: set[str] = set()
+    for _, _, name in calls:
+        if len(blocks) == MAX_GRAPH_CONTEXT_CALLEES:
+            break
+        definition = graph.definitions.get(name)
+        if name in seen or definition is None:
+            continue
+        seen.add(name)
+        found = _signature_and_body(repo_root, definition, _CALLEE_BODY_LINES)
+        if found is not None:
+            signature, body = found
+            blocks.append(
+                "\n".join(
+                    filter(None, [f"{definition.file}:{definition.line_start}  {signature}", body])
+                )
+            )
+    if not blocks:
+        return None
+    return (
+        "The diff's added lines call these definitions, which the pull request doesn't "
+        "change -- check each new call against what it takes and returns:\n\n" + "\n\n".join(blocks)
+    )
+
+
 def build_pr_map_section(
     files: list[dict[str, object]],
     others: list[dict[str, object]],
@@ -319,19 +381,32 @@ def _signature(repo_root: str, definition: Definition) -> str | None:
     """A definition's signature on one line, secrets redacted, or `None` if
     unreadable: from its first line to the one ending in `:`, `{` or `=>`,
     so a level can check a call against a signature split over lines."""
+    found = _signature_and_body(repo_root, definition, 0)
+    return None if found is None else found[0]
+
+
+def _signature_and_body(
+    repo_root: str, definition: Definition, body_lines: int
+) -> tuple[str, str] | None:
+    """A definition's `_signature` and the `body_lines` numbered lines after
+    it, secrets redacted, or `None` if unreadable."""
     try:
         lines = Path(repo_root, definition.file).read_text().splitlines()
     except (OSError, UnicodeDecodeError):
         return None
     if not 0 < definition.line_start <= len(lines):
         return None
-    start = definition.line_start - 1
-    kept = []
-    for line in lines[start : start + _PR_MAP_SIGNATURE_LINES]:
-        kept.append(line)
-        if line.rstrip().endswith((":", "{", "=>")):
+    start = end = definition.line_start - 1
+    for end in range(start, min(start + _PR_MAP_SIGNATURE_LINES, len(lines))):
+        if lines[end].rstrip().endswith((":", "{", "=>")):
             break
-    return redact_secrets(" ".join(" ".join(kept).split()))[:_PR_MAP_LINE_CHARS]
+    signature = redact_secrets(" ".join(" ".join(lines[start : end + 1]).split()))
+    last = min(end + 1 + body_lines, definition.line_end, len(lines))
+    # Redacted before the cut, which could split a key so it no longer looks like one.
+    body = redact_secrets("\n".join(f"{n}: {lines[n - 1]}" for n in range(end + 2, last + 1)))
+    return signature[:_PR_MAP_LINE_CHARS], "\n".join(
+        line[:_PR_MAP_LINE_CHARS] for line in body.splitlines()
+    )
 
 
 def is_test_path(path: str) -> bool:
