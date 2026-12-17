@@ -15,8 +15,8 @@ from pathlib import Path, PurePosixPath
 
 from marginal.context.knowledge import AcceptedClaim
 from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
-from marginal.review.evidence import _new_lines
 from marginal.graph.diff import _changed_ranges, _hunk_ranges
+from marginal.review.evidence import _new_lines
 from marginal.review.redact import redact_secrets
 from marginal.review.replies import ReplyThread
 from marginal.review.schema import MAX_FINDINGS_PER_REVIEW, MAX_KNOWLEDGE_PER_REVIEW
