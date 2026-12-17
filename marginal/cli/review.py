@@ -43,6 +43,7 @@ from marginal.context.local import LocalCheckout
 from marginal.github.client import GitHubClient
 from marginal.github.errors import GitHubError
 from marginal.graph import ChangedDefinition, SymbolGraph
+from marginal.graph.diff import _hunk_ranges
 from marginal.providers.base import record_usage, reset_usage, usage
 from marginal.providers.errors import MissingCredentialsError, ProviderError, ProviderResponseError
 from marginal.providers.factory import get_provider
@@ -1361,7 +1362,7 @@ async def _generate_findings(
     `ci_conclusion`, the team's `accepted` rules and decisions, and `why`,
     what people wrote about the change. When the review is split, each level
     also gets a map of the other levels' files, with calls from `graph`, and
-    a finding a level reports on another level's file is left out.
+    a finding a level reports in another level's diff is left out.
 
     Returns them with the hash of every prompt together. Each call records
     its token usage, and a level whose call fails with a `ProviderError`
@@ -1375,8 +1376,10 @@ async def _generate_findings(
     """
     # Release notes go with the deepest call: a bump's callers can be anywhere.
     deepest = calls[0]
-    every_file = {str(f["filename"]) for c in calls for f in c.files}
-    reviewed = len(every_file)
+    hunks = {
+        str(f["filename"]): _hunk_ranges(str(f.get("patch", ""))) for c in calls for f in c.files
+    }
+    reviewed = len(hunks)
     split = len(calls) > 1
 
     def build(call: LevelCall, dependencies: str, why: str | None, pr_map: bool = True) -> str:
@@ -1473,11 +1476,15 @@ async def _generate_findings(
                 file=sys.stderr,
             )
             continue
-        # A level sees the other levels' files only through the PR map: the
-        # level that read one in full is the one to judge it.
-        theirs = every_file - {str(f["filename"]) for f in call.files}
+        # Another level's diff reaches this one only as the PR map: the level
+        # that read those lines judges them. A line outside that diff, shown
+        # here as a caller, is one no other level saw, so it stays.
+        theirs = hunks.keys() - {str(f["filename"]) for f in call.files}
         for finding in outcome.findings:
-            if finding.file in theirs:
+            if finding.file in theirs and (
+                finding.line is None
+                or any(start <= finding.line <= end for start, end in hunks[finding.file])
+            ):
                 outside += 1
                 continue
             finding._by = call.key()
@@ -1487,7 +1494,7 @@ async def _generate_findings(
     if outside:
         print(
             f"marginal review: left out {outside} finding(s) a level reported on "
-            "files another level reviewed",
+            "lines another level reviewed",
             file=sys.stderr,
         )
     return findings, found_knowledge, digest

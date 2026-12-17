@@ -264,10 +264,7 @@ def build_pr_map_section(
         if d.file in theirs and (line := _first_line(repo_root, d)) is not None
     ]
     names = [f"  {f['filename']} ({f.get('status', 'modified')})" for f in others]
-    head = (
-        "Other files in this pull request, reviewed separately. Only their shape is "
-        "shown; report findings only in the files of the diff below:"
-    )
+    head = "Other files in this pull request, reviewed separately. Only their shape is shown:"
     groups = [
         ("Calls between this part and those files:", calls),
         ("Definitions changed in those files:", definitions),
