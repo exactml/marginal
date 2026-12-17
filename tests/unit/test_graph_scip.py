@@ -450,6 +450,22 @@ def test_an_index_past_the_compare_limit_falls_back_to_source(tmp_path, capsys):
     assert "more than 300 files behind" in capsys.readouterr().err
 
 
+def test_an_index_whose_changes_cant_be_listed_falls_back_to_source(tmp_path, capsys):
+    """The commit isn't in the clone and the compare API fails."""
+    _stale_index_repo(tmp_path)
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+
+    def compare(base, head):
+        raise RuntimeError("404 Not Found")
+
+    graph = build_graph(tmp_path, "index.scip", compare)
+
+    assert not any("/" in name for name in graph.definitions)  # no index names
+    err = capsys.readouterr().err
+    assert "couldn't list files changed since aaaaaaa: 404 Not Found" in err
+    assert "built from a commit marginal couldn't compare" in err
+
+
 def test_compare_paths_are_read_relative_to_a_repo_root_below_the_top_folder(tmp_path):
     from marginal.graph.changes import ChangeDetector
 
@@ -660,6 +676,44 @@ def test_a_reference_through_a_default_import_is_not_moved():
     assert not _moved(text, [imported, reference], {symbol: None})
 
 
+def test_a_reference_through_a_require_destructuring_alias_is_not_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-typescript npm shop 0 src/`order.js`/calcTotal()."
+    imported = _Occurrence(0, symbol)
+    imported.range = [0, 8, 17]  # only `calcTotal`
+    reference = _Occurrence(1, symbol)
+    reference.range = [1, 0, 2]
+    text = ['const { calcTotal: ct } = require("./order");', "ct(order);"]
+
+    assert not _moved(text, [imported, reference], {symbol: None})
+    assert _moved([text[0], "xy(order);"], [imported, reference], {symbol: None})
+    # An object key elsewhere on the import line isn't an alias.
+    imported.range = [0, 8, 17]
+    text = ['import {calcTotal} from "./order";const x={calcTotal:xy}', "xy(order);"]
+    assert _moved(text, [imported, reference], {symbol: None})
+    # Nor is the other branch of a ternary.
+    ternary = _Occurrence(0, symbol)
+    ternary.range = [0, 38, 47]
+    text = ['import {calcTotal} from "./order";f(c?calcTotal:xy)', "xy(order);"]
+    assert _moved(text, [imported, ternary, reference], {symbol: None})
+
+
+def test_a_minified_line_is_encoded_once_for_all_its_occurrences():
+    from marginal.graph.indexes.scip import _encoded, _moved
+
+    symbol = "scip-typescript npm shop 0 src/`order.ts`/calcTotal()."
+    calls = []
+    for i in range(1000):
+        call = _Occurrence(0, symbol)
+        call.range = [0, i * 13, i * 13 + 9]
+        calls.append(call)
+    _encoded.cache_clear()
+
+    assert not _moved(["calcTotal(a);" * 1000], calls, {symbol: None})
+    assert _encoded.cache_info().misses == 1
+
+
 def test_an_index_built_in_a_package_folder_reads_paths_from_its_project_root(tmp_path):
     """`cd web && scip-typescript index` writes `src/order.ts` for `web/src/order.ts`."""
     from marginal.graph.indexes import scip_pb2
@@ -718,3 +772,23 @@ def test_change_detection_names_each_outcome(tmp_path):
 
     (tmp_path / commit_file).write_text("b" * 40)
     assert detector.since(commit_file).status == "too_many"  # not in the clone: compare
+    assert ChangeDetector(tmp_path).since(commit_file).status == "uncompared"  # no compare
+
+
+@pytest.mark.parametrize("failing", ["HEAD", "--show-prefix"])
+def test_a_git_failure_on_the_compare_path_is_uncompared(tmp_path, monkeypatch, failing):
+    """Not an exception that drops the whole graph."""
+    from marginal.graph.changes import ChangeDetector
+
+    (tmp_path / "index.scip.commit").write_text("a" * 40)
+
+    def git(self, *args):
+        # `git diff <commit>` fails (not in the clone), then `rev-parse <failing>`.
+        if args[-1] in ("a" * 40, failing):
+            raise subprocess.CalledProcessError(128, ["git", *args])
+        return ""
+
+    monkeypatch.setattr(ChangeDetector, "_git", git)
+    detector = ChangeDetector(tmp_path, lambda b, h: [])
+
+    assert detector.since(Path("index.scip.commit")).status == "uncompared"

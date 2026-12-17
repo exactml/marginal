@@ -33,8 +33,9 @@ def build_graph(
     source builders. A file changed since the index was built comes from
     source too: the commit it was built from is read from `<scip_index>.commit`,
     and the changed files from `git diff`, or from `compare` when that
-    commit isn't in the clone. Without one, or with one that can't be read
-    (a warning says why), the whole graph comes from source.
+    commit isn't in the clone. When neither can list them, every file a
+    source builder reads comes from source. Without an index, or with one
+    that can't be read (a warning says why), the whole graph comes from source.
     """
     root = Path(repo_root)
     index = ScipIndexReader(root).read(scip_index)

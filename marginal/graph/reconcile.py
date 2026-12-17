@@ -33,11 +33,15 @@ class SymbolReconciler:
             site.file for sites in index.callers.values() for site in sites
         }
         changed: set[str] = set(changes.files)
-        if changes.status == "too_many":
+        if changes.status in ("too_many", "uncompared"):
+            behind = (
+                f"is more than {COMPARE_LIMIT} files behind"
+                if changes.status == "too_many"
+                else "was built from a commit marginal couldn't compare"
+            )
             print(
-                f"marginal review: warning: SCIP index {self._index_name} is more than "
-                f"{COMPARE_LIMIT} files behind, using the built-in code graph "
-                "for every file it reads",
+                f"marginal review: warning: SCIP index {self._index_name} {behind}, "
+                "using the built-in code graph for every file it reads",
                 file=sys.stderr,
             )
             changed = in_index

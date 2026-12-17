@@ -24,15 +24,18 @@ class Changes:
     """What change detection found.
 
     `known`: `files` lists every file changed since the index was built.
-    `unknown`: no usable commit, or no way to compare it; `files` is empty.
+    `unknown`: no usable commit; `files` is empty.
+    `uncompared`: the commit isn't in the clone and the compare API couldn't
+    list the changes (or there's no compare API); `files` is empty.
     `too_many`: past the compare API's limit; `files` is empty.
     """
 
-    status: Literal["known", "unknown", "too_many"]
+    status: Literal["known", "unknown", "uncompared", "too_many"]
     files: frozenset[str] = frozenset()
 
 
 _UNKNOWN = Changes("unknown")
+_UNCOMPARED = Changes("uncompared")
 
 
 class ChangeDetector:
@@ -59,9 +62,9 @@ class ChangeDetector:
         except subprocess.CalledProcessError:
             pass  # a shallow clone doesn't have the commit
         if self._compare is None:
-            return _UNKNOWN
-        head = self._git("rev-parse", "HEAD").strip()
+            return _UNCOMPARED
         try:
+            head = self._git("rev-parse", "HEAD").strip()
             # Both ways: GitHub compares from the common ancestor, and the index
             # may be on a newer `main` than the checkout.
             sides = [self._compare(commit, head), self._compare(head, commit)]
@@ -70,7 +73,7 @@ class ChangeDetector:
                 f"marginal review: warning: couldn't list files changed since {commit[:7]}: {exc}",
                 file=sys.stderr,
             )
-            return _UNKNOWN
+            return _UNCOMPARED
         if any(len(side) >= COMPARE_LIMIT for side in sides):
             return Changes("too_many")
         files = [*sides[0], *sides[1]]
@@ -78,8 +81,13 @@ class ChangeDetector:
             str(f["previous_filename"]) for f in files if f.get("previous_filename")
         }
         # GitHub's paths start at the repo's top folder; `repo_root` may be below it.
-        below = self._git("rev-parse", "--show-prefix").strip()
-        uncommitted = self._git("diff", "-z", "--name-only", "--no-renames", "--relative", "HEAD")
+        try:
+            below = self._git("rev-parse", "--show-prefix").strip()
+            uncommitted = self._git(
+                "diff", "-z", "--name-only", "--no-renames", "--relative", "HEAD"
+            )
+        except subprocess.CalledProcessError:
+            return _UNCOMPARED
         return Changes(
             "known",
             frozenset(name.removeprefix(below) for name in names if name.startswith(below))
