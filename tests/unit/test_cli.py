@@ -35,7 +35,7 @@ from marginal.github.errors import (
     GitHubNotFoundError,
     PermissionDeniedError,
 )
-from marginal.graph import CallSite, ChangedDefinition, Definition
+from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
 from marginal.providers.base import record_usage
 from marginal.providers.errors import (
     MissingCredentialsError,
@@ -54,6 +54,7 @@ from marginal.review.dedup import (
 from marginal.review.knowledge import posted_knowledge
 from marginal.review.output import build_json_result
 from marginal.review.prompt import (
+    CALLEES,
     CALLERS,
     FINDING_PROMPT_INSTRUCTIONS,
     KNOWLEDGE_INSTRUCTIONS,
@@ -5324,10 +5325,12 @@ def test_review_drops_release_notes_rather_than_the_review_when_over_budget(
 
 
 def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True):
-    """One level's review with release notes, what people wrote, a maintainer
-    reply and a caller, each estimated at 1,000 tokens and the rest at none."""
+    """One level's review with release notes, what people wrote, a callee, a
+    maintainer reply and a caller, each estimated at 1,000 tokens and the rest
+    at none."""
     (tmp_path / "shop").mkdir()
     (tmp_path / "shop" / "checkout.py").write_text("from shop.cart import total\n\ntotal(items)\n")
+    (tmp_path / "shop" / "money.py").write_text("def cents(value):\n    return value\n")
     files = [
         {"filename": "shop/cart.py", "patch": "@@ -1 +1,2 @@\n def total(items):\n+    return 0"}
     ]
@@ -5337,7 +5340,20 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True)
         ),
         callers=[CallSite(file="shop/checkout.py", line=3)],
     )
-    markers = ["Release notes for", "auditors asked", "Maintainer reply", "is called from"]
+    cents = Definition(
+        qualified_name="shop.money.cents", file="shop/money.py", line_start=1, line_end=2
+    )
+    graph = SymbolGraph(
+        definitions={cents.qualified_name: cents},
+        callers={cents.qualified_name: [CallSite(file="shop/cart.py", line=2)]},
+    )
+    markers = [
+        "Release notes for",
+        "auditors asked",
+        "added lines call",
+        "Maintainer reply",
+        "is called from",
+    ]
     monkeypatch.setattr(
         "marginal.cli.review.estimate_tokens", lambda p: sum(1000 for m in markers if m in p)
     )
@@ -5359,6 +5375,7 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True)
             dependencies="Release notes for requests 2.32.0: verify=False fix",
             dependency_note="marginal already checked these packages",
             why="What people wrote: the auditors asked for it." if why else None,
+            graph=graph,
         )
     )
     return left_out, provider.generate_structured.call_args.args[0]
@@ -5367,11 +5384,12 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True)
 @pytest.mark.parametrize(
     ("max_prompt_tokens", "expected"),
     [
-        (4000, []),
-        (3000, [RELEASE_NOTES]),
-        (2000, [RELEASE_NOTES, WHY]),
+        (5000, []),
+        (4000, [RELEASE_NOTES]),
+        (3000, [RELEASE_NOTES, WHY]),
+        (2000, [RELEASE_NOTES, WHY, CALLEES]),
         # Everything droppable is gone; the reply stays.
-        (1000, [RELEASE_NOTES, WHY, CALLERS]),
+        (1000, [RELEASE_NOTES, WHY, CALLEES, CALLERS]),
     ],
 )
 def test_an_over_budget_review_drops_the_lowest_priority_context_first(
@@ -5382,6 +5400,7 @@ def test_an_over_budget_review_drops_the_lowest_priority_context_first(
     # Reviewed, not skipped, with what was left out counted.
     assert left_out == expected
     assert ("Release notes for" in prompt) is (RELEASE_NOTES not in expected)
+    assert ("added lines call" in prompt) is (CALLEES not in expected)
     assert ("is called from" in prompt) is (CALLERS not in expected)
     assert "Maintainer reply" in prompt
     assert "marginal already checked these packages" in prompt
@@ -5391,7 +5410,7 @@ def test_an_over_budget_review_drops_the_lowest_priority_context_first(
 def test_an_over_budget_review_counts_only_the_context_it_had(tmp_path, monkeypatch):
     left_out, _ = _review_with_all_context(tmp_path, monkeypatch, 1000, why=False)
 
-    assert left_out == [RELEASE_NOTES, CALLERS]
+    assert left_out == [RELEASE_NOTES, CALLEES, CALLERS]
 
 
 def test_an_over_budget_review_never_drops_the_maintainer_replies(tmp_path, monkeypatch):

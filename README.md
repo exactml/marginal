@@ -87,7 +87,7 @@ Each merged PR proposes what it decided; the team accepts it the way it accepts 
 
 ## What it reviews for
 
-- **Context over diff** — when a PR changes a function, marginal finds its callers outside the diff and shows them to the model, so a change that breaks one of them is flagged with that caller as evidence. (The built-in caller index covers Python, plus TypeScript and JavaScript with `pip install "marginal-review[ts]"`; a [SCIP](https://github.com/sourcegraph/scip) index your workflow builds covers any language with an indexer, see `context.scip_index`.)
+- **Context over diff** — when a PR changes a function, marginal finds its callers outside the diff and shows them to the model, so a change that breaks one of them is flagged with that caller as evidence. It also shows the definitions the PR's new lines call, so a new call can be checked against what the function takes and returns. (The built-in caller index covers Python, plus TypeScript and JavaScript with `pip install "marginal-review[ts]"`; a [SCIP](https://github.com/sourcegraph/scip) index your workflow builds covers any language with an indexer, see `context.scip_index`.)
 - **Your team's rules** — Markdown policies in `.marginal/policies/` are checked against every diff, and anti-policies list the deliberate tradeoffs marginal must never re-litigate.
 - **Decisions your team already made** — rules and decisions accepted from earlier pull requests live in `.marginal/knowledge/`, and a PR that breaks one, or quietly reverses it, gets a finding that names where it came from. Merged PRs propose new ones for the team to review.
 - **Dependencies a PR adds or bumps** (opt-in, `dependencies.check: true`) — each package added or bumped in `pyproject.toml`, a requirements file or `package.json` is checked against PyPI or npm, with no model call: one that doesn't exist (often a name a coding agent made up, which anyone can register later), a recent lookalike of a popular package (`reqeusts`), a package published days ago, and an npm security placeholder each get a finding. For a version bump, the model sees the upstream release notes between the two versions next to the lines that use the package, and flags a change that affects them.
@@ -338,7 +338,7 @@ review:
   levels: {}                # off: route files to a cheaper or deeper model (see Review levels)
 
 context:
-  code_graph: true   # show the model callers outside the diff (Python; TS/JS with the ts extra)
+  code_graph: true   # show the model callers outside the diff and what new lines call (Python; TS/JS with the ts extra)
   scip_index: index.scip  # when this file exists, read callers from it for the files it covers (any language with a SCIP indexer; needs marginal-review[scip])
   # Write the commit it was built from next to it (git rev-parse HEAD > index.scip.commit): files changed since then come from source
 
