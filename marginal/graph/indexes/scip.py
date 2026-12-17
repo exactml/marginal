@@ -206,10 +206,12 @@ def _aliases(text: list[str], occurrences, symbol: str, short: str) -> set[str]:
             continue
         for at in _at(text[line], start, end):
             names.update(_WORD.findall(at)[-1:])
-        # Only at this occurrence, not an object key elsewhere on the line.
+        # Only at this occurrence, not an object key elsewhere on the line, and
+        # only after `{` or `,`, not in `c ? calcTotal : other` or `case calcTotal:`.
         # shortcut: an alias over ~60 characters isn't read; widen the window if one shows up.
-        for at in _at(text[line], start, end + 64):
-            if match := renamed.match(at):
+        before = _at(text[line], max(start - 16, 0), start)
+        for prefix, at in zip(before, _at(text[line], start, end + 64), strict=True):
+            if prefix.rstrip().endswith(("{", ",")) and (match := renamed.match(at)):
                 names.add(match.group(1))
     return names
 
