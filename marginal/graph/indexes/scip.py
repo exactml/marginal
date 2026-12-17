@@ -188,9 +188,10 @@ _WORD = re.compile(r"[\w$]+")
 def _aliases(text: list[str], occurrences, symbol: str, short: str) -> set[str]:
     """The names `symbol` is imported as, read off its own occurrences: `ct`
     on a line reading `calc_total as ct` (also inside a multi-line import),
-    or the name at its place on an import line (`import calc from './order'`,
-    `const { calcTotal: ct } = require(...)`)."""
+    or the name at its place on an import line (`import calc from './order'`),
+    or `ct` after `calcTotal:` on one (`const { calcTotal: ct } = require(...)`)."""
     alias = re.compile(rf"(?<![\w$]){re.escape(short)}\s+as\s+([\w$]+)")
+    renamed = re.compile(rf"(?<![\w$]){re.escape(short)}\s*:\s*([\w$]+)")
     names: set[str] = set()
     for o in occurrences:
         line = o.range[0]
@@ -198,6 +199,7 @@ def _aliases(text: list[str], occurrences, symbol: str, short: str) -> set[str]:
             continue
         names.update(alias.findall(text[line]))
         if _IMPORT_LINE.search(text[line]):
+            names.update(renamed.findall(text[line]))
             for at in _at(text[line], o.range[1], o.range[-1]):
                 names.update(_WORD.findall(at)[-1:])
     return names

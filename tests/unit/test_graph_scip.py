@@ -676,6 +676,20 @@ def test_a_reference_through_a_default_import_is_not_moved():
     assert not _moved(text, [imported, reference], {symbol: None})
 
 
+def test_a_reference_through_a_require_destructuring_alias_is_not_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-typescript npm shop 0 src/`order.js`/calcTotal()."
+    imported = _Occurrence(0, symbol)
+    imported.range = [0, 8, 17]  # only `calcTotal`
+    reference = _Occurrence(1, symbol)
+    reference.range = [1, 0, 2]
+    text = ['const { calcTotal: ct } = require("./order");', "ct(order);"]
+
+    assert not _moved(text, [imported, reference], {symbol: None})
+    assert _moved([text[0], "xy(order);"], [imported, reference], {symbol: None})
+
+
 def test_a_minified_line_is_encoded_once_for_all_its_occurrences():
     from marginal.graph.indexes.scip import _encoded, _moved
 
