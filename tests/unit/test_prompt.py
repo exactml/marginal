@@ -86,6 +86,18 @@ def test_pr_map_leaves_out_a_definition_in_a_file_that_isnt_utf8(tmp_path):
     assert "  pkg/build.py (added)" in section
 
 
+def test_pr_map_shows_a_signature_split_over_lines(tmp_path):
+    mine, others, graph, context = _split_pr(tmp_path)
+    (tmp_path / "pkg" / "build.py").write_text(
+        "import x\ndef build_graph(\n    root,\n    compare=None,\n) -> Graph:\n    pass\n"
+    )
+
+    section = build_pr_map_section(mine, others, graph, context, str(tmp_path))
+
+    assert section is not None
+    assert "  pkg/build.py:2  def build_graph( root, compare=None, ) -> Graph:\n" in section
+
+
 def test_pr_map_without_a_graph_lists_the_files(tmp_path):
     mine, others, _, _ = _split_pr(tmp_path)
 

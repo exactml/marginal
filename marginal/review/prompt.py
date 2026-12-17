@@ -28,8 +28,9 @@ _GRAPH_CONTEXT_SNIPPET_RADIUS = 2
 # Characters of the PR map each level gets: enough for a few dozen lines, so
 # a PR with hundreds of files can't crowd the level's own diff out.
 _PR_MAP_CHARS = 4000
-# Characters kept from a definition's first line in the PR map.
-_PR_MAP_LINE_CHARS = 160
+# Characters and lines kept from a definition's signature in the PR map.
+_PR_MAP_LINE_CHARS = 300
+_PR_MAP_SIGNATURE_LINES = 6
 # Call sites listed per definition in the PR map; the rest are counted.
 _PR_MAP_SITES = 3
 
@@ -261,7 +262,7 @@ def build_pr_map_section(
     definitions = [
         f"  {d.file}:{d.line_start}  {line}"
         for d in changed
-        if d.file in theirs and (line := _first_line(repo_root, d)) is not None
+        if d.file in theirs and (line := _signature(repo_root, d)) is not None
     ]
     names = [f"  {f['filename']} ({f.get('status', 'modified')})" for f in others]
     head = "Other files in this pull request, reviewed separately. Only their shape is shown:"
@@ -301,16 +302,23 @@ def _sites(sites: list[CallSite]) -> str:
     return ", ".join(parts) + (f" (+{more} more)" if more > 0 else "")
 
 
-def _first_line(repo_root: str, definition: Definition) -> str | None:
-    """The line a definition starts on, secrets redacted, or `None` if unreadable."""
+def _signature(repo_root: str, definition: Definition) -> str | None:
+    """A definition's signature on one line, secrets redacted, or `None` if
+    unreadable: from its first line to the one ending in `:`, `{` or `=>`,
+    so a level can check a call against a signature split over lines."""
     try:
         lines = Path(repo_root, definition.file).read_text().splitlines()
     except (OSError, UnicodeDecodeError):
         return None
     if not 0 < definition.line_start <= len(lines):
         return None
-    line = " ".join(lines[definition.line_start - 1].split())
-    return redact_secrets(line)[:_PR_MAP_LINE_CHARS]
+    start = definition.line_start - 1
+    kept = []
+    for line in lines[start : start + _PR_MAP_SIGNATURE_LINES]:
+        kept.append(line)
+        if line.rstrip().endswith((":", "{", "=>")):
+            break
+    return redact_secrets(" ".join(" ".join(kept).split()))[:_PR_MAP_LINE_CHARS]
 
 
 def is_test_path(path: str) -> bool:
