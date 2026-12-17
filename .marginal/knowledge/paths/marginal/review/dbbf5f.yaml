@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: When a pure deletion sits exactly on the boundary between two sibling definitions,
+  only the smaller of them is shown in the enclosing section.
+why: the deletion belongs to either one equally; showing the smaller of them is enough
+  context for it.
+about: marginal/review/prompt.py
+source: marginal/review/prompt.py:345
+pr: 424
+author: exactml
