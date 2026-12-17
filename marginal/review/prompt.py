@@ -7,12 +7,15 @@ builders here fold the diff and its context in around it.
 from __future__ import annotations
 
 import math
+from collections import defaultdict
 from collections.abc import Iterator
 from importlib import resources
+from itertools import groupby
 from pathlib import Path, PurePosixPath
 
 from marginal.context.knowledge import AcceptedClaim
 from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
+from marginal.graph.diff import _changed_ranges, _hunk_ranges
 from marginal.review.evidence import _new_lines
 from marginal.review.redact import redact_secrets
 from marginal.review.replies import ReplyThread
@@ -30,6 +33,11 @@ _CALLEE_BODY_LINES = 5
 
 # Lines of source shown above and below a caller's own line.
 _GRAPH_CONTEXT_SNIPPET_RADIUS = 2
+
+# Source lines shown per definition around a change, and across all of them:
+# a longer definition is cut to a window around its changed lines.
+MAX_ENCLOSING_LINES = 80
+MAX_ENCLOSING_TOTAL_LINES = 400
 
 # Characters of the PR map each level gets: enough for a few dozen lines, so
 # a PR with hundreds of files can't crowd the level's own diff out.
@@ -56,14 +64,16 @@ _ACCEPTED_STATEMENT_CHARS = 300
 # The diff, instructions, policies, anti-policies, accepted knowledge and
 # maintainer replies are never dropped: without the replies, marginal raises
 # again what a maintainer already answered, reworded past the fingerprint.
-# The PR map goes last, since without it a level can report a file the PR
-# adds as missing.
+# The definitions around the changes go after the callers: the model needs
+# them to read the diff itself. The PR map goes last, since without it a
+# level can report a file the PR adds as missing.
 RELEASE_NOTES = "the release notes"
 WHY = "what people wrote"
 CALLEES = "the called definitions"
 CALLERS = "the callers"
+ENCLOSING = "the definitions around the changes"
 PR_MAP = "the other levels' files"
-DROPPABLE_CONTEXT = (RELEASE_NOTES, WHY, CALLEES, CALLERS, PR_MAP)
+DROPPABLE_CONTEXT = (RELEASE_NOTES, WHY, CALLEES, CALLERS, ENCLOSING, PR_MAP)
 
 # Rough characters-per-token ratio for estimating a prompt's size without a
 # provider-specific tokenizer. Code and diffs tokenize denser than English
@@ -119,14 +129,16 @@ def build_finding_prompt(
     why: str | None = None,
     pr_map: str | None = None,
     callees: str | None = None,
+    enclosing: str | None = None,
 ) -> str:
     """The reviewer prompt. `files` must already be `redact_patches` output.
     With `knowledge`, it also asks for the business rules and decisions the
     diff states; `accepted` are the ones the team already accepted.
     `dependencies` is the section on bumped packages, if any, and `why` the
     section with what people wrote about the change (`why_section`),
-    `pr_map` the other levels' files (`build_pr_map_section`), and `callees`
-    the definitions the diff's added lines call (`build_callees_section`)."""
+    `pr_map` the other levels' files (`build_pr_map_section`), `callees`
+    the definitions the diff's added lines call (`build_callees_section`), and
+    `enclosing` the definitions around the changes (`build_enclosing_section`)."""
     diff = "\n\n".join(f"--- {file['filename']} ---\n{file['patch']}" for file in files)
     sections = [FINDING_PROMPT_INSTRUCTIONS]
     if knowledge:
@@ -171,6 +183,8 @@ def build_finding_prompt(
         sections.append(REDACTION_NOTE)
     if pr_map:
         sections.append(pr_map)
+    if enclosing:
+        sections.append(enclosing)
     sections.append(diff)
     return "\n\n".join(sections)
 
@@ -300,6 +314,104 @@ def build_callees_section(
         "The diff's added lines call these definitions, which the pull request doesn't "
         "change -- check each new call against what it takes and returns:\n\n" + "\n\n".join(blocks)
     )
+
+
+def build_enclosing_section(
+    files: list[dict[str, object]], graph_context: list[ChangedDefinition], repo_root: str
+) -> str | None:
+    """A prompt section with the source of the innermost definition around
+    each change in `files`, read from `repo_root`, so the model sees the
+    whole function a hunk sits in. `None` when there is none: no graph, only
+    module-level changes, or definitions the diff already shows in full.
+
+    Lines the diff shows are folded into one marker line each. A definition
+    over `MAX_ENCLOSING_LINES` is cut to the lines nearest its changes, and
+    one that would take the section past `MAX_ENCLOSING_TOTAL_LINES`
+    lines is left out.
+    """
+    definitions_by_file: dict[str, list[Definition]] = defaultdict(list)
+    for changed in graph_context:
+        definitions_by_file[changed.definition.file].append(changed.definition)
+    blocks: list[str] = []
+    used = 0
+    for file in files:
+        name = str(file["filename"])
+        patch = str(file.get("patch", ""))
+        candidates = definitions_by_file.get(name, [])
+        changed_lines: dict[str, tuple[Definition, list[int]]] = {}
+        for start, end in _changed_ranges(patch):
+            covering = [d for d in candidates if d.line_start <= end and start <= d.line_end]
+            if not covering:
+                continue
+            innermost = min(covering, key=lambda d: d.line_end - d.line_start)
+            entry = changed_lines.setdefault(innermost.qualified_name, (innermost, []))
+            entry[1].extend(
+                range(max(start, innermost.line_start), min(end, innermost.line_end) + 1)
+            )
+        if not changed_lines:
+            continue
+        try:
+            # Not `splitlines()`: it also splits on form feeds and the like,
+            # which git and the graph don't count, so the numbers would drift.
+            lines = Path(repo_root, name).read_text().split("\n")
+        except (OSError, UnicodeDecodeError):
+            continue
+        hunks = _hunk_ranges(patch)
+        for definition, changed in changed_lines.values():
+            shown = _enclosing_lines(definition, changed, hunks, lines)
+            if shown is None or used + len(shown) > MAX_ENCLOSING_TOTAL_LINES:
+                continue
+            used += len(shown)
+            blocks.append(
+                f"--- {definition.qualified_name} ({name}:{definition.line_start}-"
+                f"{definition.line_end}) ---\n" + "\n".join(shown)
+            )
+    if not blocks:
+        return None
+    source = "\n\n".join(blocks)
+    redacted = redact_secrets(source)
+    # The diff's own redaction note only covers the diff.
+    note = (
+        " Values that looked like secrets were replaced with `[REDACTED]` by marginal: "
+        "don't flag the placeholder."
+        if redacted != source
+        else ""
+    )
+    return (
+        "Full definitions around the changes in this diff, from the pull request's head. "
+        f"Read each change in the diff below together with the code around it here.{note}"
+        "\n\n" + redacted
+    )
+
+
+def _enclosing_lines(
+    definition: Definition,
+    changed: list[int],
+    hunks: list[tuple[int, int]],
+    lines: list[str],
+) -> list[str] | None:
+    """`definition`'s numbered source lines, each run the `hunks` show folded
+    into one marker, cut to the `MAX_ENCLOSING_LINES` lines nearest its
+    `changed` lines. `None` if none of it is outside the diff."""
+    span = range(definition.line_start, min(definition.line_end, len(lines)) + 1)
+    # Nearest first, so hunks far apart each keep the code around them.
+    kept = set(sorted(span, key=lambda n: min(abs(n - c) for c in changed))[:MAX_ENCLOSING_LINES])
+
+    def kind(n: int) -> str:
+        if n not in kept:
+            return "not shown"
+        return "in the diff below" if any(a <= n <= b for a, b in hunks) else ""
+
+    shown: list[str] = []
+    source = False
+    for what, run in groupby(span, key=kind):
+        numbers = list(run)
+        if what:
+            shown.append(f"… lines {numbers[0]}–{numbers[-1]}: {what}")
+        else:
+            shown += [f"{n}: {lines[n - 1]}" for n in numbers]
+            source = True
+    return shown if source else None
 
 
 def build_pr_map_section(

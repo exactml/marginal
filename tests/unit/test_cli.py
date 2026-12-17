@@ -56,10 +56,12 @@ from marginal.review.output import build_json_result
 from marginal.review.prompt import (
     CALLEES,
     CALLERS,
+    ENCLOSING,
     FINDING_PROMPT_INSTRUCTIONS,
     KNOWLEDGE_INSTRUCTIONS,
     MAX_GRAPH_CONTEXT_CALLERS,
     MAX_REPLY_THREADS,
+    PR_MAP,
     REDACTION_NOTE,
     RELEASE_NOTES,
     WHY,
@@ -5324,19 +5326,24 @@ def test_review_drops_release_notes_rather_than_the_review_when_over_budget(
     assert "left out the release notes to stay" in capsys.readouterr().err
 
 
-def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True):
+def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True, split=False):
     """One level's review with release notes, what people wrote, a callee, a
-    maintainer reply and a caller, each estimated at 1,000 tokens and the rest
-    at none."""
+    maintainer reply, a caller and the function around the change, each
+    estimated at 1,000 tokens and the rest at none. With `split`, a second
+    level reviews `docs/usage.md`, so each level's prompt also has a map of
+    the other's."""
     (tmp_path / "shop").mkdir()
     (tmp_path / "shop" / "checkout.py").write_text("from shop.cart import total\n\ntotal(items)\n")
     (tmp_path / "shop" / "money.py").write_text("def cents(value):\n    return value\n")
+    (tmp_path / "shop" / "cart.py").write_text(
+        "def total(items):\n    return 0\n" + "    # unreachable\n" * 8
+    )
     files = [
         {"filename": "shop/cart.py", "patch": "@@ -1 +1,2 @@\n def total(items):\n+    return 0"}
     ]
     changed = ChangedDefinition(
         definition=Definition(
-            qualified_name="shop.cart.total", file="shop/cart.py", line_start=1, line_end=2
+            qualified_name="shop.cart.total", file="shop/cart.py", line_start=1, line_end=10
         ),
         callers=[CallSite(file="shop/checkout.py", line=3)],
     )
@@ -5353,6 +5360,8 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True)
         "added lines call",
         "Maintainer reply",
         "is called from",
+        "Full definitions around",
+        "reviewed separately",
     ]
     monkeypatch.setattr(
         "marginal.cli.review.estimate_tokens", lambda p: sum(1000 for m in markers if m in p)
@@ -5362,9 +5371,12 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True)
     monkeypatch.setattr("marginal.cli.review.get_provider", lambda spec: provider)
     model = ModelSpec(provider="anthropic", model="m")
     thread = ReplyThread(path="shop/cart.py", line=2, comment="c", replies=("Intended.",))
+    calls = [LevelCall("standard", model, None, files)]
+    if split:
+        calls.append(LevelCall("light", model, None, [{"filename": "docs/usage.md", "patch": ""}]))
     *_, left_out = asyncio.run(
         _generate_findings(
-            [LevelCall("standard", model, None, files)],
+            calls,
             model,
             [],
             [changed],
@@ -5384,12 +5396,13 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True)
 @pytest.mark.parametrize(
     ("max_prompt_tokens", "expected"),
     [
-        (5000, []),
-        (4000, [RELEASE_NOTES]),
-        (3000, [RELEASE_NOTES, WHY]),
-        (2000, [RELEASE_NOTES, WHY, CALLEES]),
+        (6000, []),
+        (5000, [RELEASE_NOTES]),
+        (4000, [RELEASE_NOTES, WHY]),
+        (3000, [RELEASE_NOTES, WHY, CALLEES]),
+        (2000, [RELEASE_NOTES, WHY, CALLEES, CALLERS]),
         # Everything droppable is gone; the reply stays.
-        (1000, [RELEASE_NOTES, WHY, CALLEES, CALLERS]),
+        (1000, [RELEASE_NOTES, WHY, CALLEES, CALLERS, ENCLOSING]),
     ],
 )
 def test_an_over_budget_review_drops_the_lowest_priority_context_first(
@@ -5402,6 +5415,7 @@ def test_an_over_budget_review_drops_the_lowest_priority_context_first(
     assert ("Release notes for" in prompt) is (RELEASE_NOTES not in expected)
     assert ("added lines call" in prompt) is (CALLEES not in expected)
     assert ("is called from" in prompt) is (CALLERS not in expected)
+    assert ("Full definitions around" in prompt) is (ENCLOSING not in expected)
     assert "Maintainer reply" in prompt
     assert "marginal already checked these packages" in prompt
     assert "--- shop/cart.py ---" in prompt
@@ -5410,7 +5424,28 @@ def test_an_over_budget_review_drops_the_lowest_priority_context_first(
 def test_an_over_budget_review_counts_only_the_context_it_had(tmp_path, monkeypatch):
     left_out, _ = _review_with_all_context(tmp_path, monkeypatch, 1000, why=False)
 
-    assert left_out == [RELEASE_NOTES, CALLEES, CALLERS]
+    assert left_out == [RELEASE_NOTES, CALLEES, CALLERS, ENCLOSING]
+
+
+@pytest.mark.parametrize(
+    ("max_prompt_tokens", "expected"),
+    [
+        # Two levels: each prompt has the reply and the map; the standard
+        # level's also has the callee and the function around its change.
+        (4000, [RELEASE_NOTES, WHY, CALLEES, CALLERS, ENCLOSING]),
+        (2000, [RELEASE_NOTES, WHY, CALLEES, CALLERS, ENCLOSING, PR_MAP]),
+    ],
+)
+def test_an_over_budget_split_review_drops_the_enclosing_definitions_before_the_map(
+    tmp_path, monkeypatch, max_prompt_tokens, expected
+):
+    left_out, prompt = _review_with_all_context(
+        tmp_path, monkeypatch, max_prompt_tokens, split=True
+    )
+
+    assert left_out == expected
+    assert "Full definitions around" not in prompt
+    assert ("reviewed separately" in prompt) is (PR_MAP not in expected)
 
 
 def test_an_over_budget_review_never_drops_the_maintainer_replies(tmp_path, monkeypatch):
