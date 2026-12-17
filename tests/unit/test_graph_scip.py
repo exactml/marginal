@@ -688,6 +688,10 @@ def test_a_reference_through_a_require_destructuring_alias_is_not_moved():
 
     assert not _moved(text, [imported, reference], {symbol: None})
     assert _moved([text[0], "xy(order);"], [imported, reference], {symbol: None})
+    # An object key elsewhere on the import line isn't an alias.
+    imported.range = [0, 9, 18]
+    text = ['import {calcTotal} from "./order";const x={calcTotal:xy}', "xy(order);"]
+    assert _moved(text, [imported, reference], {symbol: None})
 
 
 def test_a_minified_line_is_encoded_once_for_all_its_occurrences():

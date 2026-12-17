@@ -189,19 +189,28 @@ def _aliases(text: list[str], occurrences, symbol: str, short: str) -> set[str]:
     """The names `symbol` is imported as, read off its own occurrences: `ct`
     on a line reading `calc_total as ct` (also inside a multi-line import),
     or the name at its place on an import line (`import calc from './order'`),
-    or `ct` after `calcTotal:` on one (`const { calcTotal: ct } = require(...)`)."""
+    or `ct` right after the name on one (`const { calcTotal: ct } = require(...)`)."""
     alias = re.compile(rf"(?<![\w$]){re.escape(short)}\s+as\s+([\w$]+)")
-    renamed = re.compile(rf"(?<![\w$]){re.escape(short)}\s*:\s*([\w$]+)")
+    renamed = re.compile(rf"{re.escape(short)}\s*:\s*([\w$]+)")
+    own = [o for o in occurrences if o.symbol == symbol and o.range[0] < len(text)]
     names: set[str] = set()
-    for o in occurrences:
-        line = o.range[0]
-        if o.symbol != symbol or line >= len(text):
-            continue
+    # Each line scanned once: a minified line holds thousands of occurrences.
+    imports = set()
+    for line in {o.range[0] for o in own}:
         names.update(alias.findall(text[line]))
         if _IMPORT_LINE.search(text[line]):
-            names.update(renamed.findall(text[line]))
-            for at in _at(text[line], o.range[1], o.range[-1]):
-                names.update(_WORD.findall(at)[-1:])
+            imports.add(line)
+    for o in own:
+        line, start, end = o.range[0], o.range[1], o.range[-1]
+        if line not in imports:
+            continue
+        for at in _at(text[line], start, end):
+            names.update(_WORD.findall(at)[-1:])
+        # Only at this occurrence, not an object key elsewhere on the line.
+        # shortcut: an alias over ~60 characters isn't read; widen the window if one shows up.
+        for at in _at(text[line], start, end + 64):
+            if match := renamed.match(at):
+                names.add(match.group(1))
     return names
 
 
