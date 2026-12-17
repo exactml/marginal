@@ -5513,7 +5513,7 @@ def test_a_split_review_over_budget_drops_the_pr_map_before_giving_up(
     prompts = _prompts(providers["claude-opus-5-5"]) + _prompts(providers["claude-haiku-5-5"])
     assert len(prompts) == 3
     assert not any("reviewed separately" in p for p in prompts)
-    assert "the other levels' files" in capsys.readouterr().err
+    assert "left out the other levels' files to stay" in capsys.readouterr().err
 
 
 def test_a_level_cant_post_on_a_file_another_level_reviewed(

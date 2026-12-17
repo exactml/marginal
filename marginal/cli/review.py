@@ -1410,19 +1410,22 @@ async def _generate_findings(
     # Release notes, what people wrote and then the PR map are extra context:
     # drop them before giving up the review. The map goes last, since without
     # it a level can report a file the PR adds as missing.
-    for pr_map, applies, left_out in [
+    left_out: list[str] = []
+    for pr_map, applies, extra in [
         (True, bool(dependencies or why), "release notes and what people wrote"),
-        (False, split, "release notes, what people wrote and the other levels' files"),
+        (False, split, "other levels' files"),
     ]:
         if estimated_tokens <= max_prompt_tokens:
             break
         if not applies:
             continue
+        left_out.append(extra)
         prompts = [build(c, "", None, pr_map=pr_map) for c in calls]
         estimated_tokens = sum(map(estimate_tokens, prompts))
         if estimated_tokens <= max_prompt_tokens:
             print(
-                f"marginal review: left out the {left_out} to stay under review.max_prompt_tokens",
+                f"marginal review: left out the {' and '.join(left_out)} to stay under "
+                "review.max_prompt_tokens",
                 file=sys.stderr,
             )
     if estimated_tokens > max_prompt_tokens:
