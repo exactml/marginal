@@ -676,6 +676,21 @@ def test_a_reference_through_a_default_import_is_not_moved():
     assert not _moved(text, [imported, reference], {symbol: None})
 
 
+def test_a_minified_line_is_encoded_once_for_all_its_occurrences():
+    from marginal.graph.indexes.scip import _encoded, _moved
+
+    symbol = "scip-typescript npm shop 0 src/`order.ts`/calcTotal()."
+    calls = []
+    for i in range(1000):
+        call = _Occurrence(0, symbol)
+        call.range = [0, i * 13, i * 13 + 9]
+        calls.append(call)
+    _encoded.cache_clear()
+
+    assert not _moved(["calcTotal(a);" * 1000], calls, {symbol: None})
+    assert _encoded.cache_info().misses == 1
+
+
 def test_an_index_built_in_a_package_folder_reads_paths_from_its_project_root(tmp_path):
     """`cd web && scip-typescript index` writes `src/order.ts` for `web/src/order.ts`."""
     from marginal.graph.indexes import scip_pb2

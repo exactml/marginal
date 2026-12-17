@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
 from collections import defaultdict
@@ -168,7 +169,8 @@ def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> 
         # An import's range can run on past the name: `calc_total as ct`.
         here = re.compile(rf"{re.escape(short)}(?![\w$])")
         found = _at(text[line], start, end)
-        if any(here.match(at) for at in _at(text[line], start, start + len(text[line]) * 4)):
+        # Enough columns for the name and the character after it, in any unit.
+        if any(here.match(at) for at in _at(text[line], start, start + 4 * len(short) + 4)):
             continue
         if occurrence.symbol_roles & _DEFINITION_ROLE:
             return True
@@ -204,9 +206,18 @@ def _aliases(text: list[str], occurrences, symbol: str, short: str) -> set[str]:
 def _at(line: str, start: int, end: int) -> tuple[str, str, str]:
     """`line[start:end]` with the columns read as code points, UTF-16 code
     units and UTF-8 bytes: indexers use any of them."""
-    utf16 = line.encode("utf-16-le")[start * 2 : end * 2].decode("utf-16-le", "replace")
-    utf8 = line.encode()[start:end].decode(errors="replace")
-    return line[start:end], utf16, utf8
+    utf16, utf8 = _encoded(line)
+    return (
+        line[start:end],
+        utf16[start * 2 : end * 2].decode("utf-16-le", "replace"),
+        utf8[start:end].decode(errors="replace"),
+    )
+
+
+# A minified line holds thousands of occurrences: encode it once, not per occurrence.
+@functools.lru_cache(maxsize=8)
+def _encoded(line: str) -> tuple[bytes, bytes]:
+    return line.encode("utf-16-le"), line.encode()
 
 
 def _hover_code(hover: str) -> str:
