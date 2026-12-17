@@ -60,7 +60,7 @@ marginal is built around a different bet: **context beats volume**. One well-evi
         inline comments + summary on the PR
 ```
 
-marginal builds one prompt from the diff and the context around it: the callers of the code it changes, and your policies and accepted knowledge, both read from the PR's base commit so a PR can't change what it's reviewed against. It asks your model for structured findings. Each finding has to show its work: the trigger that makes it go wrong, and the exact lines it rests on. marginal checks those lines against your code, with no second model call, and posts only the findings whose evidence holds. On later pushes it checks its earlier findings again and resolves the ones the new code fixed.
+marginal builds one prompt from the diff and the context around it: the whole function around each change, the callers of the code it changes, and your policies and accepted knowledge, both read from the PR's base commit so a PR can't change what it's reviewed against. It asks your model for structured findings. Each finding has to show its work: the trigger that makes it go wrong, and the exact lines it rests on. marginal checks those lines against your code, with no second model call, and posts only the findings whose evidence holds. On later pushes it checks its earlier findings again and resolves the ones the new code fixed.
 
 ### How knowledge grows
 
