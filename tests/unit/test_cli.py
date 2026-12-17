@@ -5516,6 +5516,42 @@ def test_a_split_review_over_budget_drops_the_pr_map_before_giving_up(
     assert "the other levels' files" in capsys.readouterr().err
 
 
+def test_a_level_cant_post_on_a_file_another_level_reviewed(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    def found(file, severity):
+        return Finding(
+            file=file,
+            line=2,
+            severity=severity,
+            message="Blocks the event loop.",
+            trigger="time.sleep(1)",
+            evidence=[Evidence(file=file, line=2, quote="time.sleep(1)")],
+        )
+
+    _providers_by_model(
+        mock_provider,
+        {
+            "claude-opus-5-5": FindingsResponse(findings=[]),
+            # src/app.py is the standard level's: the light level saw only its map line.
+            "claude-haiku-5-5": FindingsResponse(
+                findings=[
+                    found("src/app.py", Severity.HIGH),
+                    found("docs/usage.md", Severity.MEDIUM),
+                ]
+            ),
+        },
+    )
+
+    assert _run_routed(tmp_path, monkeypatch, mock_github_client) == 0
+
+    out = capsys.readouterr()
+    assert [(f["file"], f["severity"]) for f in json.loads(out.out)["findings"]] == [
+        ("docs/usage.md", "medium")
+    ]
+    assert "left out 1 finding(s) a level reported on files another level reviewed" in out.err
+
+
 def test_every_level_call_sees_what_people_wrote(
     tmp_path, monkeypatch, mock_github_client, mock_provider
 ):

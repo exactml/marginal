@@ -1360,7 +1360,8 @@ async def _generate_findings(
     maintainer `replies`, `anti_policies`, the triggering CI run's
     `ci_conclusion`, the team's `accepted` rules and decisions, and `why`,
     what people wrote about the change. When the review is split, each level
-    also gets a map of the other levels' files, with calls from `graph`.
+    also gets a map of the other levels' files, with calls from `graph`, and
+    a finding a level reports on another level's file is left out.
 
     Returns them with the hash of every prompt together. Each call records
     its token usage, and a level whose call fails with a `ProviderError`
@@ -1374,7 +1375,8 @@ async def _generate_findings(
     """
     # Release notes go with the deepest call: a bump's callers can be anywhere.
     deepest = calls[0]
-    reviewed = len({str(f["filename"]) for c in calls for f in c.files})
+    every_file = {str(f["filename"]) for c in calls for f in c.files}
+    reviewed = len(every_file)
     split = len(calls) > 1
 
     def build(call: LevelCall, dependencies: str, why: str | None, pr_map: bool = True) -> str:
@@ -1459,6 +1461,7 @@ async def _generate_findings(
     calls.extend(fallbacks)
     findings: list[Finding] = []
     found_knowledge: list[Knowledge] = []
+    outside = 0
     for call, outcome in zip(calls, outcomes, strict=True):
         if isinstance(outcome, ProviderError):
             if call.level == STANDARD:
@@ -1470,11 +1473,23 @@ async def _generate_findings(
                 file=sys.stderr,
             )
             continue
+        # A level sees the other levels' files only through the PR map: the
+        # level that read one in full is the one to judge it.
+        theirs = every_file - {str(f["filename"]) for f in call.files}
         for finding in outcome.findings:
+            if finding.file in theirs:
+                outside += 1
+                continue
             finding._by = call.key()
             finding._seen = seen_text(call, reviewed) if split else None
-        findings += outcome.findings
+            findings.append(finding)
         found_knowledge += outcome.knowledge
+    if outside:
+        print(
+            f"marginal review: left out {outside} finding(s) a level reported on "
+            "files another level reviewed",
+            file=sys.stderr,
+        )
     return findings, found_knowledge, digest
 
 
