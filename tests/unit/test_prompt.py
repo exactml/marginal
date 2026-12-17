@@ -2,11 +2,20 @@ from importlib.resources import files
 
 import pytest
 
-from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
+from marginal.graph import (
+    CallSite,
+    ChangedDefinition,
+    Definition,
+    SymbolGraph,
+    find_out_of_diff_callers,
+)
 from marginal.review import prompt
 from marginal.review.prompt import (
+    MAX_ENCLOSING_LINES,
+    MAX_ENCLOSING_TOTAL_LINES,
     MAX_GRAPH_CONTEXT_CALLEES,
     build_callees_section,
+    build_enclosing_section,
     build_pr_map_section,
     load_prompt,
 )
@@ -234,3 +243,148 @@ def test_callees_stop_at_the_cap(tmp_path):
 
     assert section is not None
     assert section.count("def to_money(") == MAX_GRAPH_CONTEXT_CALLEES
+
+
+# -- Enclosing definitions: the whole function around each change ----------
+
+
+def _enclosing(tmp_path, source, definitions, patch, name="shop/cart.py"):
+    """The enclosing section for `patch` to `name`, whose head is `source`,
+    with `definitions` as `(qualified_name, line_start, line_end)`."""
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text(source)
+    graph = SymbolGraph(
+        definitions={
+            q: Definition(qualified_name=q, file=name, line_start=s, line_end=e)
+            for q, s, e in definitions
+        }
+    )
+    files = [{"filename": name, "patch": patch}]
+    return build_enclosing_section(files, find_out_of_diff_callers(graph, files), str(tmp_path))
+
+
+def _function(length):
+    """A `length`-line function `total`, each body line naming its number."""
+    return "def total(items):\n" + "".join(f"    x{n} = {n}\n" for n in range(2, length + 1))
+
+
+def _one_line_change(line):
+    """A patch to `_function` changing `line`, with three lines around it."""
+    return (
+        f"@@ -{line - 3},7 +{line - 3},7 @@\n"
+        + "".join(f"     x{n} = {n}\n" for n in range(line - 3, line))
+        + f"-    x{line} = {line}\n+    x{line} = 0\n"
+        + "".join(f"     x{n} = {n}\n" for n in range(line + 1, line + 4))
+    )
+
+
+def test_a_one_line_change_shows_the_whole_function_once(tmp_path):
+    section = _enclosing(
+        tmp_path, _function(60), [("shop.cart.total", 1, 60)], _one_line_change(40)
+    )
+
+    assert section.startswith("Full definitions around the changes in this diff")
+    assert section.count("--- shop.cart.total (shop/cart.py:1-60) ---") == 1
+    assert "\n1: def total(items):\n" in section
+    assert "\n36:     x36 = 36\n" in section
+    assert section.endswith("\n60:     x60 = 60")
+    # The hunk's seven lines are in the diff, so they're one marker here.
+    assert "\n… lines 37–43: in the diff below\n44:     x44 = 44" in section
+    assert "x40 = " not in section and "x37 = " not in section
+
+
+def test_two_hunks_in_one_function_show_it_once(tmp_path):
+    patch = _one_line_change(10) + _one_line_change(40)
+
+    section = _enclosing(tmp_path, _function(60), [("shop.cart.total", 1, 60)], patch)
+
+    assert section.count("--- shop.cart.total") == 1
+    assert "… lines 7–13: in the diff below" in section
+    assert "… lines 37–43: in the diff below" in section
+
+
+def test_a_module_level_change_adds_no_section(tmp_path):
+    source = "import os\n\nLIMIT = 1\n\n\n\n\n" + _function(10)
+    patch = "@@ -1,3 +1,3 @@\n import os\n \n-LIMIT = 1\n+LIMIT = 2\n"
+
+    assert _enclosing(tmp_path, source, [("shop.cart.total", 8, 17)], patch) is None
+
+
+def test_a_change_in_a_nested_definition_shows_the_innermost(tmp_path):
+    source = "class Cart:\n" + "".join(f"    a{n} = {n}\n" for n in range(2, 20))
+    source += "    def total(self):\n" + "".join(f"        b{n} = {n}\n" for n in range(21, 31))
+    patch = "@@ -25,1 +25,1 @@\n-        b25 = 25\n+        b25 = 0\n"
+
+    section = _enclosing(
+        tmp_path, source, [("shop.cart.Cart", 1, 30), ("shop.cart.Cart.total", 20, 30)], patch
+    )
+
+    assert "--- shop.cart.Cart.total (shop/cart.py:20-30) ---" in section
+    assert "--- shop.cart.Cart (" not in section
+    assert "a2 = 2" not in section
+
+
+def test_a_function_longer_than_the_cap_is_cut_around_the_change(tmp_path):
+    section = _enclosing(
+        tmp_path, _function(200), [("shop.cart.total", 1, 200)], _one_line_change(150)
+    )
+
+    body = section.split("---\n", 1)[1].splitlines()
+    assert body[0] == "… lines 1–109: not shown"
+    assert body[-1] == "… lines 190–200: not shown"
+    assert "… lines 147–153: in the diff below" in body
+    # Every line of the window is either shown or folded into the hunk's marker.
+    shown = [line for line in body if not line.startswith("…")]
+    assert len(shown) + 7 == MAX_ENCLOSING_LINES
+    assert shown[0] == "110:     x110 = 110" and shown[-1] == "189:     x189 = 189"
+
+
+def test_definitions_stop_at_the_total_cap(tmp_path):
+    # Six 80-line functions, each changed once: only five fit in 400 lines.
+    source = "".join(
+        f"def f{i}():\n" + "".join(f"    y = {n}\n" for n in range(79)) for i in range(6)
+    )
+    definitions = [(f"shop.cart.f{i}", i * 80 + 1, i * 80 + 80) for i in range(6)]
+    patch = "".join(
+        f"@@ -{i * 80 + 40},1 +{i * 80 + 40},1 @@\n-    y = 38\n+    y = 0\n" for i in range(6)
+    )
+
+    section = _enclosing(tmp_path, source, definitions, patch)
+
+    assert section.count("--- shop.cart.f") == 5
+    assert "--- shop.cart.f5 " not in section
+    blocks = section.split("\n\n")[1:]
+    assert sum(len(block.splitlines()) - 1 for block in blocks) <= MAX_ENCLOSING_TOTAL_LINES
+
+
+def test_a_definition_the_diff_shows_in_full_adds_no_section(tmp_path):
+    patch = "@@ -0,0 +1,3 @@\n+def total(items):\n+    x2 = 2\n+    x3 = 3\n"
+
+    assert _enclosing(tmp_path, _function(3), [("shop.cart.total", 1, 3)], patch) is None
+
+
+def test_the_enclosing_section_redacts_a_secret(tmp_path):
+    source = _function(20).replace("x5 = 5", "key = 'AKIAIOSFODNN7EXAMPLE'")
+
+    section = _enclosing(tmp_path, source, [("shop.cart.total", 1, 20)], _one_line_change(15))
+
+    assert "AKIAIOSFODNN7EXAMPLE" not in section and "[REDACTED]" in section
+
+
+def test_the_enclosing_section_skips_a_file_that_isnt_utf8(tmp_path):
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "cart.py").write_bytes(b"\xff\xfe" * 40)
+    total = Definition(
+        qualified_name="shop.cart.total", file="shop/cart.py", line_start=1, line_end=40
+    )
+    files = [{"filename": "shop/cart.py", "patch": _one_line_change(15)}]
+
+    section = build_enclosing_section(files, [ChangedDefinition(definition=total)], str(tmp_path))
+
+    assert section is None
+
+
+def test_the_enclosing_section_is_empty_without_a_graph(tmp_path):
+    files = [{"filename": "shop/cart.py", "patch": _one_line_change(15)}]
+
+    assert build_enclosing_section(files, [], str(tmp_path)) is None
