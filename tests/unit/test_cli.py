@@ -5313,7 +5313,7 @@ def test_review_drops_release_notes_rather_than_the_review_when_over_budget(
     prompt = mock_provider.return_value.generate_structured.call_args.args[0]
     assert "bumps the dependencies" not in prompt
     assert "marginal already checked these packages" in prompt
-    assert "left out the bumped dependencies' release notes" in capsys.readouterr().err
+    assert "left out the release notes and what people wrote" in capsys.readouterr().err
 
 
 def test_review_tells_the_model_the_registry_checks_ran_even_with_no_bump(
@@ -5582,6 +5582,40 @@ def test_a_level_can_post_on_a_caller_line_outside_another_levels_diff(
         ("docs/usage.md", 40)
     ]
     assert "left out" not in out.err
+
+
+def test_a_split_review_over_budget_keeps_the_map_when_dropping_the_rest_fits(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    empty = FindingsResponse(findings=[])
+    providers = _providers_by_model(
+        mock_provider, {"claude-opus-5-5": empty, "claude-haiku-5-5": empty}
+    )
+    # Only what people wrote pushes the prompts over the budget.
+    monkeypatch.setattr(
+        "marginal.cli.review.estimate_tokens",
+        lambda prompt: 10**9 if "auditors asked" in prompt else 1,
+    )
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".marginal").mkdir()
+    (tmp_path / ".marginal" / "config.yaml").write_text(
+        LEVELS_CONFIG + "proposals:\n  enabled: true\n"
+    )
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = {
+        **_pull_request(),
+        "number": 42,
+        "body": "Rotate tokens hourly because the auditors asked for it.",
+    }
+    client.list_pull_request_commits.return_value = []
+    client.get_pull_request_files.return_value = ROUTED_FILES
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--format", "json"]) == 0
+
+    prompts = _prompts(providers["claude-opus-5-5"]) + _prompts(providers["claude-haiku-5-5"])
+    assert len(prompts) == 3
+    assert all("reviewed separately" in p and "auditors asked" not in p for p in prompts)
+    assert "left out the release notes and what people wrote to stay" in capsys.readouterr().err
 
 
 def test_every_level_call_sees_what_people_wrote(

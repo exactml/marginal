@@ -1407,16 +1407,22 @@ async def _generate_findings(
     # people wrote (capped in `why_section`); release notes go to the deepest.
     prompts = [build(c, dependencies if c is deepest else "", why) for c in calls]
     estimated_tokens = sum(map(estimate_tokens, prompts))
-    if estimated_tokens > max_prompt_tokens and (dependencies or why or split):
-        # Release notes, what people wrote and the PR map are extra context:
-        # drop them before giving up the review.
-        prompts = [build(c, "", None, pr_map=False) for c in calls]
+    # Release notes, what people wrote and then the PR map are extra context:
+    # drop them before giving up the review. The map goes last, since without
+    # it a level can report a file the PR adds as missing.
+    for pr_map, applies, left_out in [
+        (True, bool(dependencies or why), "release notes and what people wrote"),
+        (False, split, "release notes, what people wrote and the other levels' files"),
+    ]:
+        if estimated_tokens <= max_prompt_tokens:
+            break
+        if not applies:
+            continue
+        prompts = [build(c, "", None, pr_map=pr_map) for c in calls]
         estimated_tokens = sum(map(estimate_tokens, prompts))
         if estimated_tokens <= max_prompt_tokens:
             print(
-                "marginal review: left out the bumped dependencies' release notes, "
-                "what people wrote about the change and the other levels' files "
-                "to stay under review.max_prompt_tokens",
+                f"marginal review: left out the {left_out} to stay under review.max_prompt_tokens",
                 file=sys.stderr,
             )
     if estimated_tokens > max_prompt_tokens:
