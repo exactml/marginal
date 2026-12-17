@@ -61,8 +61,8 @@ from marginal.review.prompt import (
     MAX_REPLY_THREADS,
     REDACTION_NOTE,
     RELEASE_NOTES,
-    REPLIES,
     WHY,
+    PromptOverBudget,
     build_finding_prompt,
     build_graph_context_section,
     build_replies_section,
@@ -5323,7 +5323,7 @@ def test_review_drops_release_notes_rather_than_the_review_when_over_budget(
     assert "left out the release notes to stay" in capsys.readouterr().err
 
 
-def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, replies=True):
+def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True):
     """One level's review with release notes, what people wrote, a maintainer
     reply and a caller, each estimated at 1,000 tokens and the rest at none."""
     (tmp_path / "shop").mkdir()
@@ -5353,12 +5353,12 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, replies=T
             [],
             [changed],
             str(tmp_path),
-            [thread] if replies else [],
+            [thread],
             max_prompt_tokens=max_prompt_tokens,
             knowledge=True,
             dependencies="Release notes for requests 2.32.0: verify=False fix",
             dependency_note="marginal already checked these packages",
-            why="What people wrote: the auditors asked for it.",
+            why="What people wrote: the auditors asked for it." if why else None,
         )
     )
     return left_out, provider.generate_structured.call_args.args[0]
@@ -5370,8 +5370,8 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, replies=T
         (4000, []),
         (3000, [RELEASE_NOTES]),
         (2000, [RELEASE_NOTES, WHY]),
-        (1000, [RELEASE_NOTES, WHY, REPLIES]),
-        (0, [RELEASE_NOTES, WHY, REPLIES, CALLERS]),
+        # Everything droppable is gone; the reply stays.
+        (1000, [RELEASE_NOTES, WHY, CALLERS]),
     ],
 )
 def test_an_over_budget_review_drops_the_lowest_priority_context_first(
@@ -5383,14 +5383,21 @@ def test_an_over_budget_review_drops_the_lowest_priority_context_first(
     assert left_out == expected
     assert ("Release notes for" in prompt) is (RELEASE_NOTES not in expected)
     assert ("is called from" in prompt) is (CALLERS not in expected)
+    assert "Maintainer reply" in prompt
     assert "marginal already checked these packages" in prompt
     assert "--- shop/cart.py ---" in prompt
 
 
 def test_an_over_budget_review_counts_only_the_context_it_had(tmp_path, monkeypatch):
-    left_out, _ = _review_with_all_context(tmp_path, monkeypatch, 0, replies=False)
+    left_out, _ = _review_with_all_context(tmp_path, monkeypatch, 1000, why=False)
 
-    assert left_out == [RELEASE_NOTES, WHY, CALLERS]
+    assert left_out == [RELEASE_NOTES, CALLERS]
+
+
+def test_an_over_budget_review_never_drops_the_maintainer_replies(tmp_path, monkeypatch):
+    # Only the reply is left, and it alone is over the budget.
+    with pytest.raises(PromptOverBudget):
+        _review_with_all_context(tmp_path, monkeypatch, 999)
 
 
 def test_review_tells_the_model_the_registry_checks_ran_even_with_no_bump(
