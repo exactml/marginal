@@ -10,6 +10,7 @@ import math
 from collections import defaultdict
 from collections.abc import Iterator
 from importlib import resources
+from itertools import groupby
 from pathlib import Path, PurePosixPath
 
 from marginal.context.knowledge import AcceptedClaim
@@ -324,8 +325,8 @@ def build_enclosing_section(
     module-level changes, or definitions the diff already shows in full.
 
     Lines the diff shows are folded into one marker line each. A definition
-    over `MAX_ENCLOSING_LINES` is cut to a window around its changed lines,
-    and one that would take the section past `MAX_ENCLOSING_TOTAL_LINES`
+    over `MAX_ENCLOSING_LINES` is cut to the lines nearest its changes, and
+    one that would take the section past `MAX_ENCLOSING_TOTAL_LINES`
     lines is left out.
     """
     definitions_by_file: dict[str, list[Definition]] = defaultdict(list)
@@ -350,7 +351,9 @@ def build_enclosing_section(
         if not changed_lines:
             continue
         try:
-            lines = Path(repo_root, name).read_text().splitlines()
+            # Not `splitlines()`: it also splits on form feeds and the like,
+            # which git and the graph don't count, so the numbers would drift.
+            lines = Path(repo_root, name).read_text().split("\n")
         except (OSError, UnicodeDecodeError):
             continue
         hunks = _hunk_ranges(patch)
@@ -365,10 +368,19 @@ def build_enclosing_section(
             )
     if not blocks:
         return None
-    return redact_secrets(
+    source = "\n\n".join(blocks)
+    redacted = redact_secrets(source)
+    # The diff's own redaction note only covers the diff.
+    note = (
+        " Values that looked like secrets were replaced with `[REDACTED]` by marginal: "
+        "don't flag the placeholder."
+        if redacted != source
+        else ""
+    )
+    return (
         "Full definitions around the changes in this diff, from the pull request's head. "
-        "Read each change in the diff below together with the code around it here:\n\n"
-        + "\n\n".join(blocks)
+        f"Read each change in the diff below together with the code around it here.{note}"
+        "\n\n" + redacted
     )
 
 
@@ -379,28 +391,26 @@ def _enclosing_lines(
     lines: list[str],
 ) -> list[str] | None:
     """`definition`'s numbered source lines, each run the `hunks` show folded
-    into one marker, cut to `MAX_ENCLOSING_LINES` around its `changed` lines.
-    `None` if none of it is outside the diff."""
-    first, last = definition.line_start, min(definition.line_end, len(lines))
-    start, end = first, last
-    if end - start + 1 > MAX_ENCLOSING_LINES:
-        middle = (min(changed) + max(changed)) // 2
-        start = max(first, min(middle - MAX_ENCLOSING_LINES // 2, last - MAX_ENCLOSING_LINES + 1))
-        end = start + MAX_ENCLOSING_LINES - 1
-    shown = [f"… lines {first}–{start - 1}: not shown"] if start > first else []
+    into one marker, cut to the `MAX_ENCLOSING_LINES` lines nearest its
+    `changed` lines. `None` if none of it is outside the diff."""
+    span = range(definition.line_start, min(definition.line_end, len(lines)) + 1)
+    # Nearest first, so hunks far apart each keep the code around them.
+    kept = set(sorted(span, key=lambda n: min(abs(n - c) for c in changed))[:MAX_ENCLOSING_LINES])
+
+    def kind(n: int) -> str:
+        if n not in kept:
+            return "not shown"
+        return "in the diff below" if any(a <= n <= b for a, b in hunks) else ""
+
+    shown: list[str] = []
     source = False
-    n = start
-    while n <= end:
-        hunk = next(((a, b) for a, b in hunks if a <= n <= b), None)
-        if hunk is None:
-            shown.append(f"{n}: {lines[n - 1]}")
-            source = True
-            n += 1
+    for what, run in groupby(span, key=kind):
+        numbers = list(run)
+        if what:
+            shown.append(f"… lines {numbers[0]}–{numbers[-1]}: {what}")
         else:
-            shown.append(f"… lines {n}–{min(hunk[1], end)}: in the diff below")
-            n = hunk[1] + 1
-    if end < last:
-        shown.append(f"… lines {end + 1}–{last}: not shown")
+            shown += [f"{n}: {lines[n - 1]}" for n in numbers]
+            source = True
     return shown if source else None
 
 

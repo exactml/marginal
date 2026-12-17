@@ -339,6 +339,19 @@ def test_a_function_longer_than_the_cap_is_cut_around_the_change(tmp_path):
     assert shown[0] == "110:     x110 = 110" and shown[-1] == "189:     x189 = 189"
 
 
+def test_a_long_function_changed_far_apart_keeps_the_code_around_each_change(tmp_path):
+    patch = _one_line_change(10) + _one_line_change(190)
+
+    section = _enclosing(tmp_path, _function(200), [("shop.cart.total", 1, 200)], patch)
+
+    body = section.split("---\n", 1)[1].splitlines()
+    assert body[:3] == ["1: def total(items):", "2:     x2 = 2", "3:     x3 = 3"]
+    assert "… lines 7–13: in the diff below" in body
+    assert "… lines 187–193: in the diff below" in body
+    assert body[-1] == "200:     x200 = 200"
+    assert any(line.endswith(": not shown") for line in body)
+
+
 def test_definitions_stop_at_the_total_cap(tmp_path):
     # Six 80-line functions, each changed once: only five fit in 400 lines.
     source = "".join(
@@ -369,6 +382,18 @@ def test_the_enclosing_section_redacts_a_secret(tmp_path):
     section = _enclosing(tmp_path, source, [("shop.cart.total", 1, 20)], _one_line_change(15))
 
     assert "AKIAIOSFODNN7EXAMPLE" not in section and "[REDACTED]" in section
+    # The diff has no secret, so its redaction note won't say this.
+    assert "replaced with `[REDACTED]` by marginal" in section
+    clean = _enclosing(tmp_path, _function(20), [("shop.cart.total", 1, 20)], _one_line_change(15))
+    assert "[REDACTED]" not in clean
+
+
+def test_the_enclosing_section_numbers_lines_as_git_does_past_a_form_feed(tmp_path):
+    source = _function(20).replace("x5 = 5", "x5 = '\f'")
+
+    section = _enclosing(tmp_path, source, [("shop.cart.total", 1, 20)], _one_line_change(15))
+
+    assert "\n6:     x6 = 6\n" in section and "\n20:     x20 = 20" in section
 
 
 def test_the_enclosing_section_skips_a_file_that_isnt_utf8(tmp_path):
