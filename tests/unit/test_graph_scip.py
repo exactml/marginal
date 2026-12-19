@@ -915,3 +915,12 @@ def test_every_module_on_an_import_line_is_checked():
     continued = _Occurrence(1, "local 0")
     text = ["from shop.order \\", "    import calc_total"]
     assert _imports_own_unresolved(text, [continued], {0, 1}, own)
+
+
+def test_an_import_alias_in_a_resolved_index_isnt_unresolved():
+    from marginal.graph.indexes.scip import _imports_own_unresolved
+
+    alias = _Occurrence(0, "local 0")
+    alias.range = [0, 21, 23]  # `so`, which scip-python names `local` even when resolved
+
+    assert not _imports_own_unresolved(["import shop.order as so"], [alias], {0}, {"shop.order"})

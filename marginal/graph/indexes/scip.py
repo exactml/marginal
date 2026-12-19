@@ -127,6 +127,7 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
 
 _PYTHON_FROM = re.compile(r"\s*from\s+([\w.]+)")
 _PYTHON_IMPORT = re.compile(r"\s*import\s+(.+)")
+_AS_BEFORE = re.compile(r"\bas\s+$")
 
 
 def _own_modules(tracked: set[str]) -> set[str]:
@@ -181,6 +182,8 @@ def _imports_own_unresolved(
     return any(
         occurrence.symbol.startswith("local ")
         and modules_by_line.get(occurrence.range[0], set()) & own
+        # scip-python names an alias (`import shop.order as so`) `local` even when resolved.
+        and not _AS_BEFORE.search(text[occurrence.range[0]][: occurrence.range[1]])
         for occurrence in occurrences
     )
 
