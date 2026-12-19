@@ -810,3 +810,122 @@ def test_a_git_failure_on_the_compare_path_is_uncompared(tmp_path, monkeypatch, 
     detector = ChangeDetector(tmp_path, lambda b, h: [])
 
     assert detector.since(Path("index.scip.commit")).status == "uncompared"
+
+
+def _src_layout_repo(tmp_path, installed):
+    """`src/shop/order.py` and a test importing it, indexed the way
+    scip-python does with the project installed or not: uninstalled, the
+    imported name is a `local` symbol and the call in the test is lost."""
+    from marginal.graph.indexes import scip_pb2
+
+    files = {
+        "src/shop/__init__.py": "",
+        "src/shop/order.py": "def calc_total(order):\n    return 0\n",
+        "tests/test_order.py": (
+            "from shop.order import calc_total\n\n\n"
+            "def test_total():\n    assert calc_total(1) == 0\n"
+        ),
+        "tests/test_io.py": "from pandas import read_csv\n\n\ndef test_io():\n    read_csv('a')\n",
+    }
+    for path, text in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    calc = "scip-python python shop 0 `shop.order`/calc_total()."
+    imported = calc if installed else "local 0"
+    index = scip_pb2.Index()
+    order = index.documents.add(relative_path="src/shop/order.py")
+    order.occurrences.add(range=[0, 4, 14], symbol=calc, symbol_roles=1)
+    test = index.documents.add(relative_path="tests/test_order.py")
+    module = "scip-python python shop 0 `shop.order`/__init__:"
+    test.occurrences.add(range=[0, 5, 15], symbol=module)
+    test.occurrences.add(range=[0, 23, 33], symbol=imported)
+    test.occurrences.add(range=[4, 11, 21], symbol=imported)
+    io = index.documents.add(relative_path="tests/test_io.py")
+    io.occurrences.add(range=[0, 5, 11], symbol="scip-python python shop 0 `pandas`/__init__:")
+    io.occurrences.add(range=[0, 19, 27], symbol="local 0")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    subprocess.run([*git, "commit", "-qm", "c"], cwd=tmp_path, check=True)
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True, check=True
+    ).stdout
+    (tmp_path / "index.scip.commit").write_text(commit)
+
+
+def test_an_unresolved_import_of_the_repos_own_code_takes_the_built_in_graph(tmp_path, capsys):
+    _src_layout_repo(tmp_path, installed=False)
+
+    graph, files = read_scip_index(tmp_path / "index.scip", tmp_path)
+    assert graph.unresolved_files == ["tests/test_order.py"]
+    assert "tests/test_order.py" not in files
+    # Only a third-party import (`pandas`) is unresolved: the index stays.
+    assert "tests/test_io.py" in files
+
+    graph = build_graph(tmp_path, "index.scip")
+
+    # The call the index lost comes back from source, under the index's definition.
+    assert _sites(graph, "shop.order/calc_total") == [("tests/test_order.py", 5)]
+    err = capsys.readouterr().err
+    assert "1 file(s) import this repo's own code that index.scip couldn't resolve" in err
+    assert "changed since" not in err
+
+
+def test_an_index_built_after_installing_is_used_as_is(tmp_path, capsys):
+    _src_layout_repo(tmp_path, installed=True)
+
+    graph, files = read_scip_index(tmp_path / "index.scip", tmp_path)
+
+    assert graph.unresolved_files == []
+    assert "tests/test_order.py" in files
+    assert _sites(build_graph(tmp_path, "index.scip"), "shop.order/calc_total") == [
+        ("tests/test_order.py", 5)
+    ]
+    assert "couldn't resolve" not in capsys.readouterr().err
+
+
+def test_own_modules_are_read_from_where_python_imports_them():
+    from marginal.graph.indexes.scip import _own_modules
+
+    own = _own_modules(
+        {
+            "pyproject.toml",
+            "src/shop/__init__.py",
+            "src/shop/order.py",
+            "packages/plugin/pyproject.toml",
+            "packages/plugin/src/ns/b.py",
+            "dags/databricks.py",
+            "alembic/env.py",
+            "marginal/__init__.py",
+            "marginal/cli.py",
+        }
+    )
+
+    assert {"shop", "shop.order", "ns", "ns.b"} <= own
+    assert "order" not in own  # inside the `shop` package
+    assert "databricks" not in own  # a third-party name, not a top-level module here
+    assert "alembic" not in own  # migrations folder, not a package: `from alembic import op`
+    assert {"marginal", "marginal.cli"} <= own  # a flat-layout package
+
+
+def test_every_module_on_an_import_line_is_checked():
+    from marginal.graph.indexes.scip import _imports_own_unresolved
+
+    reference = _Occurrence(0, "local 0")
+    own = {"shop", "shop.order"}
+
+    assert _imports_own_unresolved(["import os, shop.order as so"], [reference], {0}, own)
+    assert not _imports_own_unresolved(["import os, json"], [reference], {0}, own)
+    continued = _Occurrence(1, "local 0")
+    text = ["from shop.order \\", "    import calc_total"]
+    assert _imports_own_unresolved(text, [continued], {0, 1}, own)
+
+
+def test_an_import_alias_in_a_resolved_index_isnt_unresolved():
+    from marginal.graph.indexes.scip import _imports_own_unresolved
+
+    alias = _Occurrence(0, "local 0")
+    alias.range = [0, 21, 23]  # `so`, which scip-python names `local` even when resolved
+
+    assert not _imports_own_unresolved(["import shop.order as so"], [alias], {0}, {"shop.order"})

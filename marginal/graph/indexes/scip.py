@@ -6,7 +6,7 @@ import functools
 import re
 import subprocess
 from collections import defaultdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
@@ -24,7 +24,9 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
 
     A file where a definition's name isn't at its recorded place in the
     source (the file changed after the index was built) is left out of
-    those files; its definitions and references stay in the graph.
+    those files; its definitions and references stay in the graph. So is a
+    Python file importing the repo's own code the indexer couldn't resolve
+    (the project wasn't installed first), listed in `unresolved_files`.
 
     `index` is a SCIP index built by the user's own workflow (marginal never
     runs an indexer). Its document paths are relative to its project root:
@@ -91,12 +93,18 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
                 definitions[symbol] = _definition(name, document.relative_path, occurrence)
 
     moved: set[str] = set()
+    unresolved: set[str] = set()
+    own = _own_modules(tracked)
     callers: dict[str, list[CallSite]] = defaultdict(list)
     for document in documents:
         text = _source_lines(repo_root / document.relative_path)
         if _moved(text, document.occurrences, definitions):
             moved.add(document.relative_path)
         import_lines = _import_lines(text, document.occurrences)
+        if document.relative_path.endswith(".py") and _imports_own_unresolved(
+            text, document.occurrences, import_lines, own
+        ):
+            unresolved.add(document.relative_path)
         for occurrence in document.occurrences:
             line = occurrence.range[0]
             if (
@@ -110,8 +118,80 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
                 )
 
     by_name = {d.qualified_name: d for d in definitions.values()}
-    files = {d.relative_path for d in documents} - moved
-    return SymbolGraph(definitions=by_name, callers=dict(callers)), files
+    files = {d.relative_path for d in documents} - moved - unresolved
+    graph = SymbolGraph(
+        definitions=by_name, callers=dict(callers), unresolved_files=sorted(unresolved - moved)
+    )
+    return graph, files
+
+
+_PYTHON_FROM = re.compile(r"\s*from\s+([\w.]+)")
+_PYTHON_IMPORT = re.compile(r"\s*import\s+(.+)")
+_AS_BEFORE = re.compile(r"\bas\s+$")
+
+
+def _own_modules(tracked: set[str]) -> set[str]:
+    """The dotted names the repo's own Python code imports as, read from
+    where Python imports it: the repo root, each folder holding a
+    `pyproject.toml`, `setup.py` or `setup.cfg`, and that folder's `src/`.
+    `shop` and `shop.order` for `src/shop/order.py` next to a
+    `pyproject.toml`; a module deeper in a folder (`dags/databricks.py`)
+    isn't importable as `databricks`, so a third-party `databricks` stays
+    third-party. Outside `src/`, a folder counts only as a package (with
+    an `__init__.py`): `alembic/` holding migrations isn't the `alembic`
+    library."""
+    projects = {
+        str(PurePosixPath(path).parent)
+        for path in tracked
+        if PurePosixPath(path).name in ("pyproject.toml", "setup.py", "setup.cfg")
+    }
+    roots = {""} | {"" if p == "." else p + "/" for p in projects}
+    roots |= {root + "src/" for root in roots}
+    names: set[str] = set()
+    for path in tracked:
+        if not path.endswith(".py"):
+            continue
+        for root in roots:
+            if not path.startswith(root):
+                continue
+            parts = path[len(root) : -3].split("/")
+            # Outside `src/`, a folder is code only as a package: not `alembic/` beside `alembic`.
+            if len(parts) > 1 and not root.endswith("src/"):
+                if root + parts[0] + "/__init__.py" not in tracked:
+                    continue
+            if parts[-1] == "__init__":
+                parts.pop()
+            names.update(".".join(parts[:j]) for j in range(1, len(parts) + 1))
+    return names
+
+
+def _imports_own_unresolved(
+    text: list[str], occurrences, import_lines: set[int], own: set[str]
+) -> bool:
+    """Whether an import of the repo's own code (a module in `own`) left a
+    name unresolved: scip-python names it a `local` symbol when the project
+    wasn't installed before indexing (`from shop.order import calc_total`
+    in a `src/` layout). A relative import resolves without installing."""
+    modules_by_line: dict[int, set[str]] = {}
+    modules: set[str] = set()
+    for line in sorted(import_lines):
+        # A line that doesn't open a statement continues the one above.
+        continued = line > 0 and text[line - 1].rstrip().endswith("\\")
+        if continued:
+            pass  # `from shop.order \` then `    import calc_total`: still `shop.order`
+        elif found := _PYTHON_FROM.match(text[line]):
+            modules = {found.group(1)}
+        elif found := _PYTHON_IMPORT.match(text[line]):
+            # `import os, shop.order as so`: every module on the line.
+            modules = {part.split()[0] for part in found.group(1).split(",") if part.strip()}
+        modules_by_line[line] = modules
+    return any(
+        occurrence.symbol.startswith("local ")
+        and modules_by_line.get(occurrence.range[0], set()) & own
+        # scip-python names an alias (`import shop.order as so`) `local` even when resolved.
+        and not _AS_BEFORE.search(text[occurrence.range[0]][: occurrence.range[1]])
+        for occurrence in occurrences
+    )
 
 
 def _tracked_files(repo_root: Path) -> set[str]:

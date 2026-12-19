@@ -42,3 +42,5 @@ class SymbolGraph(BaseModel):
     callers: dict[str, list[CallSite]] = Field(default_factory=dict)
     # Files that couldn't be parsed, and so add no definitions or calls.
     unparsed_files: list[str] = Field(default_factory=list)
+    # Files that import the repo's own code the index couldn't resolve.
+    unresolved_files: list[str] = Field(default_factory=list)

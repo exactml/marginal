@@ -49,7 +49,15 @@ class SymbolReconciler:
         # keeps its index data even when stale: it's all there is for it.
         unread = {f for f in in_index if not self._reads(f) and (self._root / f).is_file()}
         indexed = (files - changed) | unread
-        stale = {d.file for d in index.definitions.values()} - indexed
+        unresolved = set(index.unresolved_files) - changed
+        if unresolved:
+            print(
+                f"marginal review: note: {len(unresolved)} file(s) import this repo's own code "
+                f"that {self._index_name} couldn't resolve (install the project before "
+                "indexing); their callers come from the built-in code graph",
+                file=sys.stderr,
+            )
+        stale = {d.file for d in index.definitions.values()} - indexed - unresolved
         if stale:
             print(
                 f"marginal review: note: {len(stale)} file(s) changed since "
