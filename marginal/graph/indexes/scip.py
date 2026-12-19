@@ -125,7 +125,8 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
     return graph, files
 
 
-_PYTHON_IMPORT = re.compile(r"\s*(?:from|import)\s+([\w.]+)")
+_PYTHON_FROM = re.compile(r"\s*from\s+([\w.]+)")
+_PYTHON_IMPORT = re.compile(r"\s*import\s+(.+)")
 
 
 def _own_modules(tracked: set[str]) -> set[str]:
@@ -154,16 +155,19 @@ def _imports_own_unresolved(
     name unresolved: scip-python names it a `local` symbol when the project
     wasn't installed before indexing (`from shop.order import calc_total`
     in a `src/` layout). A relative import resolves without installing."""
-    module_by_line: dict[int, str] = {}
-    module = ""
+    modules_by_line: dict[int, set[str]] = {}
+    modules: set[str] = set()
     for line in sorted(import_lines):
         # A line that doesn't open a statement continues the one above.
-        if found := _PYTHON_IMPORT.match(text[line]):
-            module = found.group(1)
-        module_by_line[line] = module
+        if found := _PYTHON_FROM.match(text[line]):
+            modules = {found.group(1)}
+        elif found := _PYTHON_IMPORT.match(text[line]):
+            # `import os, shop.order as so`: every module on the line.
+            modules = {part.split()[0] for part in found.group(1).split(",") if part.strip()}
+        modules_by_line[line] = modules
     return any(
         occurrence.symbol.startswith("local ")
-        and module_by_line.get(occurrence.range[0], "") in own
+        and modules_by_line.get(occurrence.range[0], set()) & own
         for occurrence in occurrences
     )
 

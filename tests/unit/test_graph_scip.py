@@ -892,3 +892,13 @@ def test_own_modules_read_from_folders_that_arent_packages():
 
     assert {"shop", "shop.order", "src.shop.order", "ns", "ns.b"} <= own
     assert "order" not in own  # inside the `shop` package, not importable alone
+
+
+def test_every_module_on_an_import_line_is_checked():
+    from marginal.graph.indexes.scip import _imports_own_unresolved
+
+    reference = _Occurrence(0, "local 0")
+    own = {"shop", "shop.order"}
+
+    assert _imports_own_unresolved(["import os, shop.order as so"], [reference], {0}, own)
+    assert not _imports_own_unresolved(["import os, json"], [reference], {0}, own)
