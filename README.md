@@ -97,7 +97,7 @@ Each merged PR proposes what it decided; the team accepts it the way it accepts 
 
 ## Review quality
 
-Every release is scored on a fixed set of real changes from public repos (merged PRs, and one pushed merge): changes that introduced a bug someone later fixed, and clean PRs with nothing to flag. **32 cases from 14 repos** (mlflow, Django, scikit-learn, celery, aiohttp, Starlette, click, pytest, setuptools, pip, Airflow, Zulip, hypothesis/bouncer, microsoft/Biodiversity): 26 bugs, 6 of them reversals of an earlier accepted rule or decision, and 6 clean PRs. Each answer key is checked against the upstream fix, and every finding outside a key is checked against the code and labeled as a real extra issue or as noise. [PR-Agent](https://github.com/qodo-ai/pr-agent) runs on the same cases, model and key, for comparison.
+Every major release is scored on a fixed set of real changes from public repos (merged PRs, and one pushed merge): changes that introduced a bug someone later fixed, and clean PRs with nothing to flag. **32 cases from 14 repos** (mlflow, Django, scikit-learn, celery, aiohttp, Starlette, click, pytest, setuptools, pip, Airflow, Zulip, hypothesis/bouncer, microsoft/Biodiversity): 26 bugs, 6 of them reversals of an earlier accepted rule or decision, and 6 clean PRs. Each answer key is checked against the upstream fix, and every finding outside a key is checked against the code and labeled as a real extra issue or as noise. [PR-Agent](https://github.com/qodo-ai/pr-agent) runs on the same cases, model and key, for comparison.
 
 | Metric | What it measures | marginal · Claude Opus 5.5 | PR-Agent · Claude Opus 5.5 |
 |---|---|--:|--:|

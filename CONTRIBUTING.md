@@ -45,8 +45,8 @@ reviews every case once (`make review-quality RUNS=3` for more), and
 `score.py` compares each attempt with its own line in `baseline.json`. It
 needs each attempt's provider key (and
 `GITHUB_TOKEN` for the GitHub API), and it **costs money**. You don't need to
-run it for a normal PR: it runs on every release PR, one GitHub Actions job
-per attempt. To benchmark another model, add an attempt to `cases.yml`; to run
+run it for a normal PR: it runs on major release PRs (`release/vX.0.0`) only,
+one GitHub Actions job per attempt. To benchmark another model, add an attempt to `cases.yml`; to run
 one locally, `python tests/integration/review_quality/run.py --attempt
 marginal/anthropic/claude-opus-5-5`. The PR-Agent attempt runs PR-Agent in its
 plain-diff mode, which never contacts GitHub, from its own Python 3.12+
