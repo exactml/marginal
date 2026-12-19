@@ -1,0 +1,12 @@
+repo: marginal
+kind: decision
+statement: When a built-in-graph call into an indexed file can't be linked to an index
+  definition by start line, it is linked by name in that same file, but only when
+  exactly one name matches.
+why: the SCIP index starts a decorated definition at its decorator, the built-in graph
+  at its `def`, so calls from files taken from the built-in graph into `@staticmethod`
+  / `@classmethod` / `@property` methods were dropped
+about: marginal/graph/reconcile.py
+source: marginal/graph/reconcile.py:113
+pr: 433
+author: exactml
