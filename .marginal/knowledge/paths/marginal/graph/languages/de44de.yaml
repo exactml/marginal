@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: A function parameter or local variable that shadows a module-level import
+  isn't tracked, so such a call may still resolve through the import.
+why: Handling it properly means tracking every function's local names, which is a
+  bigger change than this Low warrants.
+about: marginal/graph/languages/python.py
+source: marginal/graph/languages/python.py:252
+pr: 414
+author: exactml

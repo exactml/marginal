@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: Each graph layer class lives in its own top-level module under marginal/graph/
+  (ScipIndexReader in graph/index.py), and indexes/scip.py holds only the SCIP format
+  reader.
+why: '`indexes/scip.py` goes back to holding only the SCIP format reader (`read_scip_index`
+  and its helpers), the same way `languages/` holds the parsers behind `source.py`.'
+about: marginal/graph/index.py
+source: marginal/graph/index.py:15
+pr: 419
+author: exactml

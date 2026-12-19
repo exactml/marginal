@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: The PR map only describes the other levels' files and gives no instruction
+  about what not to report.
+why: It states what exists, so real missing-file bugs still get flagged.
+about: marginal/review/prompt.py
+source: marginal/review/prompt.py:268
+pr: 420
+author: exactml

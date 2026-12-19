@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: When the index's commit isn't in the clone and the compare API fails or
+  is absent, every file a source builder reads is taken from source, as for an index
+  past the compare limit.
+why: a commit file whose commit isn't in the clone shows the index was built from
+  another commit, we just can't tell which files changed
+about: marginal/graph/reconcile.py
+source: marginal/graph/reconcile.py:36
+pr: 422
+author: exactml
