@@ -11,7 +11,16 @@ from collections.abc import Sequence
 
 from marginal.graph.diff import _hunk_ranges
 from marginal.review.dedup import by_marker, cites_marker, fingerprint_marker, fingerprint_of
-from marginal.review.prompt import PromptOverBudget
+from marginal.review.prompt import (
+    CALLEES,
+    CALLERS,
+    ENCLOSING,
+    PR_MAP,
+    RELEASE_NOTES,
+    WHY,
+    ContextUsed,
+    PromptOverBudget,
+)
 from marginal.review.redact import redact_secrets
 from marginal.review.schema import Finding, Severity
 
@@ -204,6 +213,40 @@ def findings_table(
             where = f"[`{place}`]({link})" if link else f"`{place}`"
         rows.append(f"| {badge} | {finding_title(f)} | {where} |")
     return rows
+
+
+_DROPPED_LABELS = {
+    RELEASE_NOTES: "release notes",
+    WHY: "what people wrote",
+    CALLEES: "callees",
+    CALLERS: "callers",
+    ENCLOSING: "enclosing functions",
+    PR_MAP: "other levels' files",
+}
+
+
+def _plural(count: int, singular: str) -> str:
+    return f"{count} {singular if count == 1 else singular + 's'}"
+
+
+def context_lines(used: ContextUsed | None) -> list[str]:
+    """One summary line listing the extra context the review used, and any
+    section `review.max_prompt_tokens` dropped. `[]` when there was none."""
+    if used is None:
+        return []
+    parts = []
+    if used.callers:
+        parts.append(_plural(used.callers, "caller"))
+    if used.callees:
+        parts.append(_plural(used.callees, "callee"))
+    if used.enclosing:
+        parts.append(_plural(used.enclosing, "enclosing function"))
+    if used.accepted:
+        parts.append(_plural(used.accepted, "accepted rule"))
+    parts += [f"{_DROPPED_LABELS.get(item, item)} dropped (budget)" for item in used.dropped]
+    if not parts:
+        return []
+    return ["", f"Context: {' · '.join(parts)}"]
 
 
 def read_sentence(reviewed: int, total: int) -> list[str]:
