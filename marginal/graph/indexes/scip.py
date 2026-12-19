@@ -174,6 +174,8 @@ def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> 
             continue
         if occurrence.symbol_roles & _DEFINITION_ROLE:
             return True
+        if occurrence.symbol.endswith("#") and any(_DUNDER.fullmatch(at) for at in found):
+            continue  # scip-python points `self.__doc__` at the class itself
         if occurrence.symbol not in aliases:
             aliases[occurrence.symbol] = _aliases(text, occurrences, occurrence.symbol, short)
         if not aliases[occurrence.symbol] & set(found):
@@ -181,6 +183,7 @@ def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> 
     return False
 
 
+_DUNDER = re.compile(r"__\w+__")
 _IMPORT_LINE = re.compile(r"\bimport\b|\brequire\(")
 _WORD = re.compile(r"[\w$]+")
 
