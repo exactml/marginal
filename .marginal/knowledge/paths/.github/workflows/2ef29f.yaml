@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: The review-quality benchmark runs only for major releases (release/vX.0.0);
+  any other ref is refused before anything runs.
+why: 'The review-quality benchmark calls the model once per case and per attempt,
+  and that cost grows with #377 and #193. It now runs only for major releases.'
+about: .github/workflows/review-quality.yml
+source: .github/workflows/review-quality.yml:33
+pr: 434
+author: exactml
