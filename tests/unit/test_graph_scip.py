@@ -652,6 +652,10 @@ def test_a_dunder_read_off_the_class_is_not_moved():
     text = ["class Order:", "    def describe(self):", "        return self.__doc__"]
 
     assert not _moved(text, [definition, reference], {symbol: None})
+    # A function's reference landing on a dunder is still an edit since indexing.
+    function = "scip-python python shop 0 `shop.order`/describe()."
+    reference.symbol = function
+    assert _moved(text, [reference], {function: None})
 
 
 def test_a_src_layout_definition_is_linked_by_name(tmp_path):

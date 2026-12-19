@@ -174,7 +174,7 @@ def _moved(text: list[str], occurrences, definitions: dict[str, Definition]) -> 
             continue
         if occurrence.symbol_roles & _DEFINITION_ROLE:
             return True
-        if any(_DUNDER.fullmatch(at) for at in found):
+        if occurrence.symbol.endswith("#") and any(_DUNDER.fullmatch(at) for at in found):
             continue  # scip-python points `self.__doc__` at the class itself
         if occurrence.symbol not in aliases:
             aliases[occurrence.symbol] = _aliases(text, occurrences, occurrence.symbol, short)
