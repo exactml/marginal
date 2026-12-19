@@ -1,0 +1,12 @@
+repo: marginal
+kind: decision
+statement: 'Own-module names come only from Python''s import roots: the repo root,
+  each folder with a project file, and that folder''s src/. They don''t come from
+  every path suffix.'
+why: 'A module deep in a folder without __init__.py (dags/databricks.py) no
+
+  longer makes a third-party name of the same name count as own code.'
+about: marginal/graph/indexes/scip.py
+source: marginal/graph/indexes/scip.py:145
+pr: 430
+author: exactml
