@@ -137,7 +137,9 @@ def _own_modules(tracked: set[str]) -> set[str]:
     `shop` and `shop.order` for `src/shop/order.py` next to a
     `pyproject.toml`; a module deeper in a folder (`dags/databricks.py`)
     isn't importable as `databricks`, so a third-party `databricks` stays
-    third-party."""
+    third-party. Outside `src/`, a folder counts only as a package (with
+    an `__init__.py`): `alembic/` holding migrations isn't the `alembic`
+    library."""
     projects = {
         str(PurePosixPath(path).parent)
         for path in tracked
@@ -153,6 +155,10 @@ def _own_modules(tracked: set[str]) -> set[str]:
             if not path.startswith(root):
                 continue
             parts = path[len(root) : -3].split("/")
+            # Outside `src/`, a folder is code only as a package: not `alembic/` beside `alembic`.
+            if len(parts) > 1 and not root.endswith("src/"):
+                if root + parts[0] + "/__init__.py" not in tracked:
+                    continue
             if parts[-1] == "__init__":
                 parts.pop()
             names.update(".".join(parts[:j]) for j in range(1, len(parts) + 1))

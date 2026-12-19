@@ -896,12 +896,17 @@ def test_own_modules_are_read_from_where_python_imports_them():
             "packages/plugin/pyproject.toml",
             "packages/plugin/src/ns/b.py",
             "dags/databricks.py",
+            "alembic/env.py",
+            "marginal/__init__.py",
+            "marginal/cli.py",
         }
     )
 
-    assert {"shop", "shop.order", "src.shop.order", "ns", "ns.b", "dags.databricks"} <= own
+    assert {"shop", "shop.order", "ns", "ns.b"} <= own
     assert "order" not in own  # inside the `shop` package
     assert "databricks" not in own  # a third-party name, not a top-level module here
+    assert "alembic" not in own  # migrations folder, not a package: `from alembic import op`
+    assert {"marginal", "marginal.cli"} <= own  # a flat-layout package
 
 
 def test_every_module_on_an_import_line_is_checked():
