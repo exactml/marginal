@@ -27,6 +27,7 @@ from marginal.config.loader import parse_config
 from marginal.config.schema import ModelSpec, ReviewConfig
 from marginal.context import dependencies as deps
 from marginal.context import graph_and_context
+from marginal.context.knowledge import AcceptedClaim
 from marginal.github.client import GitHubClient
 from marginal.github.errors import (
     GitHubAPIError,
@@ -56,6 +57,7 @@ from marginal.review.output import build_json_result
 from marginal.review.prompt import (
     CALLEES,
     CALLERS,
+    DROPPABLE_CONTEXT,
     ENCLOSING,
     FINDING_PROMPT_INSTRUCTIONS,
     KNOWLEDGE_INSTRUCTIONS,
@@ -65,6 +67,7 @@ from marginal.review.prompt import (
     REDACTION_NOTE,
     RELEASE_NOTES,
     WHY,
+    ContextUsed,
     PromptOverBudget,
     build_finding_prompt,
     build_graph_context_section,
@@ -74,6 +77,7 @@ from marginal.review.prompt import (
 )
 from marginal.review.redact import redact_patches, redacted_filenames
 from marginal.review.render import (
+    _DROPPED_LABELS,
     DISPUTE_HINT,
     NO_DIFF_REASON,
     NO_REVIEWER_HEADING,
@@ -83,6 +87,7 @@ from marginal.review.render import (
     alert,
     build_inline_comments,
     calls_marker,
+    context_lines,
     finding_badge,
     findings_table,
     footer_lines,
@@ -3959,7 +3964,14 @@ def test_the_summary_puts_findings_first_then_notes_then_what_was_read():
         42,
         _pull_request(),
         [inline, elsewhere],
-        _Summary(heading=None, fail_on=None, notes=note, coverage=coverage, read=(1, 1)),
+        _Summary(
+            heading=None,
+            fail_on=None,
+            notes=note,
+            coverage=coverage,
+            read=(1, 1),
+            context=["", "Context: 1 caller"],
+        ),
         [],
         {"marginal/retry.py": _RETRY_PATCH},
         summaries=[],
@@ -3968,7 +3980,14 @@ def test_the_summary_puts_findings_first_then_notes_then_what_was_read():
     )
 
     body = client.create_review.call_args.args[1]
-    order = ["| | What | Where |", "full finding</summary>", "> [!NOTE]", "What marginal looked at"]
+    order = [
+        "| | What | Where |",
+        "full finding</summary>",
+        "> [!NOTE]",
+        "What marginal looked at",
+        "Context: 1 caller",
+        "How marginal reviews",
+    ]
     assert [body.index(part) for part in order] == sorted(body.index(part) for part in order)
 
 
@@ -5323,10 +5342,14 @@ def test_review_drops_release_notes_rather_than_the_review_when_over_budget(
     prompt = mock_provider.return_value.generate_structured.call_args.args[0]
     assert "bumps the dependencies" not in prompt
     assert "marginal already checked these packages" in prompt
-    assert "left out the release notes to stay" in capsys.readouterr().err
+    out = capsys.readouterr()
+    assert "left out the release notes to stay" in out.err
+    assert "Context: release notes dropped (budget)" in out.out
 
 
-def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True, split=False):
+def _review_with_all_context(
+    tmp_path, monkeypatch, max_prompt_tokens, why=True, split=False, accepted=None
+):
     """One level's review with release notes, what people wrote, a callee, a
     maintainer reply, a caller and the function around the change, each
     estimated at 1,000 tokens and the rest at none. With `split`, a second
@@ -5374,7 +5397,7 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True,
     calls = [LevelCall("standard", model, None, files)]
     if split:
         calls.append(LevelCall("light", model, None, [{"filename": "docs/usage.md", "patch": ""}]))
-    *_, left_out = asyncio.run(
+    *_, context_used = asyncio.run(
         _generate_findings(
             calls,
             model,
@@ -5384,13 +5407,14 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True,
             [thread],
             max_prompt_tokens=max_prompt_tokens,
             knowledge=True,
+            accepted=accepted,
             dependencies="Release notes for requests 2.32.0: verify=False fix",
             dependency_note="marginal already checked these packages",
             why="What people wrote: the auditors asked for it." if why else None,
             graph=graph,
         )
     )
-    return left_out, provider.generate_structured.call_args.args[0]
+    return list(context_used.dropped), provider.generate_structured.call_args.args[0], context_used
 
 
 @pytest.mark.parametrize(
@@ -5408,7 +5432,7 @@ def _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens, why=True,
 def test_an_over_budget_review_drops_the_lowest_priority_context_first(
     tmp_path, monkeypatch, max_prompt_tokens, expected
 ):
-    left_out, prompt = _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens)
+    left_out, prompt, _ = _review_with_all_context(tmp_path, monkeypatch, max_prompt_tokens)
 
     # Reviewed, not skipped, with what was left out counted.
     assert left_out == expected
@@ -5422,7 +5446,7 @@ def test_an_over_budget_review_drops_the_lowest_priority_context_first(
 
 
 def test_an_over_budget_review_counts_only_the_context_it_had(tmp_path, monkeypatch):
-    left_out, _ = _review_with_all_context(tmp_path, monkeypatch, 1000, why=False)
+    left_out, _, _ = _review_with_all_context(tmp_path, monkeypatch, 1000, why=False)
 
     assert left_out == [RELEASE_NOTES, CALLEES, CALLERS, ENCLOSING]
 
@@ -5439,7 +5463,7 @@ def test_an_over_budget_review_counts_only_the_context_it_had(tmp_path, monkeypa
 def test_an_over_budget_split_review_drops_the_enclosing_definitions_before_the_map(
     tmp_path, monkeypatch, max_prompt_tokens, expected
 ):
-    left_out, prompt = _review_with_all_context(
+    left_out, prompt, _ = _review_with_all_context(
         tmp_path, monkeypatch, max_prompt_tokens, split=True
     )
 
@@ -5452,6 +5476,223 @@ def test_an_over_budget_review_never_drops_the_maintainer_replies(tmp_path, monk
     # Only the reply is left, and it alone is over the budget.
     with pytest.raises(PromptOverBudget):
         _review_with_all_context(tmp_path, monkeypatch, 999)
+
+
+def test_context_lines_is_empty_without_extra_context():
+    assert context_lines(None) == []
+    assert context_lines(ContextUsed()) == []
+
+
+def test_context_lines_lists_every_source_and_dropped_sections():
+    assert set(_DROPPED_LABELS) == set(DROPPABLE_CONTEXT)
+    assert context_lines(ContextUsed(callers=3, callees=2, enclosing=1, accepted=2)) == [
+        "",
+        "Context: 3 callers · 2 callees · 1 enclosing function · 2 accepted rules",
+    ]
+    assert context_lines(ContextUsed(callers=1, callees=1, enclosing=2, accepted=1)) == [
+        "",
+        "Context: 1 caller · 1 callee · 2 enclosing functions · 1 accepted rule",
+    ]
+    assert context_lines(ContextUsed(dropped=(CALLERS,))) == [
+        "",
+        "Context: callers dropped (budget)",
+    ]
+    assert context_lines(
+        ContextUsed(
+            callers=0,
+            accepted=1,
+            dropped=(RELEASE_NOTES, WHY, CALLEES, CALLERS, ENCLOSING, PR_MAP),
+        )
+    ) == [
+        "",
+        "Context: 1 accepted rule"
+        " · release notes dropped (budget)"
+        " · what people wrote dropped (budget)"
+        " · callees dropped (budget)"
+        " · callers dropped (budget)"
+        " · enclosing functions dropped (budget)"
+        " · other levels' files dropped (budget)",
+    ]
+
+
+def test_review_comment_shows_context_line_and_skips_it_when_empty(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    monkeypatch.chdir(tmp_path)
+    base = {".marginal/config.yaml": _BASE_CONFIG, _KNOWLEDGE_FILE: _KNOWLEDGE}
+    mock_provider.return_value.generate_structured = AsyncMock(
+        return_value=FindingsResponse(findings=[])
+    )
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_file.side_effect = _base_commit(base)
+    client.list_files.side_effect = lambda path, ref: [f for f in base if f.startswith(path)]
+    client.get_files.side_effect = lambda paths, ref: {p: base[p] for p in paths if p in base}
+    client.get_pull_request_files.return_value = [
+        {"filename": "shop/selection.py", "patch": "+levels.reverse()"}
+    ]
+    client.list_reviews.return_value = []
+    client.list_review_comments.return_value = []
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
+    assert "Context: 1 accepted rule" in client.create_review.call_args.args[1]
+    assert "Context: 1 accepted rule" in capsys.readouterr().out
+
+    # No extra context: omit the Context line completely.
+    client.create_review.reset_mock()
+    client.get_pull_request_files.return_value = [{"filename": "docs/notes.md", "patch": "+hello"}]
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
+    assert "Context:" not in client.create_review.call_args.args[1]
+    assert "Context:" not in capsys.readouterr().out
+
+
+def test_review_omits_context_line_when_every_file_is_skipped(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    monkeypatch.chdir(tmp_path)
+    repo_rule = ".marginal/knowledge/repo/a3f91c.yaml"
+    base = {".marginal/config.yaml": _BASE_CONFIG, repo_rule: _KNOWLEDGE}
+    mock_provider.return_value.generate_structured = AsyncMock(
+        return_value=FindingsResponse(findings=[])
+    )
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_file.side_effect = _base_commit(base)
+    client.list_files.side_effect = lambda path, ref: [f for f in base if f.startswith(path)]
+    client.get_files.side_effect = lambda paths, ref: {p: base[p] for p in paths if p in base}
+    client.get_pull_request_files.return_value = [{"filename": "logo.png"}]
+    client.list_reviews.return_value = []
+    client.list_review_comments.return_value = []
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
+    body = client.create_review.call_args.args[1]
+    out = capsys.readouterr()
+    assert "loaded 1 accepted rule(s) and decision(s)" in out.err
+    assert "every changed file was skipped" in body
+    assert "Context:" not in body
+    assert "Context:" not in out.out
+
+
+def test_context_used_counts_only_what_survived_the_budget(tmp_path, monkeypatch):
+    claim = AcceptedClaim(
+        id="a1", repo="widgets", kind="rule", statement="Always round up.", about="shop/cart.py"
+    )
+    full_dir = tmp_path / "full"
+    full_dir.mkdir()
+    _, _, full = _review_with_all_context(full_dir, monkeypatch, 6000, accepted=[claim])
+    assert full == ContextUsed(callers=1, callees=1, enclosing=1, accepted=1, dropped=())
+
+    trimmed_dir = tmp_path / "trimmed"
+    trimmed_dir.mkdir()
+    _, _, trimmed = _review_with_all_context(trimmed_dir, monkeypatch, 2000, accepted=[claim])
+    assert trimmed == ContextUsed(
+        callers=0,
+        callees=0,
+        enclosing=1,
+        accepted=1,
+        dropped=(RELEASE_NOTES, WHY, CALLEES, CALLERS),
+    )
+
+
+def test_context_used_deduplicates_across_split_levels(tmp_path, monkeypatch):
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "a.py").write_text("def a():\n    return helper()\n")
+    (tmp_path / "shop" / "b.py").write_text("def b():\n    return helper()\n")
+    (tmp_path / "shop" / "lib.py").write_text("def helper():\n    return 1\n")
+    files_a = [
+        {"filename": "shop/a.py", "patch": "@@ -1,2 +1,2 @@\n def a():\n+    return helper()"}
+    ]
+    files_b = [
+        {"filename": "shop/b.py", "patch": "@@ -1,2 +1,2 @@\n def b():\n+    return helper()"}
+    ]
+    helper = Definition(
+        qualified_name="shop.lib.helper", file="shop/lib.py", line_start=1, line_end=2
+    )
+    graph = SymbolGraph(
+        definitions={helper.qualified_name: helper},
+        callers={
+            helper.qualified_name: [
+                CallSite(file="shop/a.py", line=2),
+                CallSite(file="shop/b.py", line=2),
+            ]
+        },
+    )
+    provider = MagicMock()
+    provider.generate_structured = AsyncMock(return_value=FindingsResponse(findings=[]))
+    monkeypatch.setattr("marginal.cli.review.get_provider", lambda spec: provider)
+    model = ModelSpec(provider="anthropic", model="m")
+    calls = [LevelCall("deep", model, None, files_a), LevelCall("standard", model, None, files_b)]
+
+    *_, context_used = asyncio.run(
+        _generate_findings(
+            calls, model, [], [], str(tmp_path), [], max_prompt_tokens=10000, graph=graph
+        )
+    )
+
+    # Both levels call shop.lib.helper, so it is counted once.
+    assert context_used.callees == 1
+
+
+def test_build_finding_prompt_honors_explicit_callers_none(tmp_path):
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "caller.py").write_text("total()\n")
+    changed = ChangedDefinition(
+        definition=Definition(
+            qualified_name="shop.cart.total", file="shop/cart.py", line_start=1, line_end=2
+        ),
+        callers=[CallSite(file="shop/caller.py", line=1)],
+    )
+    files = [
+        {
+            "filename": "shop/cart.py",
+            "patch": "@@ -1 +1 @@\n-def total(): pass\n+def total(): return 1",
+        }
+    ]
+
+    with_default = build_finding_prompt(files, [], [changed], str(tmp_path))
+    with_explicit_none = build_finding_prompt(files, [], [changed], str(tmp_path), callers=None)
+
+    assert "is called from:" in with_default
+    assert "is called from:" not in with_explicit_none
+
+
+def test_context_used_deduplicates_shared_caller_site(tmp_path, monkeypatch):
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "use.py").write_text("a() + b()\n")
+    files = [{"filename": "shop/a.py", "patch": "@@ -1 +1 @@\n-def a(): pass\n+def a(): return 1"}]
+    site = CallSite(file="shop/use.py", line=1)
+    changed = [
+        ChangedDefinition(
+            definition=Definition(
+                qualified_name="shop.a.a", file="shop/a.py", line_start=1, line_end=2
+            ),
+            callers=[site],
+        ),
+        ChangedDefinition(
+            definition=Definition(
+                qualified_name="shop.a.b", file="shop/a.py", line_start=3, line_end=4
+            ),
+            callers=[site],
+        ),
+    ]
+    provider = MagicMock()
+    provider.generate_structured = AsyncMock(return_value=FindingsResponse(findings=[]))
+    monkeypatch.setattr("marginal.cli.review.get_provider", lambda spec: provider)
+    model = ModelSpec(provider="anthropic", model="m")
+
+    *_, context_used = asyncio.run(
+        _generate_findings(
+            [LevelCall("standard", model, None, files)],
+            model,
+            [],
+            changed,
+            str(tmp_path),
+            [],
+            max_prompt_tokens=10000,
+        )
+    )
+
+    assert context_used.callers == 1
 
 
 def test_review_tells_the_model_the_registry_checks_ran_even_with_no_bump(

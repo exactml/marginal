@@ -8,7 +8,7 @@ import os
 import sys
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, get_args
 
 from marginal.cli.compact import (
@@ -88,13 +88,16 @@ from marginal.review.prompt import (
     PR_MAP,
     RELEASE_NOTES,
     WHY,
+    ContextUsed,
     PromptOverBudget,
     build_callees_section,
-    build_enclosing_section,
     build_finding_prompt,
     build_graph_context_section,
     build_pr_map_section,
+    callees_section,
+    enclosing_section,
     estimate_tokens,
+    graph_context_section,
 )
 from marginal.review.redact import redact_patches, redacted_filenames
 from marginal.review.render import (
@@ -112,6 +115,7 @@ from marginal.review.render import (
     calls_marker,
     comment_body,
     config_change_lines,
+    context_lines,
     finding_lines,
     findings_table,
     footer_lines,
@@ -446,19 +450,26 @@ def run_review(
         partial_lines = [PARTIAL_MARKER]
 
     try:
-        findings, dropped, redacted_files, over_budget, knowledge, reviewed_hash, calls_by_level = (
-            _review_files(
-                client,
-                config,
-                pull_request,
-                reviewed_files,
-                review_comments,
-                path,
-                policies,
-                anti_policies,
-                repo,
-                last_hash,
-            )
+        (
+            findings,
+            dropped,
+            redacted_files,
+            over_budget,
+            knowledge,
+            reviewed_hash,
+            calls_by_level,
+            context_used,
+        ) = _review_files(
+            client,
+            config,
+            pull_request,
+            reviewed_files,
+            review_comments,
+            path,
+            policies,
+            anti_policies,
+            repo,
+            last_hash,
         )
     except _SamePrompt:
         print("marginal review: same prompt as the last review, no model call", file=sys.stderr)
@@ -509,6 +520,7 @@ def run_review(
         notes=notes,
         coverage=coverage_lines(calls_by_level, skipped, total) if over_budget is None else [],
         read=(len(files) - len(skipped), total),
+        context=context_lines(context_used) if heading is None else [],
     )
     if output_format == "text":
         print(
@@ -520,6 +532,7 @@ def run_review(
                 # Hidden markers are for GitHub, not the terminal.
                 + [line for line in notes if not line.startswith("<!--")]
                 + summary.coverage
+                + summary.context
             )
         )
 
@@ -743,6 +756,7 @@ def _review_files(
     list[Knowledge],
     str | None,
     list[LevelCall],
+    ContextUsed,
 ]:
     """Have the reviewer model review `files`, routed by `review.levels`,
     then check what it found.
@@ -751,14 +765,14 @@ def _review_files(
     files whose diff had a likely secret redacted, the over-budget error if
     the prompt was too big to send, the business knowledge whose quote
     was found in the diff, the hash of the prompts the models were given,
-    and the model calls by level.
+    the model calls by level, and the summary of extra context included.
     Nothing happens without a reviewer model or when every changed file is
     ignored. Raises `ProviderError`, or `_SamePrompt` when the prompt hashes
     to `last_prompt_hash`.
     """
     reviewer_model = config.models.get("reviewer")
     if reviewer_model is None or not files:
-        return [], [], [], None, [], None, []
+        return [], [], [], None, [], None, [], ContextUsed()
     redacted = redact_patches(files)
     redacted_files = redacted_filenames(redacted)
     graph, graph_context = graph_and_context(
@@ -806,7 +820,7 @@ def _review_files(
     replies = maintainer_replies(review_comments)
     sources = _why_sources(client, pull_request, replies) if config.proposals.enabled else {}
     try:
-        found, found_knowledge, reviewed_hash, left_out = asyncio.run(
+        found, found_knowledge, reviewed_hash, context_used = asyncio.run(
             _generate_findings(
                 calls,
                 reviewer_model,
@@ -839,10 +853,19 @@ def _review_files(
         # The dependency checks need no model, so they still post.
         decisions = decide(dependency_issues, view, max_comments=config.review.max_comments)
         # No model was called, so there are no calls to report.
-        return [d.finding for d in decisions if d.posted], [], redacted_files, exc, [], None, []
-    if left_out:
+        return (
+            [d.finding for d in decisions if d.posted],
+            [],
+            redacted_files,
+            exc,
+            [],
+            None,
+            [],
+            ContextUsed(),
+        )
+    if context_used.dropped:
         print(
-            f"marginal review: left out {', '.join(left_out)} to stay under "
+            f"marginal review: left out {', '.join(context_used.dropped)} to stay under "
             "review.max_prompt_tokens",
             file=sys.stderr,
         )
@@ -868,7 +891,7 @@ def _review_files(
     # decide() sorts by severity; on a tie the code findings, listed first, win a slot.
     findings = [*found, *dependency_issues]
     if not findings:
-        return [], [], redacted_files, None, knowledge, reviewed_hash, calls
+        return [], [], redacted_files, None, knowledge, reviewed_hash, calls, context_used
     decisions = decide(findings, view, max_comments=config.review.max_comments)
     dropped = [d for d in decisions if not d.posted]
     if dropped:
@@ -886,6 +909,7 @@ def _review_files(
         knowledge,
         reviewed_hash,
         calls,
+        context_used,
     )
 
 
@@ -908,6 +932,7 @@ class _Summary:
     coverage: list[str]
     # Files the model read, of all the PR changed.
     read: tuple[int, int]
+    context: list[str] = field(default_factory=list)
 
 
 def _post_review(
@@ -1037,6 +1062,7 @@ def _post_review(
         ]
         + summary.notes
         + summary.coverage
+        + summary.context
         # Hidden: the knowledge proposal a merged PR posts reads it back.
         + ([knowledge_marker(knowledge)] if knowledge else [])
         # Hidden: the next push compares its prompt with this one.
@@ -1374,7 +1400,7 @@ async def _generate_findings(
     settings: str = "",
     why: str | None = None,
     graph: SymbolGraph | None = None,
-) -> tuple[list[Finding], list[Knowledge], str, list[str]]:
+) -> tuple[list[Finding], list[Knowledge], str, ContextUsed]:
     """Generate unvalidated `Finding`s, and any business `Knowledge` the diff
     states, with one model call per level in `calls` (deepest first), each
     over its own files' diffs and their `graph_context`, plus `policies`,
@@ -1385,9 +1411,9 @@ async def _generate_findings(
     a map of the other levels' files, with calls from `graph`, and a finding
     a level reports in another level's diff is left out.
 
-    Returns them with the hash of every prompt together and the context
-    sections left out to fit `max_prompt_tokens`, dropped in
-    `DROPPABLE_CONTEXT` order until the prompts fit. Each call records
+    Returns them with the hash of every prompt together and the summary of
+    extra context included (including `dropped`, the sections left out to fit
+    `max_prompt_tokens` in `DROPPABLE_CONTEXT` order). Each call records
     its token usage, and a level whose call fails with a `ProviderError`
     gets its `error` set and its prompt sent to `models.reviewer` in one
     more call, appended to `calls`. Raises `PromptOverBudget` without
@@ -1405,16 +1431,30 @@ async def _generate_findings(
     reviewed = len(hunks)
     split = len(calls) > 1
 
-    def build(call: LevelCall, dropped: list[str]) -> str:
+    def build(call: LevelCall, dropped: list[str]) -> tuple[str, set[str], set[str], set[str]]:
         names = {str(f["filename"]) for f in call.files}
         others = [f for c in calls if c is not call for f in c.files]
         notes = dependencies if call is deepest and RELEASE_NOTES not in dropped else ""
         # The note stays when the notes are dropped, so the model never repeats a check.
         section = "\n\n".join(filter(None, [dependency_note, notes]))
-        return build_finding_prompt(
+        call_graph = (
+            [] if CALLERS in dropped else [d for d in graph_context if d.definition.file in names]
+        )
+        callers_text, callers_shown = graph_context_section(call_graph, repo_root)
+        callees_text, callees_shown = (
+            (None, set())
+            if CALLEES in dropped
+            else callees_section(call.files, graph, graph_context, repo_root)
+        )
+        enclosing_text, enclosing_shown = (
+            (None, set())
+            if ENCLOSING in dropped
+            else enclosing_section(call.files, graph_context, repo_root)
+        )
+        prompt = build_finding_prompt(
             call.files,
             policies,
-            [] if CALLERS in dropped else [d for d in graph_context if d.definition.file in names],
+            [],
             repo_root,
             replies,
             anti_policies,
@@ -1426,28 +1466,29 @@ async def _generate_findings(
             build_pr_map_section(
                 call.files, [] if PR_MAP in dropped else others, graph, graph_context, repo_root
             ),
-            callees=None
-            if CALLEES in dropped
-            else build_callees_section(call.files, graph, graph_context, repo_root),
-            enclosing=None
-            if ENCLOSING in dropped
-            else build_enclosing_section(call.files, graph_context, repo_root),
+            callees=callees_text,
+            enclosing=enclosing_text,
+            callers=callers_text,
         )
+        return prompt, callers_shown, callees_shown, enclosing_shown
 
     # The budget bounds the whole review, so every level's prompt counts toward it.
     # Each level is asked for knowledge about its own files, so each sees what
     # people wrote (capped in `why_section`); release notes go to the deepest.
     left_out: list[str] = []
-    prompts = [build(c, left_out) for c in calls]
+    built = [build(c, left_out) for c in calls]
+    prompts = [p for p, *_ in built]
     estimated_tokens = sum(map(estimate_tokens, prompts))
     for section in DROPPABLE_CONTEXT:
         if estimated_tokens <= max_prompt_tokens:
             break
         trimmed = [build(c, [*left_out, section]) for c in calls]
+        trimmed_prompts = [p for p, *_ in trimmed]
         # A section this review doesn't have isn't counted as left out.
-        if trimmed != prompts:
+        if trimmed_prompts != prompts:
             left_out.append(section)
-            prompts = trimmed
+            built = trimmed
+            prompts = trimmed_prompts
             estimated_tokens = sum(map(estimate_tokens, prompts))
     if estimated_tokens > max_prompt_tokens:
         what = "review prompt is" if len(calls) == 1 else f"{len(calls)} review prompts are"
@@ -1464,6 +1505,13 @@ async def _generate_findings(
     # The model would see exactly what it saw last time: nothing new to review.
     if digest == last_prompt_hash:
         raise _SamePrompt
+    context_used = ContextUsed(
+        callers=len({k for _, c, _, _ in built for k in c}),
+        callees=len({k for _, _, c, _ in built for k in c}),
+        enclosing=len({k for _, _, _, e in built for k in e}),
+        accepted=len(accepted or ()),
+        dropped=tuple(left_out),
+    )
 
     # Each call runs as its own task, so it keeps its own usage total.
     outcomes = list(
@@ -1527,7 +1575,7 @@ async def _generate_findings(
             "lines another level reviewed",
             file=sys.stderr,
         )
-    return findings, found_knowledge, digest, left_out
+    return findings, found_knowledge, digest, context_used
 
 
 def _usage_since(

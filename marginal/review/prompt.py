@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import dataclass
 from importlib import resources
 from itertools import groupby
 from pathlib import Path, PurePosixPath
@@ -81,6 +82,9 @@ DROPPABLE_CONTEXT = (RELEASE_NOTES, WHY, CALLEES, CALLERS, ENCLOSING, PR_MAP)
 # real ceiling rather than one a prompt can quietly overshoot.
 _CHARS_PER_TOKEN = 3
 
+# Distinguishes `callers` omitted from an explicit `callers=None` (no callers).
+_UNSET = object()
+
 
 def load_prompt(name: str) -> str:
     """The text of `prompts/<name>.md`, read from the installed package."""
@@ -109,6 +113,18 @@ class PromptOverBudget(Exception):
     """The built prompt's estimated size exceeds `review.max_prompt_tokens`."""
 
 
+@dataclass(frozen=True)
+class ContextUsed:
+    """Counts of the extra context the final review prompts included, and
+    the sections `review.max_prompt_tokens` left out."""
+
+    callers: int = 0
+    callees: int = 0
+    enclosing: int = 0
+    accepted: int = 0
+    dropped: tuple[str, ...] = ()
+
+
 def estimate_tokens(text: str) -> int:
     """Rough token count for `text`. Exact counts are provider- and
     model-specific; this only needs to catch prompts far beyond normal size."""
@@ -130,6 +146,7 @@ def build_finding_prompt(
     pr_map: str | None = None,
     callees: str | None = None,
     enclosing: str | None = None,
+    callers: str | None | object = _UNSET,
 ) -> str:
     """The reviewer prompt. `files` must already be `redact_patches` output.
     With `knowledge`, it also asks for the business rules and decisions the
@@ -137,8 +154,10 @@ def build_finding_prompt(
     `dependencies` is the section on bumped packages, if any, and `why` the
     section with what people wrote about the change (`why_section`),
     `pr_map` the other levels' files (`build_pr_map_section`), `callees`
-    the definitions the diff's added lines call (`build_callees_section`), and
-    `enclosing` the definitions around the changes (`build_enclosing_section`)."""
+    the definitions the diff's added lines call (`build_callees_section`),
+    `enclosing` the definitions around the changes (`build_enclosing_section`),
+    and `callers` a pre-built caller section (`graph_context_section`); when
+    `callers` is omitted, it is built from `graph_context`."""
     diff = "\n\n".join(f"--- {file['filename']} ---\n{file['patch']}" for file in files)
     sections = [FINDING_PROMPT_INSTRUCTIONS]
     if knowledge:
@@ -170,7 +189,9 @@ def build_finding_prompt(
         )
     if callees:
         sections.append(callees)
-    graph_section = build_graph_context_section(graph_context, repo_root)
+    graph_section = (
+        build_graph_context_section(graph_context, repo_root) if callers is _UNSET else callers
+    )
     if graph_section:
         sections.append(graph_section)
     if replies:
@@ -224,6 +245,13 @@ def build_graph_context_section(
     `MAX_GRAPH_CONTEXT_CALLERS` caller snippets total, across every changed
     definition, so a definition with a huge fan-out can't blow up the prompt.
     """
+    return graph_context_section(graph_context, repo_root)[0]
+
+
+def graph_context_section(
+    graph_context: list[ChangedDefinition], repo_root: str
+) -> tuple[str | None, set[str]]:
+    """Build the caller section and return the caller site keys included."""
     # Share the budget round-robin, one caller per definition per pass, so each
     # changed definition gets callers before any gets many: library code before
     # tests, then a changed method before the class around it, whose many
@@ -237,6 +265,7 @@ def build_graph_context_section(
     )
     pending: list[Iterator[CallSite] | None] = [iter(c.callers) for c in ordered]
     picked: list[list[str]] = [[] for _ in ordered]
+    shown: set[str] = set()
     remaining = MAX_GRAPH_CONTEXT_CALLERS
     while remaining > 0 and any(sites is not None for sites in pending):
         for i, sites in enumerate(pending):
@@ -245,7 +274,9 @@ def build_graph_context_section(
             for site in sites:
                 snippet = _read_snippet(repo_root, site.file, site.line)
                 if snippet is not None:
-                    picked[i].append(f"{site.file}:{site.line}\n{snippet}")
+                    location = f"{site.file}:{site.line}"
+                    picked[i].append(f"{location}\n{snippet}")
+                    shown.add(location)
                     remaining -= 1
                     break
             else:
@@ -257,11 +288,12 @@ def build_graph_context_section(
         if picked[i]
     ]
     if not blocks:
-        return None
+        return None, set()
     return (
         "This diff changes definitions that other, unchanged files in the repo call -- "
         "check whether the change is compatible with how they're used there:\n\n"
-        + "\n\n".join(blocks)
+        + "\n\n".join(blocks),
+        shown,
     )
 
 
@@ -279,8 +311,18 @@ def build_callees_section(
     PR map shows it. `None` without a graph or with nothing to show. Bounded
     to `MAX_GRAPH_CONTEXT_CALLEES`, in the order the diff calls them.
     """
+    return callees_section(files, graph, graph_context, repo_root)[0]
+
+
+def callees_section(
+    files: list[dict[str, object]],
+    graph: SymbolGraph | None,
+    graph_context: list[ChangedDefinition],
+    repo_root: str,
+) -> tuple[str | None, set[str]]:
+    """Build the callee section and return the qualified names included."""
     if graph is None:
-        return None
+        return None, set()
     added = {str(f["filename"]): _new_lines(str(f.get("patch") or ""))[1] for f in files}
     order = {name: i for i, name in enumerate(added)}
     changed = {c.definition.qualified_name for c in graph_context}
@@ -293,6 +335,7 @@ def build_callees_section(
     )
     blocks: list[str] = []
     seen: set[str] = set()
+    shown: set[str] = set()
     for _, _, name in calls:
         if len(blocks) == MAX_GRAPH_CONTEXT_CALLEES:
             break
@@ -303,16 +346,19 @@ def build_callees_section(
         found = _signature_and_body(repo_root, definition, _CALLEE_BODY_LINES)
         if found is not None:
             signature, body = found
+            shown.add(name)
             blocks.append(
                 "\n".join(
                     filter(None, [f"{definition.file}:{definition.line_start}  {signature}", body])
                 )
             )
     if not blocks:
-        return None
+        return None, set()
     return (
         "The diff's added lines call these definitions, which the pull request doesn't "
-        "change -- check each new call against what it takes and returns:\n\n" + "\n\n".join(blocks)
+        "change -- check each new call against what it takes and returns:\n\n"
+        + "\n\n".join(blocks),
+        shown,
     )
 
 
@@ -329,10 +375,18 @@ def build_enclosing_section(
     one that would take the section past `MAX_ENCLOSING_TOTAL_LINES`
     lines is left out.
     """
+    return enclosing_section(files, graph_context, repo_root)[0]
+
+
+def enclosing_section(
+    files: list[dict[str, object]], graph_context: list[ChangedDefinition], repo_root: str
+) -> tuple[str | None, set[str]]:
+    """Build the enclosing-definition section and return the keys included."""
     definitions_by_file: dict[str, list[Definition]] = defaultdict(list)
     for changed in graph_context:
         definitions_by_file[changed.definition.file].append(changed.definition)
     blocks: list[str] = []
+    shown_keys: set[str] = set()
     used = 0
     for file in files:
         name = str(file["filename"])
@@ -362,12 +416,13 @@ def build_enclosing_section(
             if shown is None or used + len(shown) > MAX_ENCLOSING_TOTAL_LINES:
                 continue
             used += len(shown)
+            shown_keys.add(f"{name}:{definition.qualified_name}")
             blocks.append(
                 f"--- {definition.qualified_name} ({name}:{definition.line_start}-"
                 f"{definition.line_end}) ---\n" + "\n".join(shown)
             )
     if not blocks:
-        return None
+        return None, set()
     source = "\n\n".join(blocks)
     redacted = redact_secrets(source)
     # The diff's own redaction note only covers the diff.
@@ -380,7 +435,8 @@ def build_enclosing_section(
     return (
         "Full definitions around the changes in this diff, from the pull request's head. "
         f"Read each change in the diff below together with the code around it here.{note}"
-        "\n\n" + redacted
+        "\n\n" + redacted,
+        shown_keys,
     )
 
 
