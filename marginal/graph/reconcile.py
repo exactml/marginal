@@ -72,9 +72,8 @@ def _merge(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> Symbol
 
     A call from an unindexed file to a definition in an indexed one is
     kept under the index's name for that definition, matched by where it
-    starts. shortcut: a definition the two place on different lines (say,
-    from its decorator) loses those calls; match on the name too if that
-    shows up.
+    starts, or by its name in that file when the two start it on different
+    lines (the index at a decorator, the source at its `def`).
 
     The index's own calls from an indexed file into a definition in a file
     that changed since it was built (precise ones, such as through an
@@ -84,6 +83,9 @@ def _merge(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> Symbol
         (d.file, d.line_start): name for name, d in index.definitions.items() if d.file in indexed
     }
     definitions = {n: d for n, d in index.definitions.items() if d.file in indexed}
+    index_by_file: dict[str, list[str]] = {}
+    for name, definition in definitions.items():
+        index_by_file.setdefault(definition.file, []).append(name)
     callers = {
         name: [site for site in sites if site.file in indexed]
         for name, sites in index.callers.items()
@@ -106,7 +108,12 @@ def _merge(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> Symbol
         callee = source.definitions.get(name)
         if callee is None:
             continue
-        target = by_place.get((callee.file, callee.line_start)) if callee.file in indexed else name
+        target = (
+            by_place.get((callee.file, callee.line_start))
+            or _index_name(name, index_by_file.get(callee.file, []))
+            if callee.file in indexed
+            else name
+        )
         # The index already holds calls into its own files; a definition it never
         # saw (a file added after it was built) keeps every call the source found.
         outside = (
@@ -135,6 +142,13 @@ def _same_name(index_name: str, names: list[str]) -> str | None:
         for name in names
         if name == f"{module}.{short}" or name.endswith((f".{module}.{short}", f":{short}"))
     ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _index_name(source_name: str, names: list[str]) -> str | None:
+    """The one of `names` (one file's index definitions) that `_same_name`
+    links to `source_name`."""
+    matches = [name for name in names if _same_name(name, [source_name]) == source_name]
     return matches[0] if len(matches) == 1 else None
 
 

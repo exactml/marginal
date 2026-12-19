@@ -929,3 +929,35 @@ def test_an_import_alias_in_a_resolved_index_isnt_unresolved():
     alias.range = [0, 21, 23]  # `so`, which scip-python names `local` even when resolved
 
     assert not _imports_own_unresolved(["import shop.order as so"], [alias], {0}, {"shop.order"})
+
+
+def test_a_call_into_a_decorated_definition_survives_the_merge():
+    """The index starts `calc_total` at `@staticmethod`, the source at its `def`."""
+    from marginal.graph.reconcile import _merge
+    from marginal.graph.schema import CallSite, Definition, SymbolGraph
+
+    index = SymbolGraph(
+        definitions={
+            "shop.order/Order#calc_total": Definition(
+                qualified_name="shop.order/Order#calc_total",
+                file="shop/order.py",
+                line_start=2,
+                line_end=4,
+            )
+        }
+    )
+    source = SymbolGraph(
+        definitions={
+            "shop.order.Order.calc_total": Definition(
+                qualified_name="shop.order.Order.calc_total",
+                file="shop/order.py",
+                line_start=3,
+                line_end=4,
+            )
+        },
+        callers={"shop.order.Order.calc_total": [CallSite(file="tests/test_order.py", line=5)]},
+    )
+
+    merged = _merge(index, {"shop/order.py"}, source)
+
+    assert _sites(merged, "shop.order/Order#calc_total") == [("tests/test_order.py", 5)]
