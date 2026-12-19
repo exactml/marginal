@@ -885,13 +885,23 @@ def test_an_index_built_after_installing_is_used_as_is(tmp_path, capsys):
     assert "couldn't resolve" not in capsys.readouterr().err
 
 
-def test_own_modules_read_from_folders_that_arent_packages():
+def test_own_modules_are_read_from_where_python_imports_them():
     from marginal.graph.indexes.scip import _own_modules
 
-    own = _own_modules({"src/shop/__init__.py", "src/shop/order.py", "packages/a/src/ns/b.py"})
+    own = _own_modules(
+        {
+            "pyproject.toml",
+            "src/shop/__init__.py",
+            "src/shop/order.py",
+            "packages/plugin/pyproject.toml",
+            "packages/plugin/src/ns/b.py",
+            "dags/databricks.py",
+        }
+    )
 
-    assert {"shop", "shop.order", "src.shop.order", "ns", "ns.b"} <= own
-    assert "order" not in own  # inside the `shop` package, not importable alone
+    assert {"shop", "shop.order", "src.shop.order", "ns", "ns.b", "dags.databricks"} <= own
+    assert "order" not in own  # inside the `shop` package
+    assert "databricks" not in own  # a third-party name, not a top-level module here
 
 
 def test_every_module_on_an_import_line_is_checked():
@@ -902,3 +912,6 @@ def test_every_module_on_an_import_line_is_checked():
 
     assert _imports_own_unresolved(["import os, shop.order as so"], [reference], {0}, own)
     assert not _imports_own_unresolved(["import os, json"], [reference], {0}, own)
+    continued = _Occurrence(1, "local 0")
+    text = ["from shop.order \\", "    import calc_total"]
+    assert _imports_own_unresolved(text, [continued], {0, 1}, own)

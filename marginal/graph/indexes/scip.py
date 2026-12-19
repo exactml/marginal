@@ -6,7 +6,7 @@ import functools
 import re
 import subprocess
 from collections import defaultdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
@@ -130,21 +130,31 @@ _PYTHON_IMPORT = re.compile(r"\s*import\s+(.+)")
 
 
 def _own_modules(tracked: set[str]) -> set[str]:
-    """The dotted names the repo's own Python code imports as: `shop` and
-    `shop.order` for `src/shop/order.py`, read from each folder that isn't
-    itself a package (no `__init__.py`), so `src.shop` counts too but not
-    `order` alone."""
+    """The dotted names the repo's own Python code imports as, read from
+    where Python imports it: the repo root, each folder holding a
+    `pyproject.toml`, `setup.py` or `setup.cfg`, and that folder's `src/`.
+    `shop` and `shop.order` for `src/shop/order.py` next to a
+    `pyproject.toml`; a module deeper in a folder (`dags/databricks.py`)
+    isn't importable as `databricks`, so a third-party `databricks` stays
+    third-party."""
+    projects = {
+        str(PurePosixPath(path).parent)
+        for path in tracked
+        if PurePosixPath(path).name in ("pyproject.toml", "setup.py", "setup.cfg")
+    }
+    roots = {""} | {"" if p == "." else p + "/" for p in projects}
+    roots |= {root + "src/" for root in roots}
     names: set[str] = set()
     for path in tracked:
         if not path.endswith(".py"):
             continue
-        parts = path[:-3].split("/")
-        if parts[-1] == "__init__":
-            parts.pop()
-        for i in range(len(parts)):
-            if i and "/".join(parts[:i]) + "/__init__.py" in tracked:
+        for root in roots:
+            if not path.startswith(root):
                 continue
-            names.update(".".join(parts[i:j]) for j in range(i + 1, len(parts) + 1))
+            parts = path[len(root) : -3].split("/")
+            if parts[-1] == "__init__":
+                parts.pop()
+            names.update(".".join(parts[:j]) for j in range(1, len(parts) + 1))
     return names
 
 
@@ -159,7 +169,10 @@ def _imports_own_unresolved(
     modules: set[str] = set()
     for line in sorted(import_lines):
         # A line that doesn't open a statement continues the one above.
-        if found := _PYTHON_FROM.match(text[line]):
+        continued = line > 0 and text[line - 1].rstrip().endswith("\\")
+        if continued:
+            pass  # `from shop.order \` then `    import calc_total`: still `shop.order`
+        elif found := _PYTHON_FROM.match(text[line]):
             modules = {found.group(1)}
         elif found := _PYTHON_IMPORT.match(text[line]):
             # `import os, shop.order as so`: every module on the line.
