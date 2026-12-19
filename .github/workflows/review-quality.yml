@@ -3,8 +3,8 @@ name: Review quality
 run-name: Review quality (${{ inputs.ref }})
 
 on:
-  # Started by hand only: the benchmark calls the model and costs money, so a
-  # release runs it when the maintainer decides to (cut-release Step 5).
+  # Started by hand only: the benchmark calls the model and costs money, so
+  # only a major release runs it (cut-release Step 5).
   workflow_dispatch:
     inputs:
       ref:
@@ -28,6 +28,15 @@ jobs:
     outputs:
       matrix: ${{ steps.list.outputs.matrix }}
     steps:
+      # Refuse before anything else runs, so a hand-started run can't spend on a minor release.
+      - name: Run only for a major release
+        if: ${{ !(startsWith(inputs.ref, 'release/v') && endsWith(inputs.ref, '.0.0')) }}
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          echo "::error::The benchmark runs only for release/vX.0.0, got $REF"
+          exit 1
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
