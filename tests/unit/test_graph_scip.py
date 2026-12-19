@@ -640,6 +640,20 @@ def test_a_reference_through_an_import_alias_is_not_moved():
     assert not _moved(text, [imported, reference], {symbol: None})
 
 
+def test_a_dunder_read_off_the_class_is_not_moved():
+    from marginal.graph.indexes.scip import _moved
+
+    symbol = "scip-python python shop 0 `shop.order`/Order#"
+    definition = _Occurrence(0, symbol)
+    definition.range = [0, 6, 11]
+    definition.symbol_roles = 1
+    reference = _Occurrence(2, symbol)
+    reference.range = [2, 20, 27]  # scip-python's `self.__doc__` points at `Order#`
+    text = ["class Order:", "    def describe(self):", "        return self.__doc__"]
+
+    assert not _moved(text, [definition, reference], {symbol: None})
+
+
 def test_a_src_layout_definition_is_linked_by_name(tmp_path):
     from marginal.graph.reconcile import _same_name
 
