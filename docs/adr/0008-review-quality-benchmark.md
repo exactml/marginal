@@ -1,6 +1,6 @@
-# ADR 0008: Measure review quality on real upstream PRs, at every release
+# ADR 0008: Measure review quality on real upstream PRs, at every major release
 
-**Status:** Accepted · recorded 2026-10-28
+**Status:** Accepted · recorded 2026-10-28 · amended 2026-12-19: major releases only
 
 ## Context
 
@@ -38,13 +38,17 @@ at every release, and numbers anyone can compare.
   own baseline, and the workflow runs one job per attempt from that list. The
   first attempt is marginal with Claude Opus 5.5; other models, and later
   other review tools, are new attempts on the same cases.
-- **A soft gate on the release PR.** The `Review quality` workflow runs on
-  `release/*` PRs and on demand. It writes the comparison with the last
-  release's `baseline.json` to the run summary. It warns, and never fails the
-  build.
-- **Results ship with the release.** `cut-release` commits the new
+- **Major releases only.** Every run calls the model once per case and per
+  attempt, and that cost grows with each case and attempt added. The
+  `Review quality` workflow refuses any ref but `release/vX.0.0`, and
+  `cut-release` starts it only for an `X.0.0` version. Minor and patch
+  releases don't run it.
+- **A soft gate on the major release PR.** The run writes the comparison with
+  the last major release's `baseline.json` to the run summary. It warns, and
+  never fails the build.
+- **Results ship with the major release.** `cut-release` commits the new
   `baseline.json` and the README's **Review quality** table into the release
-  PR.
+  PR. Between major releases, both stay unchanged.
 
 Anyone can propose a case with the **Benchmark case** issue form.
 
@@ -60,13 +64,15 @@ Anyone can propose a case with the **Benchmark case** issue form.
 
 ## What this means
 
-- Every release PR shows how review quality moved since the last release.
-  A maintainer reads it before merging.
-- Each version ships with its scores: `baseline.json` and the README table
-  change in the same release PR.
+- Every major release PR shows how review quality moved since the last major
+  release. A maintainer reads it before merging.
+- Each major version ships with its scores: `baseline.json` and the README
+  table change in the same release PR. A minor or patch release keeps the
+  last major release's scores.
 - `make test` stays free. `make review-quality` calls the model, needs
   `ANTHROPIC_API_KEY`, and costs money.
 
 ## Accepted in
 
 - [#179 Design: release benchmark for review quality and PR experience](https://github.com/exactml/marginal/issues/179)
+- [#378 Run the review-quality benchmark only for major releases](https://github.com/exactml/marginal/issues/378)
