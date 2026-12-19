@@ -442,6 +442,41 @@ The breakdown by model, effort and tokens is kept in hidden markers in the summa
 
 Every model call counts: each level, and the re-check of earlier findings. A push that posts nothing still adds its calls to the newest summary's total, and so does `marginal compact --comment`'s re-check, which doesn't count as a review. Cache reads and writes are priced at their own rates, and a long prompt at its tier. Prices come from Pydantic's [genai-prices](https://github.com/pydantic/genai-prices) data, bundled with the package: a review makes no network call for them, and new prices arrive with a new genai-prices version. For a negotiated rate, a model newer than that data, or a model you host, set `models.<role>.price` (USD per million tokens; a cache price you leave out is charged at `input`). A model with no price shows as "price unknown", never as $0. The exception is a model Ollama serves: it runs on your own hardware, so it costs $0 unless you set its `price`. The tokens are kept with the dollars, in hidden markers in the summary, so the cost can be worked out again: one per review round (its number, its date without a time, whether it posted, and its calls by model) and one for the PR's total. `--format json` reports `cost_usd` per level and in total. `marginal stats` sums it across PRs by model and effort, and its `--format json` lists each PR's dates, model breakdown and review rounds, enough to graph cost per day or per round; `marginal stats --pr N` shows one PR's rounds. Each posted finding records, hidden, the level, provider, model and effort that found it, and `marginal stats` lists how many each one posted and how many were fixed or dismissed. It also divides the cost of the PRs whose every call has a price by the findings fixed on them, as the cost per fixed finding.
 
+### Precise callers
+
+marginal finds a changed function's callers with its built-in code graph (Python; TypeScript and JavaScript with the `ts` extra), which matches calls by name. A [SCIP](https://github.com/sourcegraph/scip) index resolves what names can't: import aliases, same-named methods on different classes, re-exports, and any language with an indexer. When `index.scip` exists, marginal reads callers from it for the files it covers and from the built-in graph for the rest.
+
+With the GitHub Action, one input builds it, caches it per base commit, and never fails the job:
+
+```yaml
+      - uses: exactml/marginal-action@v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          index: python, typescript
+```
+
+See [marginal-action's Precise callers](https://github.com/exactml/marginal-action#precise-callers) for what it runs and how to resolve third-party types too (`index-setup`).
+
+Anywhere else, build it in a step before the review: after the project's own install, so its imports resolve, and with failures allowed, so a broken indexer leaves the review on the built-in graph instead of turning CI red:
+
+```yaml
+- run: pnpm install
+- run: |
+    npx -y @sourcegraph/scip-typescript index
+    git rev-parse HEAD > index.scip.commit
+  continue-on-error: true
+- run: marginal review --pr ${{ github.event.pull_request.number }} --comment
+```
+
+- TypeScript and JavaScript: `npx -y @sourcegraph/scip-typescript index` (`--infer-tsconfig` without a `tsconfig.json`).
+- Python: `npx -y @sourcegraph/scip-python index . --project-name <name>`. It runs `pip list`, so `pip` must be on `PATH`. In a `src/` layout, install the project first (`pip install -e . --no-deps`) or list its source folders in `pyrightconfig.json` (`{"extraPaths": ["src"]}`), or its own imports don't resolve.
+- Other languages: any SCIP indexer that writes `index.scip` at the repo root.
+
+`index.scip.commit` records the commit the index was built from: files changed since then come from the built-in graph, and so does a Python file whose imports of the repo's own code the index couldn't resolve.
+
+Which one a review used shows in the job log. A `warning:` about the index (it couldn't be read, or it's too far behind) means the built-in graph for every file; a `note:` counting files means the built-in graph for those files; no line about the index means it was read for every file it covers. Without an `index.scip`, the review uses the built-in graph and says nothing.
+
 ### Policies
 
 A policy is plain Markdown: the rule, why it exists, and where it applies. List it under `policies` and every review checks the diff against it:
