@@ -3,7 +3,7 @@ name: cut-release
 description: >-
   Cut a marginal release: build CHANGELOG.md's new version section from the
   `changelog.d/` fragments with towncrier, bump `pyproject.toml`, record the
-  release PR's review-quality scores, tag it, and draft GitHub release
+  review-quality scores (major releases only), tag it, and draft GitHub release
   notes with a contributor-thanks section pulled from PRs merged since the
   last tag. Publishing (which triggers the PyPI trusted-publish workflow)
   only happens on explicit confirmation, never automatically. Use when the
@@ -117,19 +117,25 @@ gh pr create --title "docs: Cut v<new> release notes" --label skip-review --body
 `skip-review` keeps marginal from reviewing the release PR: it holds only
 release notes and version bumps that were reviewed in their own PRs.
 
-If the user wants this version's review-quality scores, don't merge yet:
-Step 5 adds them to the same PR. Otherwise skip Step 5.
+For a major release (`X.0.0`), don't merge yet: Step 5 adds its
+review-quality scores to the same PR. For a minor or patch release, skip
+Step 5.
 
 ## Step 5 — Record review quality in the release PR
 
-Optional, and only when the user asks for it: the benchmark calls the model
-and costs money, so it never starts on its own. Start it on the release
-branch:
+Major releases only: the benchmark calls the model once per case and per
+attempt, so it costs money, and `review-quality.yml` refuses any ref but
+`release/vX.0.0`. A minor or patch release keeps the last major release's
+`baseline.json` and README table unchanged. Start it on the release branch:
 
 ```bash
-LAST=$(gh run list --workflow review-quality.yml --event workflow_dispatch \
-  --limit 1 --json databaseId --jq '.[0].databaseId // 0')
-gh workflow run review-quality.yml -f ref=release/v<new>
+case "<new>" in
+  *.0.0)
+    LAST=$(gh run list --workflow review-quality.yml --event workflow_dispatch \
+      --limit 1 --json databaseId --jq '.[0].databaseId // 0')
+    gh workflow run review-quality.yml -f ref=release/v<new> ;;
+  *) echo "Minor/patch release: no benchmark" ;;
+esac
 ```
 
 Then wait for that run: the one named after this release's branch, newer than
