@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 __all__ = ["CallSite", "Definition", "SymbolGraph"]
@@ -25,6 +27,13 @@ class CallSite(BaseModel):
 
     file: str
     line: int
+    # Who found the edge: a SCIP index, Python's `ast`, or tree-sitter.
+    source: Literal["scip", "ast", "tree_sitter"]
+    # How it was linked: by the index's symbol, through the file's import, to a
+    # definition in the same file, or as the one definition with that name (a guess).
+    resolution: Literal["symbol", "import", "same_file", "name_only"]
+    # From an index built before this file changed: its line may have moved.
+    stale: bool = False
 
 
 class SymbolGraph(BaseModel):

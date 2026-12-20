@@ -46,8 +46,11 @@ class SymbolReconciler:
             )
             changed = in_index
         # A file no source builder reads (Go, Java, or TS without the `ts` extra)
-        # keeps its index data even when stale: it's all there is for it.
+        # keeps its index data even when stale: it's all there is for it. Its
+        # callers are marked stale unless the index is proven current for it.
         unread = {f for f in in_index if not self._reads(f) and (self._root / f).is_file()}
+        current = files - set(changes.files) if changes.status == "known" else set()
+        kept_stale = unread - current
         indexed = (files - changed) | unread
         unresolved = set(index.unresolved_files) - changed
         if unresolved:
@@ -64,7 +67,12 @@ class SymbolReconciler:
                 f"{self._index_name} was built; their callers come from the built-in code graph",
                 file=sys.stderr,
             )
-        return _merge(index, indexed, source)
+        graph = _merge(index, indexed, source)
+        for sites in graph.callers.values():
+            for site in sites:
+                if site.file in kept_stale:
+                    site.stale = True
+        return graph
 
 
 def _merge(index: SymbolGraph, indexed: set[str], source: SymbolGraph) -> SymbolGraph:

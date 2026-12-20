@@ -7,8 +7,11 @@ import subprocess
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from marginal.graph.schema import CallSite, Definition, SymbolGraph
+
+_Resolution = Literal["import", "same_file", "name_only"]
 
 __all__ = ["build_python_graph"]
 
@@ -128,11 +131,14 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
     callers: dict[str, list[CallSite]] = defaultdict(list)
     for call in raw_calls:
         repo_tops = (packages, neighbours[str(Path(call.file).parent)])
-        target = _resolve_call(
+        resolved = _resolve_call(
             call, imports[call.file], by_qualified, by_simple, methods, repo_tops
         )
-        if target is not None:
-            callers[target.qualified_name].append(CallSite(file=call.file, line=call.line))
+        if resolved is not None:
+            target, how = resolved
+            callers[target.qualified_name].append(
+                CallSite(file=call.file, line=call.line, source="ast", resolution=how)
+            )
 
     return SymbolGraph(definitions=by_qualified, callers=dict(callers), unparsed_files=unparsed)
 
@@ -386,7 +392,8 @@ def _resolve_call(
     by_simple: dict[str, list[Definition]],
     methods: set[str],
     repo_tops: tuple[set[str], set[str]],
-) -> Definition | None:
+) -> tuple[Definition, _Resolution] | None:
+    """The definition `call` reaches, and the step that linked it."""
     if call.local and not call.on_object:
         return None  # a parameter or nested function, not a top-level definition
     if call.imports:
@@ -397,7 +404,7 @@ def _resolve_call(
         if head in imports:
             target = ".".join(filter(None, [imports[head], rest]))
             if target in by_qualified:
-                return by_qualified[target]
+                return by_qualified[target], "import"
             # The repo path may sit above the import root (`src/pkg/...` is
             # imported as `pkg...`), so a unique suffix match counts too.
             matches = [
@@ -406,7 +413,7 @@ def _resolve_call(
                 if d.qualified_name.endswith("." + target)
             ]
             if len(matches) == 1:
-                return matches[0]
+                return matches[0], "import"
             if not any(imports[head].split(".")[0] in tops for tops in repo_tops):
                 return None  # a third-party module's function
             # The repo's own module, but not found there (a re-export through an
@@ -420,12 +427,12 @@ def _resolve_call(
         # Unique over every definition, then a method: filtering first would turn a
         # name a module function makes ambiguous (`seen.add()`) into a fresh guess.
         unique = len(candidates) == 1 and (repo_import or candidates[0].qualified_name in methods)
-        return candidates[0] if unique else None
+        return (candidates[0], "name_only") if unique else None
 
     same_module_guess = f"{_module_name(call.file)}.{call.name}"
     if same_module_guess in by_qualified:
-        return by_qualified[same_module_guess]
+        return by_qualified[same_module_guess], "same_file"
 
     if len(candidates) == 1:
-        return candidates[0]
+        return candidates[0], "name_only"
     return None

@@ -454,3 +454,16 @@ def test_a_call_through_an_import_never_means_the_files_own_function(repo):
     graph = build_typescript_graph(repo)
 
     assert _callers(graph, "src/a.ts:join") == [("src/a.ts", 4)]
+
+
+def test_records_how_each_caller_was_linked(repo):
+    _write(repo, "src/a.ts", "export function pay() {}\n")
+    _write(repo, "src/b.ts", "function fmt() {}\nexport const show = () => fmt() + pay();\n")
+
+    graph = build_typescript_graph(repo)
+
+    how = {n: [(s.source, s.resolution) for s in sites] for n, sites in graph.callers.items()}
+    assert how == {
+        "src/b.ts:fmt": [("tree_sitter", "same_file")],
+        "src/a.ts:pay": [("tree_sitter", "name_only")],
+    }
