@@ -393,3 +393,14 @@ def test_doesnt_guess_a_method_a_module_function_shares_a_name_with(repo):
     graph = build_typescript_graph(repo)
 
     assert _callers(graph, "src/store.ts:Store.add") == []
+
+
+def test_a_javascript_module_function_still_makes_a_method_call_ambiguous(repo):
+    """Preferring `.ts` over `.js` must not drop the function that makes `add` ambiguous."""
+    _write(repo, "src/store.ts", "export class Store {\n  add(x: number) {}\n}\n")
+    _write(repo, "lib/math.js", "export function add(a, b) {}\n")
+    _write(repo, "src/use.ts", "export const mark = (seen: Set<number>) => seen.add(1);\n")
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/store.ts:Store.add") == []

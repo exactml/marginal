@@ -139,12 +139,15 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
         target = None if call.on_object else by_qualified.get(f"{call.file}:{call.name}")
         if target is None:
             candidates = by_simple.get(call.name, [])
+            # On an object, only a method matches, and a module function with the same
+            # name (a method's class comes first: `file:Cart.save`) makes it ambiguous.
+            if call.on_object and any(
+                "." not in c.qualified_name.split(":", 1)[1] for c in candidates
+            ):
+                candidates = []
             if len(candidates) > 1:
                 candidates = [c for c in candidates if c.file.endswith(_SOURCE_SUFFIXES)]
             target = candidates[0] if len(candidates) == 1 else None
-            # On an object, only a method matches: its class comes first (`file:Cart.save`).
-            if call.on_object and target and "." not in target.qualified_name.split(":", 1)[1]:
-                target = None
         if target is not None:
             callers[target.qualified_name].append(CallSite(file=call.file, line=call.line))
 
