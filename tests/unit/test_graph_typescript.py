@@ -404,3 +404,41 @@ def test_a_javascript_module_function_still_makes_a_method_call_ambiguous(repo):
     graph = build_typescript_graph(repo)
 
     assert _callers(graph, "src/store.ts:Store.add") == []
+
+
+@pytest.mark.parametrize(
+    ("caller", "line"),
+    [
+        ("const utils = require('./utils');\nutils.parse('x');\n", 2),
+        (
+            "export function load() {\n"
+            "  const utils = require('./utils');\n"
+            "  return utils.parse('x');\n"
+            "}\n",
+            3,
+        ),
+        ("import utils = require('./utils');\nutils.parse('x');\n", 2),
+    ],
+    ids=["require", "require-in-function", "import-require"],
+)
+def test_a_call_on_a_required_module_still_reaches_its_function(repo, caller, line):
+    _write(repo, "src/utils.ts", "export function parse(text: string) {}\n")
+    _write(repo, "src/use.ts", caller)
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/utils.ts:parse") == [("src/use.ts", line)]
+
+
+def test_an_import_alias_binds_only_the_alias(repo):
+    """`{ client as api }` binds `api`; `client.parse()` is on some other object."""
+    _write(repo, "src/utils.ts", "export function parse(text: string) {}\n")
+    _write(
+        repo,
+        "src/use.ts",
+        "import { client as api } from './x';\nconst client = make();\nclient.parse('x');\n",
+    )
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/utils.ts:parse") == []

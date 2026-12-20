@@ -55,6 +55,8 @@ class _RawCall:
     name: str
     on_object: bool = False  # `x.f()` where `x` isn't an import: only a method can match
     local: bool = False  # a bare call to a name bound inside its function
+    head: str | None = None  # `x` in `x.f()`
+    head_bound: bool = False  # `x` is bound inside the call's function
 
 
 def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
@@ -190,6 +192,7 @@ def _collect(root_node, file: str) -> tuple[list[_RawDefinition], list[_RawCall]
     """
     definitions: list[_RawDefinition] = []
     calls: list[_RawCall] = []
+    # Names bound to a module: `import`s, and `require()`s anywhere in the file.
     imports = {
         name
         for node in root_node.named_children
@@ -217,6 +220,8 @@ def _collect(root_node, file: str) -> tuple[list[_RawDefinition], list[_RawCall]
                     child_scope = (*scope, name)
             elif kind == "class":
                 child_scope = (*scope, _class_expression_name(node))
+        if _is_require(node):
+            _pattern_names(node.child_by_field_name("name"), imports)
         if kind in _CALL_NODES:
             name, head = _call_name(node)
             if name is not None:
@@ -225,8 +230,9 @@ def _collect(root_node, file: str) -> tuple[list[_RawDefinition], list[_RawCall]
                         file=file,
                         line=node.start_point[0] + 1,
                         name=name,
-                        on_object=head is not None and (head in bound or head not in imports),
                         local=head is None and name in bound,
+                        head=head,
+                        head_bound=head in bound,
                     )
                 )
         child_bound = bound | _bound_names(node) if kind in _FUNCTION_NODES else bound
@@ -236,19 +242,36 @@ def _collect(root_node, file: str) -> tuple[list[_RawDefinition], list[_RawCall]
             (child, child_scope, child_bound, child_in_function)
             for child in reversed(node.named_children)
         )
+    for call in calls:  # once every `require()` is known
+        call.on_object = call.head is not None and (call.head_bound or call.head not in imports)
     return definitions, calls
 
 
 def _import_names(node) -> set[str]:
-    """The names an `import` statement binds (`D`, `b` in `{ a as b }`, `ns` in `* as ns`)."""
+    """The names an `import` statement binds: `D`, `b` in `{ a as b }`, `ns`
+    in `* as ns`, `x` in `import x = require(...)`."""
     names: set[str] = set()
-    todo = [c for c in node.named_children if c.type == "import_clause"]
+    todo = [c for c in node.named_children if c.type in {"import_clause", "import_require_clause"}]
     while todo:
         child = todo.pop()
-        if child.type == "identifier":
+        if child.type == "import_specifier":
+            name = child.child_by_field_name("alias") or child.child_by_field_name("name")
+            names.add(name.text.decode())
+        elif child.type == "identifier":
             names.add(child.text.decode())
-        todo.extend(child.named_children)
+        else:
+            todo.extend(child.named_children)
     return names
+
+
+def _is_require(node) -> bool:
+    """`node` is `x = require(...)` (in a `const`/`let`/`var`)."""
+    if node.type != "variable_declarator":
+        return False
+    value = node.child_by_field_name("value")
+    if value is None or value.type != "call_expression":
+        return False
+    return _text(value.child_by_field_name("function")) == "require"
 
 
 def _bound_names(function) -> frozenset[str]:
@@ -267,7 +290,7 @@ def _bound_names(function) -> frozenset[str]:
             names.add(_text(node.child_by_field_name("name")) or "")
         if kind in _FUNCTION_NODES or kind in _CLASS_DECLARATIONS or kind == "class":
             continue  # its body is its own scope
-        if kind == "variable_declarator":
+        if kind == "variable_declarator" and not _is_require(node):
             _pattern_names(node.child_by_field_name("name"), names)
         elif kind == "catch_clause":
             _pattern_names(node.child_by_field_name("parameter"), names)
