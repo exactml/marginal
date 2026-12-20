@@ -463,6 +463,15 @@ def test_caller_note_names_the_definition_by_its_own_name(qualified_name):
     assert note == "matched by name only: may be a different `total`"
 
 
+@pytest.mark.parametrize(
+    ("qualified_name", "name"), [("pkg.mod.données", "données"), ("src/a.ts:$store", "$store")]
+)
+def test_caller_note_keeps_a_non_ascii_or_dollar_name_whole(qualified_name, name):
+    note = prompt.caller_note(_site("a.py", 1, "name_only"), qualified_name)
+
+    assert note == f"matched by name only: may be a different `{name}`"
+
+
 def test_the_caller_section_notes_doubtful_callers_without_engine_names(tmp_path):
     (tmp_path / "use.py").write_text("x = total(cart)\ny = report.total()\n")
     total = Definition(
