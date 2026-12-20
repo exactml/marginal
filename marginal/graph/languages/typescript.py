@@ -53,6 +53,8 @@ class _RawCall:
     file: str
     line: int
     name: str
+    on_object: bool = False  # `x.f()` where `x` isn't an import: only a method can match
+    local: bool = False  # a bare call to a name bound inside its function
 
 
 def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
@@ -76,6 +78,10 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
     uniquely, or the one in a TypeScript file when compiled `.js` output is
     checked in next to it. A call that still matches zero or several
     definitions is left unresolved -- no type inference, no guessing.
+    A call on an object (`JSON.parse()`, `seen.add()`, `this.save()`)
+    matches only a method, unless the object is an import (`utils.parse()`
+    with `import * as utils`), and a call to a name bound inside its function
+    (a parameter, a nested function, a `const`) matches nothing.
     Declaration files (`.d.ts`) are skipped.
 
     tree-sitter recovers from syntax errors, so a file with one still
@@ -128,12 +134,17 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
 
     callers: dict[str, list[CallSite]] = defaultdict(list)
     for call in raw_calls:
-        target = by_qualified.get(f"{call.file}:{call.name}")
+        if call.local:
+            continue
+        target = None if call.on_object else by_qualified.get(f"{call.file}:{call.name}")
         if target is None:
             candidates = by_simple.get(call.name, [])
             if len(candidates) > 1:
                 candidates = [c for c in candidates if c.file.endswith(_SOURCE_SUFFIXES)]
             target = candidates[0] if len(candidates) == 1 else None
+            # On an object, only a method matches: its class comes first (`file:Cart.save`).
+            if call.on_object and target and "." not in target.qualified_name.split(":", 1)[1]:
+                target = None
         if target is not None:
             callers[target.qualified_name].append(CallSite(file=call.file, line=call.line))
 
@@ -171,13 +182,20 @@ def _collect(root_node, file: str) -> tuple[list[_RawDefinition], list[_RawCall]
 
     Walks with an explicit stack, since a bundled or generated file can nest
     deeper than Python's recursion limit. Each entry carries the class scope
-    and whether it sits inside a function body, where nothing is indexed.
+    and the names its enclosing functions bind; inside a function body
+    nothing is indexed.
     """
     definitions: list[_RawDefinition] = []
     calls: list[_RawCall] = []
-    stack = [(root_node, (), False)]
+    imports = {
+        name
+        for node in root_node.named_children
+        if node.type == "import_statement"
+        for name in _import_names(node)
+    }
+    stack = [(root_node, (), frozenset[str](), False)]
     while stack:
-        node, scope, in_function = stack.pop()
+        node, scope, bound, in_function = stack.pop()
         kind = node.type
         child_scope = scope
         if not in_function:
@@ -197,15 +215,82 @@ def _collect(root_node, file: str) -> tuple[list[_RawDefinition], list[_RawCall]
             elif kind == "class":
                 child_scope = (*scope, _class_expression_name(node))
         if kind in _CALL_NODES:
-            name = _call_name(node)
+            name, head = _call_name(node)
             if name is not None:
-                calls.append(_RawCall(file=file, line=node.start_point[0] + 1, name=name))
+                calls.append(
+                    _RawCall(
+                        file=file,
+                        line=node.start_point[0] + 1,
+                        name=name,
+                        on_object=head is not None and (head in bound or head not in imports),
+                        local=head is None and name in bound,
+                    )
+                )
+        child_bound = bound | _bound_names(node) if kind in _FUNCTION_NODES else bound
         child_in_function = in_function or kind in _FUNCTION_NODES
         # Reversed, so popping from the end visits nodes, and records calls, in source order.
         stack.extend(
-            (child, child_scope, child_in_function) for child in reversed(node.named_children)
+            (child, child_scope, child_bound, child_in_function)
+            for child in reversed(node.named_children)
         )
     return definitions, calls
+
+
+def _import_names(node) -> set[str]:
+    """The names an `import` statement binds (`D`, `b` in `{ a as b }`, `ns` in `* as ns`)."""
+    names: set[str] = set()
+    todo = [c for c in node.named_children if c.type == "import_clause"]
+    while todo:
+        child = todo.pop()
+        if child.type == "identifier":
+            names.add(child.text.decode())
+        todo.extend(child.named_children)
+    return names
+
+
+def _bound_names(function) -> frozenset[str]:
+    """The names a function binds for itself: parameters, and the variables,
+    functions, classes, `catch` and `for` targets declared in its body, not
+    counting nested functions' bodies."""
+    names: set[str] = set()
+    _pattern_names(function.child_by_field_name("parameters"), names)
+    _pattern_names(function.child_by_field_name("parameter"), names)
+    body = function.child_by_field_name("body")
+    todo = [body] if body is not None else []
+    while todo:
+        node = todo.pop()
+        kind = node.type
+        if kind in _FUNCTION_DECLARATIONS or kind in _CLASS_DECLARATIONS:
+            names.add(_text(node.child_by_field_name("name")) or "")
+        if kind in _FUNCTION_NODES or kind in _CLASS_DECLARATIONS or kind == "class":
+            continue  # its body is its own scope
+        if kind == "variable_declarator":
+            _pattern_names(node.child_by_field_name("name"), names)
+        elif kind == "catch_clause":
+            _pattern_names(node.child_by_field_name("parameter"), names)
+        elif kind == "for_in_statement":
+            _pattern_names(node.child_by_field_name("left"), names)
+        todo.extend(node.named_children)
+    return frozenset(names)
+
+
+def _pattern_names(node, names: set[str]) -> None:
+    """Add the names a parameter list or destructuring pattern binds, not
+    the names its default values read."""
+    if node is None:
+        return
+    kind = node.type
+    if kind in {"identifier", "shorthand_property_identifier_pattern"}:
+        names.add(node.text.decode())
+    elif kind in {"required_parameter", "optional_parameter"}:
+        _pattern_names(node.child_by_field_name("pattern"), names)
+    elif kind in {"assignment_pattern", "object_assignment_pattern"}:
+        _pattern_names(node.child_by_field_name("left"), names)
+    elif kind == "pair_pattern":
+        _pattern_names(node.child_by_field_name("value"), names)
+    elif kind in {"formal_parameters", "object_pattern", "array_pattern", "rest_pattern"}:
+        for child in node.named_children:
+            _pattern_names(child, names)
 
 
 def _definition_name(node) -> str | None:
@@ -240,17 +325,25 @@ def _has_function_value(node) -> bool:
     return value is not None and value.type in _FUNCTION_VALUES
 
 
-def _call_name(node) -> str | None:
+def _call_name(node) -> tuple[str | None, str | None]:
+    """The called name, and the object it's called on (`this`, `JSON`, `x`
+    in `x.y.f()`, or `""` when that isn't a plain name), else None."""
     if node.type in _JSX_NODES:
         callee = node.child_by_field_name("name")
         # A lowercase tag (`<div>`) is an HTML element, not a component.
         if callee is not None and callee.type == "identifier" and callee.text[:1].islower():
-            return None
+            return None, None
     else:
         callee = node.child_by_field_name("function") or node.child_by_field_name("constructor")
-    if callee is not None and callee.type == "member_expression":
+    head = None
+    if callee is not None and callee.type in {"member_expression", "nested_identifier"}:
+        target = callee.child_by_field_name("object")
+        while target is not None and target.type in {"member_expression", "nested_identifier"}:
+            target = target.child_by_field_name("object")
+        is_name = target is not None and target.type in {"identifier", "this"}
+        head = target.text.decode() if is_name else ""
         callee = callee.child_by_field_name("property")
-    return _text(callee)
+    return _text(callee), head
 
 
 def _text(node) -> str | None:
