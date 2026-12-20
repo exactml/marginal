@@ -97,6 +97,57 @@ def test_review_knowledge_about_something_not_a_path_points_at_its_evidence_file
     ]
 
 
+def test_review_knowledge_about_a_folder_of_a_changed_file_is_anchored_to_the_folder():
+    files = [_file("shop/pay/stripe.py", "@@ -1,1 +1,2 @@\n x = 1\n+TIMEOUT = 30\n")]
+    knowledge = [
+        (
+            "rule",
+            "Payment calls time out after 30 s.",
+            "shop/pay/",
+            "shop/pay/stripe.py",
+            2,
+            "TIMEOUT = 30",
+            "",
+            WHY,
+        )
+    ]
+
+    assert _triples(knowledge_claims(knowledge, files)) == [
+        ("rule: Payment calls time out after 30 s.", Relation.CONSTRAINS, "shop/pay/")
+    ]
+
+
+def test_review_knowledge_about_a_folder_with_no_changed_file_points_at_its_evidence_file():
+    files = [_file("shop/pay/stripe.py", "@@ -1,1 +1,2 @@\n x = 1\n+TIMEOUT = 30\n")]
+    knowledge = [
+        (
+            "rule",
+            "Payment calls time out after 30 s.",
+            "shop/refund/",
+            "shop/pay/stripe.py",
+            2,
+            "TIMEOUT = 30",
+            "",
+            WHY,
+        ),
+        (
+            "rule",
+            "Retries back off exponentially.",
+            "shop/pay",
+            "shop/pay/stripe.py",
+            2,
+            "TIMEOUT = 30",
+            "",
+            WHY,
+        ),
+    ]
+
+    assert [c.object for c in knowledge_claims(knowledge, files)] == [
+        "shop/pay/stripe.py",
+        "shop/pay/stripe.py",
+    ]
+
+
 def test_a_reason_cannot_ping_or_render_markdown():
     reason = "needed by @acme/payments <b> | `x`"
     claim = ProposedClaim("lib", Relation.DEPENDS_ON, "pkg>=1", "pyproject.toml:4", reason)

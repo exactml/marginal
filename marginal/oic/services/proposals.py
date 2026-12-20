@@ -78,6 +78,14 @@ def render_proposal(claims: list[ProposedClaim], state: PullRequestState) -> str
     return "\n".join(lines)
 
 
+def _anchor(about: str, file: str, shown: dict[str, list[str]]) -> str:
+    """`about` when it names a file of the PR, or a folder (ending in `/`) that
+    holds one; else the evidence `file`."""
+    if about in shown or (about.endswith("/") and any(f.startswith(about) for f in shown)):
+        return about
+    return file
+
+
 def knowledge_claims(
     knowledge: Iterable[tuple[str, str, str, str, int, str, str, str]],
     files: Iterable[dict[str, object]],
@@ -89,7 +97,8 @@ def knowledge_claims(
     as in a marker posted before reviews checked for one.
 
     The claim is about a path in the PR, so a reviewer can look it up by the
-    files a later PR changes: `about` when it names one, else `file`."""
+    files a later PR changes: `about` when it names one or a folder holding one,
+    else `file`."""
     shown = {
         str(file["filename"]): [
             " ".join(text.split()) for _, text, _ in _patch_lines(str(file.get("patch") or ""))
@@ -102,7 +111,7 @@ def knowledge_claims(
         quote = " ".join(quote.split())
         still_there = bool(quote) and any(quote in text for text in shown.get(file, []))
         if kind in relation and still_there and why.strip():
-            path = about if about in shown else file
+            path = _anchor(about, file, shown)
             claims.append(
                 ProposedClaim(
                     f"{kind}: {statement}",
