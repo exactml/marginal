@@ -28,6 +28,8 @@ class _RawCall:
     line: int
     name: str
     dotted: str | None = None  # `m.f` for `m.f(...)`; None when not a plain name chain
+    on_object: bool = False  # `x.f(...)`: only a method can match, unless `x` is an import
+    local: bool = False  # the call's name (or `x` in `x.f`) is bound inside its function
 
 
 @dataclass
@@ -35,6 +37,7 @@ class _FileSymbols:
     definitions: list[_RawDefinition] = field(default_factory=list)
     calls: list[_RawCall] = field(default_factory=list)
     imports: dict[str, str] = field(default_factory=dict)
+    methods: set[str] = field(default_factory=set)
 
 
 def build_python_graph(repo_root: Path | str) -> SymbolGraph:
@@ -56,6 +59,12 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
     matches uniquely. A call that matches zero or several definitions is
     left unresolved -- no type inference, no guessing.
 
+    Two calls never reach a module-level function by name alone: a call on
+    an object (`response.read()`, `self.save()`) matches only a method, and
+    one on a module from outside the repo (`command.upgrade()`) matches
+    nothing; a call to a name bound inside its function (a parameter, a
+    nested `def`, an assignment) matches nothing either.
+
     A file that doesn't parse -- newer syntax than the running Python
     understands, or a file kept broken on purpose (as in a test fixture) --
     is skipped and listed in `unparsed_files`, so it costs only its own
@@ -68,7 +77,11 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
     by_simple: dict[str, list[Definition]] = defaultdict(list)
     raw_calls: list[_RawCall] = []
     imports: dict[str, dict[str, str]] = {}
+    methods: set[str] = set()
     unparsed: list[str] = []
+    # Every part of a module path, so `pkg` matches `src/pkg/...`: an import from
+    # outside these is a third-party module.
+    packages = {part for file in files for part in _module_name(file).split(".")}
 
     for file in files:
         try:
@@ -79,6 +92,7 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
             continue
         raw_calls.extend(symbols.calls)
         imports[file] = symbols.imports
+        methods |= symbols.methods
         for raw in symbols.definitions:
             definition = Definition(
                 qualified_name=raw.qualified_name,
@@ -91,7 +105,7 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
 
     callers: dict[str, list[CallSite]] = defaultdict(list)
     for call in raw_calls:
-        target = _resolve_call(call, imports[call.file], by_qualified, by_simple)
+        target = _resolve_call(call, imports[call.file], by_qualified, by_simple, methods, packages)
         if target is not None:
             callers[target.qualified_name].append(CallSite(file=call.file, line=call.line))
 
@@ -118,7 +132,9 @@ def _parse_file(root: Path, file: str) -> _FileSymbols:
     return _FileSymbols(
         definitions=visitor.definitions,
         calls=visitor.calls,
-        imports=_module_imports(tree, file),
+        # An import inside a function (a lazy import) counts too, below the module's own.
+        imports={**visitor.function_imports, **_module_imports(tree, file)},
+        methods=visitor.methods,
     )
 
 
@@ -126,31 +142,67 @@ def _module_imports(tree: ast.Module, file: str) -> dict[str, str]:
     """Each name the module's top-level imports bind, mapped to the dotted
     name it stands for. An import inside `if`/`try` or a function, and a
     star import, aren't read."""
-    module = _module_name(file).split(".") if _module_name(file) else []
-    package = module if Path(file).stem == "__init__" else module[:-1]
     bound: dict[str, str] = {}
     for node in tree.body:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.asname:
-                    bound[alias.asname] = alias.name
-                else:  # `import a.b` binds `a`
-                    top = alias.name.split(".")[0]
-                    bound[top] = top
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                if node.level - 1 > len(package):
-                    continue
-                base = package[: len(package) - (node.level - 1)]
-                source = ".".join([*base, *([node.module] if node.module else [])])
-            else:
-                source = node.module or ""
-            for alias in node.names:
-                if alias.name != "*":
-                    bound[alias.asname or alias.name] = f"{source}.{alias.name}".lstrip(".")
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            bound.update(_import_bindings(node, file))
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             bound.pop(node.name, None)  # a later definition replaces the import
     return bound
+
+
+def _import_bindings(node: ast.Import | ast.ImportFrom, file: str) -> dict[str, str]:
+    """Each name one import statement binds, mapped to the dotted name it stands for."""
+    if isinstance(node, ast.Import):
+        # `import a.b` binds `a`
+        return {
+            alias.asname or alias.name.split(".")[0]: alias.name
+            if alias.asname
+            else alias.name.split(".")[0]
+            for alias in node.names
+        }
+    if node.level:
+        module = _module_name(file).split(".") if _module_name(file) else []
+        package = module if Path(file).stem == "__init__" else module[:-1]
+        if node.level - 1 > len(package):
+            return {}
+        base = package[: len(package) - (node.level - 1)]
+        source = ".".join([*base, *([node.module] if node.module else [])])
+    else:
+        source = node.module or ""
+    return {
+        alias.asname or alias.name: f"{source}.{alias.name}".lstrip(".")
+        for alias in node.names
+        if alias.name != "*"
+    }
+
+
+def _bound_names(function: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> set[str]:
+    """The names a function binds for itself: parameters, nested `def`/`class`,
+    and assignment, `for`, `with` and `except` targets, less any it declares
+    `global`/`nonlocal`. Imports aren't counted: a call through one resolves
+    through it."""
+    args = function.args
+    params = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+    names = {arg.arg for arg in params if arg is not None}
+    outer: set[str] = set()
+    body = function.body if isinstance(function.body, list) else [function.body]
+    todo: list[ast.AST] = list(body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            names.add(node.name)
+            continue  # its body is its own scope
+        if isinstance(node, ast.Lambda):
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.Global | ast.Nonlocal):
+            outer.update(node.names)
+        todo.extend(ast.iter_child_nodes(node))
+    return names - outer
 
 
 def _module_name(file: str) -> str:
@@ -191,8 +243,12 @@ class _DefinitionVisitor(ast.NodeVisitor):
         self.file = file
         self.definitions: list[_RawDefinition] = []
         self.calls: list[_RawCall] = []
+        self.methods: set[str] = set()
+        self.function_imports: dict[str, str] = {}
         self._scope: list[str] = [module_name] if module_name else []
+        self._module_depth = len(self._scope)
         self._function_depth = 0
+        self._bound: list[set[str]] = []  # names each enclosing function binds
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         if self._function_depth == 0:
@@ -209,27 +265,54 @@ class _DefinitionVisitor(ast.NodeVisitor):
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
         self._visit_function(node)
 
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        self._bound.append(_bound_names(node))
+        self.generic_visit(node)
+        self._bound.pop()
+
+    def visit_Import(self, node: ast.Import) -> None:
+        self._record_function_import(node)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        self._record_function_import(node)
+
     def visit_Call(self, node: ast.Call) -> None:
         name = _call_name(node.func)
         if name is not None:
+            dotted = _dotted_name(node.func)
+            head = dotted.partition(".")[0] if dotted else name
             self.calls.append(
                 _RawCall(
-                    file=self.file, line=node.lineno, name=name, dotted=_dotted_name(node.func)
+                    file=self.file,
+                    line=node.lineno,
+                    name=name,
+                    dotted=dotted,
+                    on_object=isinstance(node.func, ast.Attribute),
+                    local=any(head in bound for bound in self._bound),
                 )
             )
         self.generic_visit(node)
+
+    def _record_function_import(self, node: ast.Import | ast.ImportFrom) -> None:
+        if self._function_depth:
+            for name, target in _import_bindings(node, self.file).items():
+                self.function_imports.setdefault(name, target)
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         if self._function_depth == 0:
             self._record_definition(node)
         self._function_depth += 1
+        self._bound.append(_bound_names(node))
         self.generic_visit(node)
+        self._bound.pop()
         self._function_depth -= 1
 
     def _record_definition(
         self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
     ) -> None:
         qualified_name = ".".join([*self._scope, node.name])
+        if len(self._scope) > self._module_depth:
+            self.methods.add(qualified_name)
         self.definitions.append(
             _RawDefinition(
                 qualified_name=qualified_name,
@@ -246,8 +329,12 @@ def _resolve_call(
     imports: dict[str, str],
     by_qualified: dict[str, Definition],
     by_simple: dict[str, list[Definition]],
+    methods: set[str],
+    packages: set[str],
 ) -> Definition | None:
-    if call.dotted:
+    if call.local and not call.on_object:
+        return None  # a parameter or nested function, not a top-level definition
+    if call.dotted and not call.local:
         head, _, rest = call.dotted.partition(".")
         if head in imports:
             target = ".".join(filter(None, [imports[head], rest]))
@@ -262,12 +349,18 @@ def _resolve_call(
             ]
             if len(matches) == 1:
                 return matches[0]
+            if imports[head].split(".")[0] not in packages:
+                return None  # a third-party module's function
+
+    candidates = by_simple.get(call.name, [])
+    if call.on_object:
+        candidates = [d for d in candidates if d.qualified_name in methods]
+        return candidates[0] if len(candidates) == 1 else None
 
     same_module_guess = f"{_module_name(call.file)}.{call.name}"
     if same_module_guess in by_qualified:
         return by_qualified[same_module_guess]
 
-    candidates = by_simple.get(call.name, [])
     if len(candidates) == 1:
         return candidates[0]
     return None

@@ -233,3 +233,75 @@ def test_build_python_graph_prefers_a_later_definition_over_the_import_it_replac
 
     assert _callers(graph, "app.use.total") == [("app/use.py", 8)]
     assert _callers(graph, "pkg.money.total") == []
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "def fetch(response):\n    return response.read()\n",
+        "class Job:\n    def run(self):\n        return self._thread.read()\n",
+        "def fetch():\n    return open('f').read()\n",
+        "from alembic import command\n\n\ndef up(cfg):\n    command.read(cfg)\n",
+        "def up(cfg):\n    from alembic import command\n\n    command.read(cfg)\n",
+    ],
+    ids=["parameter", "self-attribute", "call-result", "third-party", "lazy-third-party"],
+)
+def test_build_python_graph_never_reaches_a_module_function_through_an_object(repo, caller):
+    """#442: `response.read()` isn't a call to the repo's only top-level `read`."""
+    _write(repo, "pkg/index.py", "def read(path):\n    return path\n")
+    _write(repo, "app/use.py", caller)
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.index.read") == []
+
+
+def test_build_python_graph_still_reaches_a_method_through_an_object(repo):
+    _write(repo, "pkg/cart.py", "class Cart:\n    def checkout(self):\n        return 1\n")
+    _write(repo, "app/use.py", "def pay(cart):\n    return cart.checkout()\n")
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.cart.Cart.checkout") == [("app/use.py", 2)]
+
+
+def test_build_python_graph_resolves_a_lazy_import_of_the_repos_own_module(repo):
+    _write(repo, "pkg/index.py", "def read(path):\n    return path\n")
+    _write(
+        repo, "app/use.py", "def load():\n    from pkg import index\n\n    return index.read('f')\n"
+    )
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.index.read") == [("app/use.py", 4)]
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "def load(paths):\n    def read(path):\n        return path\n\n"
+        "    return [read(p) for p in paths]\n",
+        "def load(read):\n    return read('f')\n",
+        "def load():\n    read = print\n    return read('f')\n",
+        "def load(items):\n    for read in items:\n        read()\n",
+        "load = lambda read: read('f')\n",
+    ],
+    ids=["nested-def", "parameter", "assignment", "for-target", "lambda-parameter"],
+)
+def test_build_python_graph_never_resolves_a_locally_bound_name(repo, caller):
+    """#442: a nested `def read` in a function isn't the repo's top-level `read`."""
+    _write(repo, "pkg/index.py", "def read(path):\n    return path\n")
+    _write(repo, "app/use.py", caller)
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.index.read") == []
+
+
+def test_build_python_graph_resolves_a_name_its_function_declares_global(repo):
+    _write(repo, "pkg/index.py", "def read(path):\n    return path\n")
+    _write(repo, "app/use.py", "def load():\n    global read\n    read = 1\n    return read('f')\n")
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.index.read") == [("app/use.py", 4)]
