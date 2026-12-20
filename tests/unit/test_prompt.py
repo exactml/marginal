@@ -62,8 +62,12 @@ def _split_pr(tmp_path):
     graph = SymbolGraph(
         definitions={d.qualified_name: d for d in (_BUILD, _CONTEXT)},
         callers={
-            _BUILD.qualified_name: [CallSite(file="pkg/callers.py", line=2)],
-            _CONTEXT.qualified_name: [CallSite(file="pkg/build.py", line=3)],
+            _BUILD.qualified_name: [
+                CallSite(source="ast", resolution="import", file="pkg/callers.py", line=2)
+            ],
+            _CONTEXT.qualified_name: [
+                CallSite(source="ast", resolution="import", file="pkg/build.py", line=3)
+            ],
         },
     )
     context = [ChangedDefinition(definition=_BUILD), ChangedDefinition(definition=_CONTEXT)]
@@ -129,8 +133,9 @@ def test_pr_map_is_empty_when_one_level_reviews_everything(tmp_path):
 def test_pr_map_lists_a_definitions_call_sites_on_one_line(tmp_path):
     mine, others, graph, context = _split_pr(tmp_path)
     graph.callers[_BUILD.qualified_name] = [
-        CallSite(file="pkg/callers.py", line=n) for n in (2, 5, 9, 12, 20)
-    ] + [CallSite(file="pkg/other.py", line=1)]
+        CallSite(source="ast", resolution="import", file="pkg/callers.py", line=n)
+        for n in (2, 5, 9, 12, 20)
+    ] + [CallSite(source="ast", resolution="import", file="pkg/other.py", line=1)]
 
     section = build_pr_map_section(mine, others, graph, context, str(tmp_path))
 
@@ -147,7 +152,9 @@ def test_pr_map_keeps_file_names_when_calls_fill_it(tmp_path, monkeypatch):
     ]
     context += [ChangedDefinition(definition=d) for d in many]
     for d in many:
-        graph.callers[d.qualified_name] = [CallSite(file="pkg/callers.py", line=2)]
+        graph.callers[d.qualified_name] = [
+            CallSite(source="ast", resolution="import", file="pkg/callers.py", line=2)
+        ]
     monkeypatch.setattr(prompt, "_PR_MAP_CHARS", 600)
 
     section = build_pr_map_section(mine, others, graph, context, str(tmp_path))
@@ -187,11 +194,13 @@ def _callee_pr(tmp_path):
         definitions={d.qualified_name: d for d in (_TO_MONEY, total)},
         callers={
             _TO_MONEY.qualified_name: [
-                CallSite(file="shop/checkout.py", line=2),
-                CallSite(file="shop/checkout.py", line=3),
+                CallSite(source="ast", resolution="import", file="shop/checkout.py", line=2),
+                CallSite(source="ast", resolution="import", file="shop/checkout.py", line=3),
             ],
             # Called on a context line only.
-            total.qualified_name: [CallSite(file="shop/checkout.py", line=4)],
+            total.qualified_name: [
+                CallSite(source="ast", resolution="import", file="shop/checkout.py", line=4)
+            ],
         },
     )
     return [{"filename": "shop/checkout.py", "patch": _CHECKOUT_PATCH}], graph
@@ -237,7 +246,9 @@ def test_callees_stop_at_the_cap(tmp_path):
     for i in range(MAX_GRAPH_CONTEXT_CALLEES + 1):
         name = f"shop.money.f{i}"
         graph.definitions[name] = _TO_MONEY.model_copy(update={"qualified_name": name})
-        graph.callers[name] = [CallSite(file="shop/checkout.py", line=2)]
+        graph.callers[name] = [
+            CallSite(source="ast", resolution="import", file="shop/checkout.py", line=2)
+        ]
 
     section = build_callees_section(files, graph, [], str(tmp_path))
 
@@ -413,3 +424,74 @@ def test_the_enclosing_section_is_empty_without_a_graph(tmp_path):
     files = [{"filename": "shop/cart.py", "patch": _one_line_change(15)}]
 
     assert build_enclosing_section(files, [], str(tmp_path)) is None
+
+
+def _site(file, line, resolution="import", stale=False, source="ast"):
+    return CallSite(file=file, line=line, source=source, resolution=resolution, stale=stale)
+
+
+@pytest.mark.parametrize(
+    ("site", "note"),
+    [
+        (_site("a.py", 1), None),
+        (_site("a.py", 1, "same_file"), None),
+        (_site("a.py", 1, "symbol", source="scip"), None),
+        (_site("a.py", 1, "name_only"), "matched by name only: may be a different `total`"),
+        (
+            _site("a.go", 1, "symbol", stale=True, source="scip"),
+            "from an index built before this change: the line may have moved",
+        ),
+    ],
+    ids=["import", "same-file", "symbol", "name-only", "stale"],
+)
+def test_caller_note_names_only_the_callers_to_doubt(site, note):
+    assert prompt.caller_note(site, "shop.order.total") == note
+
+
+@pytest.mark.parametrize(
+    "qualified_name", ["shop.order.total", "src/a.ts:Cart.total", "shop.order/Cart#total()."]
+)
+def test_caller_note_names_the_definition_by_its_own_name(qualified_name):
+    note = prompt.caller_note(_site("a.py", 1, "name_only"), qualified_name)
+
+    assert note == "matched by name only: may be a different `total`"
+
+
+def test_the_caller_section_notes_doubtful_callers_without_engine_names(tmp_path):
+    (tmp_path / "use.py").write_text("x = total(cart)\ny = report.total()\n")
+    total = Definition(
+        qualified_name="shop.order.total", file="shop/order.py", line_start=1, line_end=2
+    )
+    changed = ChangedDefinition(
+        definition=total,
+        callers=[_site("use.py", 2, "name_only"), _site("use.py", 1)],
+    )
+
+    section, _ = prompt.graph_context_section([changed], str(tmp_path))
+
+    assert section is not None
+    assert "use.py:1\n" in section
+    assert "use.py:2  (matched by name only: may be a different `total`)\n" in section
+    assert not any(engine in section for engine in ("scip", "tree_sitter", "ast"))
+
+
+def test_the_caller_budget_takes_exact_callers_then_guesses_then_stale_ones(tmp_path, monkeypatch):
+    monkeypatch.setattr(prompt, "MAX_GRAPH_CONTEXT_CALLERS", 3)
+    (tmp_path / "use.py").write_text("".join(f"total({n})\n" for n in range(1, 6)))
+    total = Definition(
+        qualified_name="shop.order.total", file="shop/order.py", line_start=1, line_end=2
+    )
+    changed = ChangedDefinition(
+        definition=total,
+        callers=[
+            _site("use.py", 1, "symbol", stale=True, source="scip"),
+            _site("use.py", 2, "name_only"),
+            _site("use.py", 3, "name_only"),
+            _site("use.py", 4),
+            _site("use.py", 5, "same_file"),
+        ],
+    )
+
+    _, shown = prompt.graph_context_section([changed], str(tmp_path))
+
+    assert shown == {"use.py:4", "use.py:5", "use.py:2"}
