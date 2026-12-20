@@ -30,6 +30,7 @@ class _RawCall:
     dotted: str | None = None  # `m.f` for `m.f(...)`; None when not a plain name chain
     on_object: bool = False  # `x.f(...)`: only a method can match, unless `x` is an import
     local: bool = False  # the call's name (or `x` in `x.f`) is bound inside its function
+    imports: dict[str, str] | None = None  # imports inside its enclosing functions
 
 
 @dataclass
@@ -132,8 +133,7 @@ def _parse_file(root: Path, file: str) -> _FileSymbols:
     return _FileSymbols(
         definitions=visitor.definitions,
         calls=visitor.calls,
-        # An import inside a function (a lazy import) counts too, below the module's own.
-        imports={**visitor.function_imports, **_module_imports(tree, file)},
+        imports=_module_imports(tree, file),
         methods=visitor.methods,
     )
 
@@ -177,11 +177,14 @@ def _import_bindings(node: ast.Import | ast.ImportFrom, file: str) -> dict[str, 
     }
 
 
-def _bound_names(function: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> set[str]:
+def _bound_names(
+    function: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda, file: str
+) -> tuple[set[str], dict[str, str]]:
     """The names a function binds for itself: parameters, nested `def`/`class`,
     and assignment, `for`, `with` and `except` targets, less any it declares
-    `global`/`nonlocal`. Imports aren't counted: a call through one resolves
-    through it."""
+    `global`/`nonlocal`; and, apart, the imports it makes (a lazy import), so a
+    call through one resolves through it."""
+    imports: dict[str, str] = {}
     args = function.args
     params = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
     names = {arg.arg for arg in params if arg is not None}
@@ -201,8 +204,10 @@ def _bound_names(function: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) 
             names.add(node.name)
         elif isinstance(node, ast.Global | ast.Nonlocal):
             outer.update(node.names)
+        elif isinstance(node, ast.Import | ast.ImportFrom):
+            imports.update(_import_bindings(node, file))
         todo.extend(ast.iter_child_nodes(node))
-    return names - outer
+    return names - outer, imports
 
 
 def _module_name(file: str) -> str:
@@ -244,11 +249,11 @@ class _DefinitionVisitor(ast.NodeVisitor):
         self.definitions: list[_RawDefinition] = []
         self.calls: list[_RawCall] = []
         self.methods: set[str] = set()
-        self.function_imports: dict[str, str] = {}
         self._scope: list[str] = [module_name] if module_name else []
         self._module_depth = len(self._scope)
         self._function_depth = 0
         self._bound: list[set[str]] = []  # names each enclosing function binds
+        self._imports: list[dict[str, str]] = [{}]  # the imports inside them, inner last
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         if self._function_depth == 0:
@@ -266,15 +271,7 @@ class _DefinitionVisitor(ast.NodeVisitor):
         self._visit_function(node)
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
-        self._bound.append(_bound_names(node))
-        self.generic_visit(node)
-        self._bound.pop()
-
-    def visit_Import(self, node: ast.Import) -> None:
-        self._record_function_import(node)
-
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        self._record_function_import(node)
+        self._enter(node)
 
     def visit_Call(self, node: ast.Call) -> None:
         name = _call_name(node.func)
@@ -289,22 +286,25 @@ class _DefinitionVisitor(ast.NodeVisitor):
                     dotted=dotted,
                     on_object=isinstance(node.func, ast.Attribute),
                     local=any(head in bound for bound in self._bound),
+                    imports=self._imports[-1] or None,
                 )
             )
         self.generic_visit(node)
 
-    def _record_function_import(self, node: ast.Import | ast.ImportFrom) -> None:
-        if self._function_depth:
-            for name, target in _import_bindings(node, self.file).items():
-                self.function_imports.setdefault(name, target)
+    def _enter(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> None:
+        """Visit a function's body with the names and imports it binds in scope."""
+        bound, imports = _bound_names(node, self.file)
+        self._bound.append(bound)
+        self._imports.append({**self._imports[-1], **imports} if imports else self._imports[-1])
+        self.generic_visit(node)
+        self._imports.pop()
+        self._bound.pop()
 
     def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         if self._function_depth == 0:
             self._record_definition(node)
         self._function_depth += 1
-        self._bound.append(_bound_names(node))
-        self.generic_visit(node)
-        self._bound.pop()
+        self._enter(node)
         self._function_depth -= 1
 
     def _record_definition(
@@ -334,6 +334,9 @@ def _resolve_call(
 ) -> Definition | None:
     if call.local and not call.on_object:
         return None  # a parameter or nested function, not a top-level definition
+    if call.imports:
+        imports = {**imports, **call.imports}  # a lazy import shadows the module's
+    repo_import = False
     if call.dotted and not call.local:
         head, _, rest = call.dotted.partition(".")
         if head in imports:
@@ -351,12 +354,15 @@ def _resolve_call(
                 return matches[0]
             if imports[head].split(".")[0] not in packages:
                 return None  # a third-party module's function
+            # The repo's own module, but not found there (a re-export through an
+            # `__init__`): any definition can match, as without an object.
+            repo_import = True
 
     candidates = by_simple.get(call.name, [])
     if call.on_object:
         # Unique over every definition, then a method: filtering first would turn a
         # name a module function makes ambiguous (`seen.add()`) into a fresh guess.
-        unique = len(candidates) == 1 and candidates[0].qualified_name in methods
+        unique = len(candidates) == 1 and (repo_import or candidates[0].qualified_name in methods)
         return candidates[0] if unique else None
 
     same_module_guess = f"{_module_name(call.file)}.{call.name}"

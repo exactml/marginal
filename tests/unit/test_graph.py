@@ -316,3 +316,30 @@ def test_build_python_graph_doesnt_guess_a_method_a_module_function_shares_a_nam
     graph = build_python_graph(repo)
 
     assert _callers(graph, "pkg.repo.Store.add") == []
+
+
+def test_build_python_graph_reaches_a_function_re_exported_by_a_package(repo):
+    """`pkg.helper()` where `pkg/__init__.py` re-exports `helper` from `pkg/sub.py`."""
+    _write(repo, "pkg/__init__.py", "from pkg.sub import helper\n")
+    _write(repo, "pkg/sub.py", "def helper():\n    return 1\n")
+    _write(repo, "app/use.py", "import pkg\n\npkg.helper()\n")
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.sub.helper") == [("app/use.py", 3)]
+
+
+def test_build_python_graph_keeps_a_lazy_import_inside_its_own_function(repo):
+    _write(repo, "a/util.py", "def f():\n    return 1\n")
+    _write(repo, "b/util.py", "def f():\n    return 2\n")
+    _write(
+        repo,
+        "app/use.py",
+        "def one():\n    from a import util\n\n    return util.f()\n\n\n"
+        "def two():\n    from b import util\n\n    return util.f()\n",
+    )
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "a.util.f") == [("app/use.py", 4)]
+    assert _callers(graph, "b.util.f") == [("app/use.py", 10)]
