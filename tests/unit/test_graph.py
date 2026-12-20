@@ -305,3 +305,14 @@ def test_build_python_graph_resolves_a_name_its_function_declares_global(repo):
     graph = build_python_graph(repo)
 
     assert _callers(graph, "pkg.index.read") == [("app/use.py", 4)]
+
+
+def test_build_python_graph_doesnt_guess_a_method_a_module_function_shares_a_name_with(repo):
+    """A method-only filter applied first would turn this ambiguous `add` into a guess."""
+    _write(repo, "pkg/repo.py", "class Store:\n    def add(self, x):\n        return x\n")
+    _write(repo, "pkg/math.py", "def add(a, b):\n    return a + b\n")
+    _write(repo, "app/use.py", "def mark(seen):\n    seen.add(1)\n")
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.repo.Store.add") == []

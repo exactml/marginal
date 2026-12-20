@@ -354,8 +354,10 @@ def _resolve_call(
 
     candidates = by_simple.get(call.name, [])
     if call.on_object:
-        candidates = [d for d in candidates if d.qualified_name in methods]
-        return candidates[0] if len(candidates) == 1 else None
+        # Unique over every definition, then a method: filtering first would turn a
+        # name a module function makes ambiguous (`seen.add()`) into a fresh guess.
+        unique = len(candidates) == 1 and candidates[0].qualified_name in methods
+        return candidates[0] if unique else None
 
     same_module_guess = f"{_module_name(call.file)}.{call.name}"
     if same_module_guess in by_qualified:
