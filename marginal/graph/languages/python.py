@@ -31,6 +31,7 @@ class _RawCall:
     on_object: bool = False  # `x.f(...)`: only a method can match, unless `x` is an import
     local: bool = False  # the call's name (or `x` in `x.f`) is bound inside its function
     imports: dict[str, str] | None = None  # imports inside its enclosing functions
+    guarded: bool = False  # `x` in `x.f` is imported in a module-level `try`/`if`
 
 
 @dataclass
@@ -130,6 +131,9 @@ def _parse_file(root: Path, file: str) -> _FileSymbols:
     tree = ast.parse(source, filename=file)
     visitor = _DefinitionVisitor(file, _module_name(file))
     visitor.visit(tree)
+    guarded = _guarded_imports(tree, file)
+    for call in visitor.calls:
+        call.guarded = bool(call.dotted) and call.dotted.partition(".")[0] in guarded
     return _FileSymbols(
         definitions=visitor.definitions,
         calls=visitor.calls,
@@ -149,6 +153,22 @@ def _module_imports(tree: ast.Module, file: str) -> dict[str, str]:
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             bound.pop(node.name, None)  # a later definition replaces the import
     return bound
+
+
+def _guarded_imports(tree: ast.Module, file: str) -> set[str]:
+    """The names a module-level `try`/`if` imports: modules all the same, though
+    which one is unsure (`try: import fast` / `except ImportError: import slow as fast`)."""
+    names: set[str] = set()
+    todo = [node for node in tree.body if not isinstance(node, ast.Import | ast.ImportFrom)]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
+            continue
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names.update(_import_bindings(node, file))
+        else:
+            todo.extend(ast.iter_child_nodes(node))
+    return names
 
 
 def _import_bindings(node: ast.Import | ast.ImportFrom, file: str) -> dict[str, str]:
@@ -357,6 +377,8 @@ def _resolve_call(
             # The repo's own module, but not found there (a re-export through an
             # `__init__`): any definition can match, as without an object.
             repo_import = True
+        elif call.guarded:
+            repo_import = True  # a module, maybe the repo's: as before, any definition
 
     candidates = by_simple.get(call.name, [])
     if call.on_object:

@@ -353,3 +353,23 @@ def test_build_python_graph_reaches_a_re_export_below_a_src_folder(repo):
     graph = build_python_graph(repo)
 
     assert _callers(graph, "src.pkg.sub.helper") == [("tests/test_pkg.py", 3)]
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "try:\n    from pkg import fast\nexcept ImportError:\n    from pkg import slow as fast\n"
+        "\nfast.run()\n",
+        "import sys\n\nif sys.version_info >= (3, 11):\n    from pkg import fast\n"
+        "else:\n    from pkg import slow as fast\n\nfast.run()\n",
+    ],
+    ids=["try", "if"],
+)
+def test_build_python_graph_still_reaches_a_function_through_a_guarded_import(repo, caller):
+    """A module imported in a `try`/`if` is still a module, not an object."""
+    _write(repo, "pkg/fast.py", "def run():\n    return 1\n")
+    _write(repo, "app/use.py", caller)
+
+    graph = build_python_graph(repo)
+
+    assert [line for _, line in _callers(graph, "pkg.fast.run")] == [caller.count("\n")]
