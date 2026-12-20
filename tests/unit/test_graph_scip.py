@@ -961,3 +961,46 @@ def test_a_call_into_a_decorated_definition_survives_the_merge():
     merged = _merge(index, {"shop/order.py"}, source)
 
     assert _sites(merged, "shop.order/Order#calc_total") == [("tests/test_order.py", 5)]
+
+
+_CLASS = "scip-python python shop 0 `shop.change`/Change#"
+
+
+@pytest.mark.parametrize(
+    ("hover", "callable_"),
+    [
+        ("```python\nclass Change:\n```", True),
+        ("```python\n@dataclass(frozen=True)\nclass Change:\n```", True),
+        ("```python\n@decorator(\n    arg,\n)\nclass Change:\n```", True),
+        ("```python\n@dataclass\n@other\nclass Change(Base):\n```", True),
+        ("```python\n@property\ndef change(self) -> int\n```", False),
+    ],
+)
+def test_a_decorated_class_is_callable(hover, callable_):
+    """#441: scip-python puts a class's decorators first in its hover."""
+    assert _is_callable(_CLASS, hover) is callable_
+
+
+def test_a_class_without_a_hover_is_found_from_its_source_line(tmp_path):
+    """#441: a class symbol with no hover is a class when its definition line is one."""
+    from marginal.graph.indexes import scip_pb2
+
+    index = scip_pb2.Index()
+    symbol = "scip-python python shop 0 `shop.levels`/ReviewLevels#"
+    definition = index.documents.add(relative_path="shop/levels.py")
+    definition.occurrences.add(range=[0, 6, 18], symbol=symbol, symbol_roles=1)
+    use = index.documents.add(relative_path="shop/use.py")
+    use.occurrences.add(range=[1, 11, 23], symbol=symbol)
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop" / "levels.py").write_text("class ReviewLevels(BaseModel):\n    pass\n")
+    (tmp_path / "shop" / "use.py").write_text("def make():\n    return ReviewLevels()\n")
+    (tmp_path / "index.scip").write_bytes(index.SerializeToString())
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    _track(tmp_path)
+
+    graph, _ = read_scip_index(tmp_path / "index.scip", tmp_path)
+
+    assert "shop.levels/ReviewLevels" in graph.definitions
+    assert [(s.file, s.line) for s in graph.callers["shop.levels/ReviewLevels"]] == [
+        ("shop/use.py", 2)
+    ]

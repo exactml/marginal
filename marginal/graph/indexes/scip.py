@@ -80,11 +80,19 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
     definitions: dict[str, Definition] = {}
     names: set[str] = set()
     for document in documents:
+        source: list[str] | None = None
         for occurrence in document.occurrences:
             symbol = occurrence.symbol
-            if occurrence.symbol_roles & _DEFINITION_ROLE and _is_callable(
-                symbol, hovers.get(symbol, "")
-            ):
+            if not occurrence.symbol_roles & _DEFINITION_ROLE:
+                continue
+            hover = hovers.get(symbol, "")
+            if not hover and symbol.endswith("#") and not symbol.startswith("local "):
+                # No hover to read: take the definition's own source line.
+                if source is None:
+                    source = _source_lines(repo_root / document.relative_path)
+                line = occurrence.range[0]
+                hover = source[line] if line < len(source) else ""
+            if _is_callable(symbol, hover):
                 name = _qualified_name(symbol)
                 if name in names and symbol not in definitions:
                     # Same path in two packages of a monorepo: keep the full symbol.
@@ -334,10 +342,26 @@ def _is_callable(symbol: str, hover: str) -> bool:
         return False
     if symbol.endswith(")."):
         return True
-    code = _hover_code(hover)
     if symbol.endswith("#"):
-        return code.startswith("class ")
-    return symbol.endswith(".") and bool(_FUNCTION_VALUE.match(code))
+        return _declared_line(hover).startswith("class ")
+    return symbol.endswith(".") and bool(_FUNCTION_VALUE.match(_hover_code(hover)))
+
+
+def _declared_line(hover: str) -> str:
+    """The first code line of a hover after its decorators.
+
+    scip-python puts a class's decorators first (`@dataclass(frozen=True)`,
+    then `class Change:`), and a decorator can span lines (`@d(\n  arg,\n)`).
+    """
+    depth = 0
+    for line in hover.splitlines():
+        code = line.strip()
+        if not code or line.startswith("```"):
+            continue
+        if depth == 0 and not code.startswith("@"):
+            return code
+        depth += sum(code.count(c) for c in "([{") - sum(code.count(c) for c in ")]}")
+    return ""
 
 
 def _constructs(text: list[str], span) -> bool:
