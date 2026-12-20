@@ -343,3 +343,13 @@ def test_build_python_graph_keeps_a_lazy_import_inside_its_own_function(repo):
 
     assert _callers(graph, "a.util.f") == [("app/use.py", 4)]
     assert _callers(graph, "b.util.f") == [("app/use.py", 10)]
+
+
+def test_build_python_graph_reaches_a_re_export_below_a_src_folder(repo):
+    _write(repo, "src/pkg/__init__.py", "from pkg.sub import helper\n")
+    _write(repo, "src/pkg/sub.py", "def helper():\n    return 1\n")
+    _write(repo, "tests/test_pkg.py", "import pkg\n\npkg.helper()\n")
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "src.pkg.sub.helper") == [("tests/test_pkg.py", 3)]
