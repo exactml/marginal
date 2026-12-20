@@ -373,3 +373,17 @@ def test_build_python_graph_still_reaches_a_function_through_a_guarded_import(re
     graph = build_python_graph(repo)
 
     assert [line for _, line in _callers(graph, "pkg.fast.run")] == [caller.count("\n")]
+
+
+def test_build_python_graph_stops_at_a_guarded_import_of_libraries_only(repo):
+    """`try: import ujson as json` / `except: import json`: `json.loads()` is a library's."""
+    _write(repo, "pkg/codec.py", "def loads(text):\n    return text\n")
+    _write(
+        repo,
+        "app/use.py",
+        "try:\n    import ujson as json\nexcept ImportError:\n    import json\n\njson.loads('x')\n",
+    )
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.codec.loads") == []

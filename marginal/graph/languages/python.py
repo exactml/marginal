@@ -40,6 +40,7 @@ class _FileSymbols:
     calls: list[_RawCall] = field(default_factory=list)
     imports: dict[str, str] = field(default_factory=dict)
     methods: set[str] = field(default_factory=set)
+    guarded: dict[str, list[str]] = field(default_factory=dict)
 
 
 def build_python_graph(repo_root: Path | str) -> SymbolGraph:
@@ -94,6 +95,14 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
             continue
         raw_calls.extend(symbols.calls)
         imports[file] = symbols.imports
+        maybe_repo = set()
+        for name, targets in symbols.guarded.items():
+            if any(target.split(".")[0] in packages for target in targets):
+                maybe_repo.add(name)
+            else:  # every branch imports a library: a third-party import all the same
+                imports[file].setdefault(name, targets[0])
+        for call in symbols.calls:
+            call.guarded = bool(call.dotted) and call.dotted.partition(".")[0] in maybe_repo
         methods |= symbols.methods
         for raw in symbols.definitions:
             definition = Definition(
@@ -131,14 +140,12 @@ def _parse_file(root: Path, file: str) -> _FileSymbols:
     tree = ast.parse(source, filename=file)
     visitor = _DefinitionVisitor(file, _module_name(file))
     visitor.visit(tree)
-    guarded = _guarded_imports(tree, file)
-    for call in visitor.calls:
-        call.guarded = bool(call.dotted) and call.dotted.partition(".")[0] in guarded
     return _FileSymbols(
         definitions=visitor.definitions,
         calls=visitor.calls,
         imports=_module_imports(tree, file),
         methods=visitor.methods,
+        guarded=_guarded_imports(tree, file),
     )
 
 
@@ -155,20 +162,21 @@ def _module_imports(tree: ast.Module, file: str) -> dict[str, str]:
     return bound
 
 
-def _guarded_imports(tree: ast.Module, file: str) -> set[str]:
-    """The names a module-level `try`/`if` imports: modules all the same, though
-    which one is unsure (`try: import fast` / `except ImportError: import slow as fast`)."""
-    names: set[str] = set()
+def _guarded_imports(tree: ast.Module, file: str) -> dict[str, list[str]]:
+    """Each name a module-level `try`/`if` imports, with every dotted name it may
+    stand for (`try: import fast` / `except ImportError: import slow as fast`)."""
+    names: dict[str, list[str]] = defaultdict(list)
     todo = [node for node in tree.body if not isinstance(node, ast.Import | ast.ImportFrom)]
     while todo:
         node = todo.pop()
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
             continue
         if isinstance(node, ast.Import | ast.ImportFrom):
-            names.update(_import_bindings(node, file))
+            for name, target in _import_bindings(node, file).items():
+                names[name].append(target)
         else:
             todo.extend(ast.iter_child_nodes(node))
-    return names
+    return dict(names)
 
 
 def _import_bindings(node: ast.Import | ast.ImportFrom, file: str) -> dict[str, str]:
