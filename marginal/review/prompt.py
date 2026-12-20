@@ -312,7 +312,8 @@ def caller_note(site: CallSite, qualified_name: str) -> str | None:
     if site.stale:
         return "from an index built before this change: the line may have moved"
     if site.resolution == "name_only":
-        name = re.split(r"[.:/#]", qualified_name.rstrip("#()."))[-1]
+        # The last identifier: `total` in `pkg.order.total`, `a.ts:Cart.total`, `Cart#total(+1).`
+        name = re.findall(r"[A-Za-z_$][\w$]*", qualified_name)[-1]
         return f"matched by name only: may be a different `{name}`"
     return None
 

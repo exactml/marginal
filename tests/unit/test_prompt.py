@@ -449,7 +449,13 @@ def test_caller_note_names_only_the_callers_to_doubt(site, note):
 
 
 @pytest.mark.parametrize(
-    "qualified_name", ["shop.order.total", "src/a.ts:Cart.total", "shop.order/Cart#total()."]
+    "qualified_name",
+    [
+        "shop.order.total",
+        "src/a.ts:Cart.total",
+        "shop.order/Cart#total().",
+        "shop.order/Cart#total(+1).",
+    ],
 )
 def test_caller_note_names_the_definition_by_its_own_name(qualified_name):
     note = prompt.caller_note(_site("a.py", 1, "name_only"), qualified_name)
