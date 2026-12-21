@@ -82,9 +82,19 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
     imports: dict[str, dict[str, str]] = {}
     methods: set[str] = set()
     unparsed: list[str] = []
-    # Every part of a module path, so `pkg` matches `src/pkg/...`: an import from
-    # outside these is a third-party module.
-    packages = {part for file in files for part in _module_name(file).split(".")}
+    # What an import of the repo's own code can start with: any folder holding a
+    # module (`pkg`, or `shop` under a test fixture), and a module file's own name
+    # only next to it, as Python finds a script's neighbours (`import score`). So a
+    # deeper `pkg/logging.py` doesn't make `import logging` the repo's.
+    packages: set[str] = set()
+    neighbours: dict[str, set[str]] = defaultdict(set)
+    for file in files:
+        parts = _module_name(file).split(".")
+        if Path(file).stem == "__init__":
+            packages.update(parts)
+        else:
+            packages.update(parts[:-1])
+            neighbours[str(Path(file).parent)].add(parts[-1])
 
     for file in files:
         try:
@@ -97,7 +107,8 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
         imports[file] = symbols.imports
         maybe_repo = set()
         for name, targets in symbols.guarded.items():
-            if any(target.split(".")[0] in packages for target in targets):
+            near = packages | neighbours[str(Path(file).parent)]
+            if any(target.split(".")[0] in near for target in targets):
                 maybe_repo.add(name)
             else:  # every branch imports a library: a third-party import all the same
                 imports[file].setdefault(name, targets[0])
@@ -116,7 +127,10 @@ def build_python_graph(repo_root: Path | str) -> SymbolGraph:
 
     callers: dict[str, list[CallSite]] = defaultdict(list)
     for call in raw_calls:
-        target = _resolve_call(call, imports[call.file], by_qualified, by_simple, methods, packages)
+        repo_tops = (packages, neighbours[str(Path(call.file).parent)])
+        target = _resolve_call(
+            call, imports[call.file], by_qualified, by_simple, methods, repo_tops
+        )
         if target is not None:
             callers[target.qualified_name].append(CallSite(file=call.file, line=call.line))
 
@@ -371,7 +385,7 @@ def _resolve_call(
     by_qualified: dict[str, Definition],
     by_simple: dict[str, list[Definition]],
     methods: set[str],
-    packages: set[str],
+    repo_tops: tuple[set[str], set[str]],
 ) -> Definition | None:
     if call.local and not call.on_object:
         return None  # a parameter or nested function, not a top-level definition
@@ -393,7 +407,7 @@ def _resolve_call(
             ]
             if len(matches) == 1:
                 return matches[0]
-            if imports[head].split(".")[0] not in packages:
+            if not any(imports[head].split(".")[0] in tops for tops in repo_tops):
                 return None  # a third-party module's function
             # The repo's own module, but not found there (a re-export through an
             # `__init__`): any definition can match, as without an object.

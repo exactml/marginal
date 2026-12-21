@@ -433,3 +433,24 @@ def test_build_python_graph_lets_an_inner_parameter_win_over_an_outer_lazy_impor
     graph = build_python_graph(repo)
 
     assert _callers(graph, "pkg.utils.parse") == []
+
+
+def test_build_python_graph_stops_at_a_library_a_deeper_repo_file_is_named_after(repo):
+    """`pkg/logging.py` doesn't make `import logging` in `app/` the repo's own module."""
+    _write(repo, "pkg/logging.py", "def setup():\n    return 1\n")
+    _write(repo, "pkg/report.py", "def info(text):\n    return text\n")
+    _write(repo, "app/use.py", "import logging\n\nlogging.info('x')\n")
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.report.info") == []
+
+
+def test_build_python_graph_reaches_a_neighbour_module_imported_by_its_file_name(repo):
+    """A script folder imports its neighbours by file name (`import score`)."""
+    _write(repo, "tools/bench/score.py", "def total(xs):\n    return sum(xs)\n")
+    _write(repo, "tools/bench/run.py", "import score\n\nscore.total([1])\n")
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "tools.bench.score.total") == [("tools/bench/run.py", 3)]
