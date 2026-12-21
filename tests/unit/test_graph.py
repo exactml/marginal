@@ -387,3 +387,35 @@ def test_build_python_graph_stops_at_a_guarded_import_of_libraries_only(repo):
     graph = build_python_graph(repo)
 
     assert _callers(graph, "pkg.codec.loads") == []
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "def use(x):\n    match x:\n        case {'handler': read}:\n            read()\n",
+        "def use(x):\n    match x:\n        case [*read]:\n            read()\n",
+        "def use(x):\n    match x:\n        case {**read}:\n            read()\n",
+    ],
+    ids=["capture", "star", "rest"],
+)
+def test_build_python_graph_never_resolves_a_name_a_match_pattern_binds(repo, caller):
+    _write(repo, "pkg/index.py", "def read(path):\n    return path\n")
+    _write(repo, "app/use.py", caller)
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.index.read") == []
+
+
+def test_build_python_graph_lets_an_inner_lazy_import_win_over_an_outer_local(repo):
+    _write(repo, "pkg/utils.py", "def parse(text):\n    return text\n")
+    _write(
+        repo,
+        "app/use.py",
+        "def outer(utils):\n    def inner():\n        from pkg import utils\n\n"
+        "        return utils.parse('x')\n\n    return inner\n",
+    )
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.utils.parse") == [("app/use.py", 5)]

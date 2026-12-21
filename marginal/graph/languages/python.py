@@ -228,8 +228,10 @@ def _bound_names(
             continue
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
             names.add(node.id)
-        elif isinstance(node, ast.ExceptHandler) and node.name:
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
             names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
         elif isinstance(node, ast.Global | ast.Nonlocal):
             outer.update(node.names)
         elif isinstance(node, ast.Import | ast.ImportFrom):
@@ -313,7 +315,9 @@ class _DefinitionVisitor(ast.NodeVisitor):
                     name=name,
                     dotted=dotted,
                     on_object=isinstance(node.func, ast.Attribute),
-                    local=any(head in bound for bound in self._bound),
+                    # A lazy import of the name in an inner function wins over an outer local.
+                    local=head not in self._imports[-1]
+                    and any(head in bound for bound in self._bound),
                     imports=self._imports[-1] or None,
                 )
             )
