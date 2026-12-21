@@ -419,3 +419,17 @@ def test_build_python_graph_lets_an_inner_lazy_import_win_over_an_outer_local(re
     graph = build_python_graph(repo)
 
     assert _callers(graph, "pkg.utils.parse") == [("app/use.py", 5)]
+
+
+def test_build_python_graph_lets_an_inner_parameter_win_over_an_outer_lazy_import(repo):
+    _write(repo, "pkg/utils.py", "def parse(text):\n    return text\n")
+    _write(
+        repo,
+        "app/use.py",
+        "def outer():\n    from pkg import utils\n\n    def inner(utils):\n"
+        "        return utils.parse('x')\n\n    return inner\n",
+    )
+
+    graph = build_python_graph(repo)
+
+    assert _callers(graph, "pkg.utils.parse") == []

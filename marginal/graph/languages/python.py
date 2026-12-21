@@ -282,8 +282,9 @@ class _DefinitionVisitor(ast.NodeVisitor):
         self._scope: list[str] = [module_name] if module_name else []
         self._module_depth = len(self._scope)
         self._function_depth = 0
-        self._bound: list[set[str]] = []  # names each enclosing function binds
-        self._imports: list[dict[str, str]] = [{}]  # the imports inside them, inner last
+        # Each enclosing function's own names and lazy imports, innermost last.
+        self._bound: list[tuple[set[str], dict[str, str]]] = []
+        self._imports: list[dict[str, str]] = [{}]  # their lazy imports merged, inner wins
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         if self._function_depth == 0:
@@ -315,18 +316,26 @@ class _DefinitionVisitor(ast.NodeVisitor):
                     name=name,
                     dotted=dotted,
                     on_object=isinstance(node.func, ast.Attribute),
-                    # A lazy import of the name in an inner function wins over an outer local.
-                    local=head not in self._imports[-1]
-                    and any(head in bound for bound in self._bound),
+                    local=self._is_local(head),
                     imports=self._imports[-1] or None,
                 )
             )
         self.generic_visit(node)
 
+    def _is_local(self, name: str) -> bool:
+        """`name` is bound inside an enclosing function; the innermost one that binds
+        it decides, and binding it by a lazy import makes it an import, not a local."""
+        for bound, imports in reversed(self._bound):
+            if name in imports:
+                return False
+            if name in bound:
+                return True
+        return False
+
     def _enter(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> None:
         """Visit a function's body with the names and imports it binds in scope."""
         bound, imports = _bound_names(node, self.file)
-        self._bound.append(bound)
+        self._bound.append((bound, imports))
         self._imports.append({**self._imports[-1], **imports} if imports else self._imports[-1])
         self.generic_visit(node)
         self._imports.pop()
