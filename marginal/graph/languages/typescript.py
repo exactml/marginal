@@ -7,6 +7,7 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from marginal.graph.schema import CallSite, Definition, SymbolGraph
 
@@ -140,7 +141,7 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
             continue
         # `x.f()` never means this file's own top-level `f`, not even through an import.
         target = None if call.head is not None else by_qualified.get(f"{call.file}:{call.name}")
-        how = "same_file"
+        how: Literal["same_file", "name_only"] = "same_file"
         if target is None:
             how = "name_only"
             candidates = by_simple.get(call.name, [])
