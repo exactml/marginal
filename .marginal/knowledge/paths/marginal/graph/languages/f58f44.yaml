@@ -1,0 +1,14 @@
+repo: marginal
+kind: decision
+statement: Without an index, a call on an object (`x.f()`) matches only a method, and
+  only when no other definition shares its name, unless `x` is an import; a call to
+  a name bound inside its function (a parameter, a nested `def`, a `const`) matches
+  nothing. This holds for Python and TypeScript.
+why: The built-in code graph linked some calls to the wrong definition, so a review
+  showed "callers" that don't call the changed code (`response.read()` as a caller
+  of `graph/index.py::read`, `JSON.parse()` as a caller of `App.tsx::parse`).
+about: marginal/graph/languages/
+source: marginal/graph/languages/python.py:65
+pr: 454
+author: exactml
+supersedes: b56314

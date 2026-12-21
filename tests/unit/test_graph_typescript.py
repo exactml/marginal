@@ -214,6 +214,7 @@ def test_a_jsx_element_counts_as_a_call_to_its_component(repo):
     _write(
         repo,
         "src/App.tsx",
+        "import * as ui from './ui';\n"
         "export function App() {\n"
         "  return (\n"
         "    <div>\n"
@@ -226,8 +227,8 @@ def test_a_jsx_element_counts_as_a_call_to_its_component(repo):
 
     graph = build_typescript_graph(repo)
 
-    assert _callers(graph, "src/Button.tsx:Button") == [("src/App.tsx", 4)]
-    assert _callers(graph, "src/Panel.tsx:Panel") == [("src/App.tsx", 5)]
+    assert _callers(graph, "src/Button.tsx:Button") == [("src/App.tsx", 5)]
+    assert _callers(graph, "src/Panel.tsx:Panel") == [("src/App.tsx", 6)]
     assert _callers(graph, "src/div.ts:div") == []
 
 
@@ -323,3 +324,133 @@ def test_a_typescript_crash_keeps_the_python_graph(repo, monkeypatch, capsys):
 
     assert set(graph.definitions) == {"pkg.a.helper"}
     assert "parser blew up" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "export const load = (text: string) => JSON.parse(text);\n",
+        "export function pick(seen: Set<string>) {\n  seen.parse('k');\n}\n",
+        "export class Form {\n  read() {\n    return this.parse();\n  }\n}\n",
+        "export const load = () => api.client.parse();\n",
+    ],
+    ids=["global", "parameter", "this", "chain"],
+)
+def test_a_call_on_an_object_never_reaches_a_module_function(repo, caller):
+    """#442: `JSON.parse(...)` isn't a call to the repo's only top-level `parse`."""
+    _write(repo, "src/App.tsx", "export function parse(text: string) {}\n")
+    _write(repo, "src/use.ts", caller)
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/App.tsx:parse") == []
+
+
+def test_a_call_on_an_imported_namespace_still_reaches_its_function(repo):
+    _write(repo, "src/utils.ts", "export function parse(text: string) {}\n")
+    _write(repo, "src/use.ts", "import * as utils from './utils';\nutils.parse('x');\n")
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/utils.ts:parse") == [("src/use.ts", 2)]
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "export function show(keyOf: (f: F) => string, f: F) {\n  return keyOf(f);\n}\n",
+        "export const show = ({ keyOf }: Props) => keyOf(1);\n",
+        "export function show() {\n  const keyOf = (f: F) => f.id;\n  return keyOf(1);\n}\n",
+        "export function show() {\n  return keyOf(1);\n  function keyOf(f) {}\n}\n",
+        "export function show(xs) {\n  for (const keyOf of xs) keyOf();\n}\n",
+    ],
+    ids=["parameter", "destructured-parameter", "const", "hoisted-function", "for-of"],
+)
+def test_a_locally_bound_name_never_reaches_a_top_level_definition(repo, caller):
+    """#442: a `keyOf` parameter isn't the repo's top-level `keyOf`."""
+    _write(repo, "src/Reviews.tsx", "export function keyOf(f: F) {}\n")
+    _write(repo, "src/Quality.tsx", caller)
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/Reviews.tsx:keyOf") == []
+
+
+def test_a_default_value_reads_the_outer_name(repo):
+    _write(repo, "src/Reviews.tsx", "export function keyOf(f: F) {}\n")
+    _write(repo, "src/Quality.tsx", "export function show(k = keyOf(1)) {}\n")
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/Reviews.tsx:keyOf") == [("src/Quality.tsx", 1)]
+
+
+def test_doesnt_guess_a_method_a_module_function_shares_a_name_with(repo):
+    _write(repo, "src/store.ts", "export class Store {\n  add(x: number) {}\n}\n")
+    _write(repo, "src/Cost.tsx", "export function add(a: number, b: number) {}\n")
+    _write(repo, "src/use.ts", "export const mark = (seen: Set<number>) => seen.add(1);\n")
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/store.ts:Store.add") == []
+
+
+def test_a_javascript_module_function_still_makes_a_method_call_ambiguous(repo):
+    """Preferring `.ts` over `.js` must not drop the function that makes `add` ambiguous."""
+    _write(repo, "src/store.ts", "export class Store {\n  add(x: number) {}\n}\n")
+    _write(repo, "lib/math.js", "export function add(a, b) {}\n")
+    _write(repo, "src/use.ts", "export const mark = (seen: Set<number>) => seen.add(1);\n")
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/store.ts:Store.add") == []
+
+
+@pytest.mark.parametrize(
+    ("caller", "line"),
+    [
+        ("const utils = require('./utils');\nutils.parse('x');\n", 2),
+        (
+            "export function load() {\n"
+            "  const utils = require('./utils');\n"
+            "  return utils.parse('x');\n"
+            "}\n",
+            3,
+        ),
+        ("import utils = require('./utils');\nutils.parse('x');\n", 2),
+    ],
+    ids=["require", "require-in-function", "import-require"],
+)
+def test_a_call_on_a_required_module_still_reaches_its_function(repo, caller, line):
+    _write(repo, "src/utils.ts", "export function parse(text: string) {}\n")
+    _write(repo, "src/use.ts", caller)
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/utils.ts:parse") == [("src/use.ts", line)]
+
+
+def test_an_import_alias_binds_only_the_alias(repo):
+    """`{ client as api }` binds `api`; `client.parse()` is on some other object."""
+    _write(repo, "src/utils.ts", "export function parse(text: string) {}\n")
+    _write(
+        repo,
+        "src/use.ts",
+        "import { client as api } from './x';\nconst client = make();\nclient.parse('x');\n",
+    )
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/utils.ts:parse") == []
+
+
+def test_a_call_through_an_import_never_means_the_files_own_function(repo):
+    _write(
+        repo,
+        "src/a.ts",
+        "import * as path from 'path';\nexport function join() {}\npath.join('x');\njoin();\n",
+    )
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/a.ts:join") == [("src/a.ts", 4)]
