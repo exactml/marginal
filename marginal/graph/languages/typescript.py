@@ -138,9 +138,12 @@ def build_typescript_graph(repo_root: Path | str) -> SymbolGraph:
     for call in raw_calls:
         if call.local:
             continue
-        target = None if call.on_object else by_qualified.get(f"{call.file}:{call.name}")
+        # `x.f()` never means this file's own top-level `f`, not even through an import.
+        target = None if call.head is not None else by_qualified.get(f"{call.file}:{call.name}")
         if target is None:
             candidates = by_simple.get(call.name, [])
+            if call.head is not None and not call.on_object:  # through an import: elsewhere
+                candidates = [c for c in candidates if c.file != call.file]
             # On an object, only a method matches, and a module function with the same
             # name (a method's class comes first: `file:Cart.save`) makes it ambiguous.
             if call.on_object and any(

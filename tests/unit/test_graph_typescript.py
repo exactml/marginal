@@ -442,3 +442,15 @@ def test_an_import_alias_binds_only_the_alias(repo):
     graph = build_typescript_graph(repo)
 
     assert _callers(graph, "src/utils.ts:parse") == []
+
+
+def test_a_call_through_an_import_never_means_the_files_own_function(repo):
+    _write(
+        repo,
+        "src/a.ts",
+        "import * as path from 'path';\nexport function join() {}\npath.join('x');\njoin();\n",
+    )
+
+    graph = build_typescript_graph(repo)
+
+    assert _callers(graph, "src/a.ts:join") == [("src/a.ts", 4)]
