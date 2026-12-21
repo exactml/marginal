@@ -1,0 +1,10 @@
+repo: marginal
+kind: rule
+statement: The review-quality benchmark runs only for major releases; minor and patch
+  releases do not run it.
+why: It should run **only for major releases** (`vX.0.0`). Today `cut-release` Step
+  5 can start it for any release, and `review-quality.yml` accepts any ref.
+about: docs/adr/0008-review-quality-benchmark.md
+source: docs/adr/0008-review-quality-benchmark.md:41
+pr: 434
+author: exactml

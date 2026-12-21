@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: Index callers in a file no source builder reads are marked stale unless
+  the index is proven current for that file (status known, file unchanged, text check
+  passes); when that can't be confirmed, they count as stale.
+why: For a file no source builder reads (Go, Java, TS without `ts`), the index's data
+  is kept even after the file changed, and nobody is told the lines may have moved.
+about: marginal/graph/reconcile.py
+source: marginal/graph/reconcile.py:53
+pr: 455
+author: exactml

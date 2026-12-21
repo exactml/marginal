@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: A local symbol that comes right after `as` on an import line doesn't count
+  as an unresolved import.
+why: 'scip-python names the alias in `import shop.order as so` a local symbol
+
+  even when the import resolves.'
+about: marginal/graph/indexes/scip.py
+source: marginal/graph/indexes/scip.py:128
+pr: 430
+author: exactml

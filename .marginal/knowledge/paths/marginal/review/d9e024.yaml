@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: Doubt notes on guessed or stale links are shown only in the caller section
+  of the prompt, not in the callee section.
+why: the caller section is where a guessed edge puts a wrong snippet in front of the
+  model
+about: marginal/review/prompt.py
+source: marginal/review/prompt.py:283
+pr: 455
+author: exactml

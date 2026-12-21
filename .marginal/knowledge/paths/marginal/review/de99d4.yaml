@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: When the PR map is cut to size, file names are kept first, then changed
+  definitions, then calls.
+why: a file name is what stops a level reporting a module the PR adds as missing.
+about: marginal/review/prompt.py
+source: marginal/review/prompt.py:276
+pr: 420
+author: exactml

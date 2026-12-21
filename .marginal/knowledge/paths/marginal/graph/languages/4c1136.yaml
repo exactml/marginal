@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: The built-in Python graph resolves a call through the file's module-level
+  imports before the same-module and unique-name rules.
+why: SCIP resolves all of these, but most repos have no index, so this is what they
+  get.
+about: marginal/graph/languages/python.py
+source: marginal/graph/languages/python.py:94
+pr: 414
+author: exactml

@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: In a split review, a finding one level reports on lines inside another
+  level's diff is left out; only the level that read those lines in full can post
+  on them.
+why: It sees those lines only through the map, so a cheap level could otherwise judge
+  a deep file from one line, or two levels could post the same bug twice.
+about: marginal/cli/review.py
+source: marginal/cli/review.py:1493
+pr: 420
+author: exactml

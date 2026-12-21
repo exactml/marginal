@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: Change detection reports one of three named outcomes (known, unknown, too_many)
+  instead of encoding them as an empty set, a set, or None.
+why: where "unknown" and "nothing changed" looked the same
+about: marginal/graph/changes.py
+source: marginal/graph/changes.py:31
+pr: 418
+author: exactml

@@ -1,0 +1,9 @@
+repo: marginal
+kind: rule
+statement: Build the SCIP index after the project's own dependency install.
+why: 'build the index **after** the project''s own dependency install, with `continue-on-error:
+  true`.'
+about: README.md
+source: README.md:463
+pr: 431
+author: exactml

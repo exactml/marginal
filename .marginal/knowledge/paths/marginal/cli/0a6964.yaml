@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: What people wrote and dependency release notes are the first context dropped
+  to fit the prompt budget, before replies and callers.
+why: They go after what people wrote and release notes, which are the least targeted
+  context.
+about: marginal/cli/review.py
+source: tests/unit/test_cli.py:5374
+pr: 421
+author: exactml

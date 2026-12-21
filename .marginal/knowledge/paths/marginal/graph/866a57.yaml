@@ -1,0 +1,9 @@
+repo: marginal
+kind: decision
+statement: A git failure on the compare path of change detection ends change detection
+  instead of propagating as an exception.
+why: A failure there reached `graph_and_context` and the review lost all caller context.
+about: marginal/graph/changes.py
+source: marginal/graph/changes.py:89
+pr: 422
+author: exactml

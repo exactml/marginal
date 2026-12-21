@@ -1,0 +1,11 @@
+repo: marginal
+kind: rule
+statement: Only unresolved imports of the repo's own modules cause a file to be taken
+  from the built-in graph; unresolved third-party imports are ignored.
+why: third-party imports (`airflow`, `pandas`) stay unresolved in a good index too
+  (24% in the installed index above) and don't matter, since marginal only needs callers
+  of the repo's own code.
+about: marginal/graph/indexes/scip.py
+source: marginal/graph/indexes/scip.py:182
+pr: 430
+author: exactml

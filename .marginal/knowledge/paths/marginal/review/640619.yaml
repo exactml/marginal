@@ -1,0 +1,10 @@
+repo: marginal
+kind: rule
+statement: A caller linked only because it is the sole definition with that name is
+  shown to the model with a note that it may be a different definition.
+why: A review mixes callers of very different quality, and the model can't tell them
+  apart
+about: marginal/review/prompt.py
+source: marginal/review/prompt.py:314
+pr: 455
+author: exactml

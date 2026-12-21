@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: When an index couldn't resolve a file's imports of the repo's own code,
+  marginal falls back to the built-in graph for that file and only writes a note to
+  the job log; it doesn't post a warning on the PR.
+why: 'A PR author can''t act on it: it''s how the workflow builds the index, not the
+  PR.'
+about: marginal/graph/reconcile.py
+source: marginal/graph/reconcile.py:55
+pr: 430
+author: exactml

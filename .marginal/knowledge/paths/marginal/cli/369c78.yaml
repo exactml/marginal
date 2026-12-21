@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: The PR map of other levels' files is the last droppable context to go when
+  trimming to the prompt budget.
+why: 'PR map (other levels'' files): without it a level can report a file the PR adds
+  as missing'
+about: marginal/cli/review.py
+source: marginal/cli/review.py:1419
+pr: 421
+author: exactml

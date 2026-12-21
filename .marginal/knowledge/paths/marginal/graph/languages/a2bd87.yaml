@@ -1,0 +1,13 @@
+repo: marginal
+kind: decision
+statement: For calls on non-imported TS/JS objects, the built-in graph matches only
+  methods.
+why: 'The built-in code graph linked some calls to the wrong definition, so a review
+  showed "callers" that don''t call the changed code: `response.read()` as a caller
+  of `graph/index.py::read`, `JSON.parse()` as a caller of `App.tsx::parse`, a `keyOf`
+  parameter as a caller of `Reviews.tsx::keyOf`.'
+about: marginal/graph/languages/typescript.py
+source: marginal/graph/languages/typescript.py:148
+pr: 454
+author: exactml
+supersedes: b56314

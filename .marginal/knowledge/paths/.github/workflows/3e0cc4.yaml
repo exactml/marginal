@@ -1,0 +1,10 @@
+repo: marginal
+kind: decision
+statement: marginal's own review workflow builds the Python SCIP index without an
+  index-setup step that installs dependencies.
+why: 'No `index-setup`: marginal''s callers are inside the repo, so the index doesn''t
+  need dependencies installed.'
+about: .github/workflows/marginal.yml
+source: .github/workflows/marginal.yml:38
+pr: 412
+author: exactml
