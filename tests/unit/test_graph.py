@@ -454,3 +454,28 @@ def test_build_python_graph_reaches_a_neighbour_module_imported_by_its_file_name
     graph = build_python_graph(repo)
 
     assert _callers(graph, "tools.bench.score.total") == [("tools/bench/run.py", 3)]
+
+
+def _how(graph, name):
+    return [(s.source, s.resolution) for s in graph.callers.get(name, [])]
+
+
+def test_build_python_graph_records_how_each_caller_was_linked(repo):
+    _write(
+        repo, "pkg/money.py", "def total(xs):\n    return sum(xs)\n\n\ndef tax():\n    return 1\n"
+    )
+    _write(repo, "pkg/cart.py", "class Cart:\n    def checkout(self):\n        return 1\n")
+    _write(
+        repo,
+        "app/use.py",
+        "from pkg.money import total\n\n\ndef local():\n    return 0\n\n\n"
+        "def pay(cart):\n    return total([1]) + local() + tax() + cart.checkout()\n",
+    )
+
+    graph = build_python_graph(repo)
+
+    assert _how(graph, "pkg.money.total") == [("ast", "import")]
+    assert _how(graph, "app.use.local") == [("ast", "same_file")]
+    assert _how(graph, "pkg.money.tax") == [("ast", "name_only")]
+    assert _how(graph, "pkg.cart.Cart.checkout") == [("ast", "name_only")]
+    assert not any(s.stale for sites in graph.callers.values() for s in sites)

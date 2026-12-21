@@ -7,6 +7,7 @@ builders here fold the diff and its context in around it.
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -263,7 +264,11 @@ def graph_context_section(
             c.definition.line_end - c.definition.line_start,
         ),
     )
-    pending: list[Iterator[CallSite] | None] = [iter(c.callers) for c in ordered]
+    # Within a definition, callers to doubt come last: a guess, then a stale line.
+    pending: list[Iterator[CallSite] | None] = [
+        iter(sorted(c.callers, key=lambda s: (s.stale, s.resolution == "name_only")))
+        for c in ordered
+    ]
     picked: list[list[str]] = [[] for _ in ordered]
     shown: set[str] = set()
     remaining = MAX_GRAPH_CONTEXT_CALLERS
@@ -275,7 +280,9 @@ def graph_context_section(
                 snippet = _read_snippet(repo_root, site.file, site.line)
                 if snippet is not None:
                     location = f"{site.file}:{site.line}"
-                    picked[i].append(f"{location}\n{snippet}")
+                    note = caller_note(site, ordered[i].definition.qualified_name)
+                    label = f"{location}  ({note})" if note else location
+                    picked[i].append(f"{label}\n{snippet}")
                     shown.add(location)
                     remaining -= 1
                     break
@@ -295,6 +302,20 @@ def graph_context_section(
         + "\n\n".join(blocks),
         shown,
     )
+
+
+def caller_note(site: CallSite, qualified_name: str) -> str | None:
+    """A plain-language note on a caller the model should doubt, else None.
+
+    No engine names: the model only needs to know why a line may not fit.
+    """
+    if site.stale:
+        return "from an index built before this change: the line may have moved"
+    if site.resolution == "name_only":
+        # The last identifier: `total` in `pkg.order.total`, `a.ts:Cart.total`, `Cart#total(+1).`
+        name = re.findall(r"(?:[^\W\d]|\$)[\w$]*", qualified_name)[-1]
+        return f"matched by name only: may be a different `{name}`"
+    return None
 
 
 def build_callees_section(

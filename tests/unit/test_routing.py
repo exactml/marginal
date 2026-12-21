@@ -48,7 +48,8 @@ def file(name, added=0, removed=0, **patch_args):
 def changed(name, file_name, callers=()):
     definition = Definition(qualified_name=name, file=file_name, line_start=1, line_end=9)
     return ChangedDefinition(
-        definition=definition, callers=[CallSite(file=f, line=1) for f in callers]
+        definition=definition,
+        callers=[CallSite(source="ast", resolution="import", file=f, line=1) for f in callers],
     )
 
 
@@ -137,7 +138,13 @@ def test_outside_callers_needs_the_code_graph():
 
 
 def test_a_file_linked_to_a_deep_file_is_deep():
-    graph = SymbolGraph(callers={"auth.check": [CallSite(file="tests/test_auth.py", line=3)]})
+    graph = SymbolGraph(
+        callers={
+            "auth.check": [
+                CallSite(source="ast", resolution="import", file="tests/test_auth.py", line=3)
+            ]
+        }
+    )
 
     routes = route_files(
         [file("src/auth/check.py", added=2), file("tests/test_auth.py", added=4)],
@@ -155,8 +162,8 @@ def test_a_file_linked_to_a_deep_file_is_deep():
 def test_a_chain_of_links_reaches_the_highest_level():
     graph = SymbolGraph(
         callers={
-            "b.f": [CallSite(file="src/a.py", line=1)],
-            "c.g": [CallSite(file="src/b.py", line=1)],
+            "b.f": [CallSite(source="ast", resolution="import", file="src/a.py", line=1)],
+            "c.g": [CallSite(source="ast", resolution="import", file="src/b.py", line=1)],
         }
     )
 
@@ -171,7 +178,13 @@ def test_a_chain_of_links_reaches_the_highest_level():
 
 
 def test_unlinked_files_keep_their_own_level():
-    graph = SymbolGraph(callers={"auth.check": [CallSite(file="src/auth/other.py", line=3)]})
+    graph = SymbolGraph(
+        callers={
+            "auth.check": [
+                CallSite(source="ast", resolution="import", file="src/auth/other.py", line=3)
+            ]
+        }
+    )
 
     routes = route_files(
         [file("src/auth/check.py", added=2), file("docs/a.md", added=4)],

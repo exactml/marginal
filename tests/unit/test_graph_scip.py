@@ -955,7 +955,11 @@ def test_a_call_into_a_decorated_definition_survives_the_merge():
                 line_end=4,
             )
         },
-        callers={"shop.order.Order.calc_total": [CallSite(file="tests/test_order.py", line=5)]},
+        callers={
+            "shop.order.Order.calc_total": [
+                CallSite(source="ast", resolution="import", file="tests/test_order.py", line=5)
+            ]
+        },
     )
 
     merged = _merge(index, {"shop/order.py"}, source)
@@ -1004,3 +1008,52 @@ def test_a_class_without_a_hover_is_found_from_its_source_line(tmp_path):
     assert [(s.file, s.line) for s in graph.callers["shop.levels/ReviewLevels"]] == [
         ("shop/use.py", 2)
     ]
+
+
+def _go_repo(tmp_path):
+    """`main.go` calls `Total` in `order.go`; no source builder reads Go."""
+    from marginal.graph.schema import CallSite, Definition, SymbolGraph
+
+    (tmp_path / "order.go").write_text("func Total() {}\n")
+    (tmp_path / "main.go").write_text("Total()\n")
+    return SymbolGraph(
+        definitions={
+            "shop/order/Total": Definition(
+                qualified_name="shop/order/Total", file="order.go", line_start=1, line_end=1
+            )
+        },
+        callers={
+            "shop/order/Total": [
+                CallSite(file="main.go", line=1, source="scip", resolution="symbol")
+            ]
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "changed", "text_check_passes", "stale"),
+    [
+        ("known", set(), True, False),
+        ("known", {"main.go"}, True, True),
+        ("unknown", set(), True, True),
+        ("uncompared", set(), True, True),
+        ("too_many", set(), True, True),
+        ("known", set(), False, True),
+    ],
+    ids=["proven-current", "changed", "no-commit-file", "uncompared", "too-many", "text-check"],
+)
+def test_a_file_no_source_builder_reads_is_stale_unless_proven_current(
+    tmp_path, status, changed, text_check_passes, stale
+):
+    """#445: index data kept for an unread file is flagged when it may be out of date."""
+    from marginal.graph.changes import Changes
+    from marginal.graph.reconcile import SymbolReconciler
+    from marginal.graph.schema import SymbolGraph
+
+    index = _go_repo(tmp_path)
+    files = {"order.go", "main.go"} if text_check_passes else {"order.go"}
+    reconciler = SymbolReconciler(tmp_path, lambda f: f.endswith(".py"), "index.scip")
+
+    graph = reconciler.reconcile(index, files, SymbolGraph(), Changes(status, frozenset(changed)))
+
+    assert [s.stale for s in graph.callers["shop/order/Total"]] == [stale]

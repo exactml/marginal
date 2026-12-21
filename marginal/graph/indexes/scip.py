@@ -122,7 +122,12 @@ def read_scip_index(index: Path, repo_root: Path) -> tuple[SymbolGraph, set[str]
                 and (not occurrence.symbol.endswith("#") or _constructs(text, occurrence.range))
             ):
                 callers[definitions[occurrence.symbol].qualified_name].append(
-                    CallSite(file=document.relative_path, line=line + 1)
+                    CallSite(
+                        file=document.relative_path,
+                        line=line + 1,
+                        source="scip",
+                        resolution="symbol",
+                    )
                 )
 
     by_name = {d.qualified_name: d for d in definitions.values()}

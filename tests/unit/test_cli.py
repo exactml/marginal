@@ -2121,11 +2121,15 @@ def test_build_graph_context_section_skips_unreadable_callers_to_reach_a_readabl
         qualified_name="pkg.a.helper", file="pkg/a.py", line_start=1, line_end=2
     )
     unreadable_callers = [
-        CallSite(file=f"missing_{i}.py", line=1) for i in range(MAX_GRAPH_CONTEXT_CALLERS)
+        CallSite(source="ast", resolution="import", file=f"missing_{i}.py", line=1)
+        for i in range(MAX_GRAPH_CONTEXT_CALLERS)
     ]
     changed = ChangedDefinition(
         definition=definition,
-        callers=[*unreadable_callers, CallSite(file="readable.py", line=2)],
+        callers=[
+            *unreadable_callers,
+            CallSite(source="ast", resolution="import", file="readable.py", line=2),
+        ],
     )
 
     section = build_graph_context_section([changed], str(tmp_path))
@@ -5080,7 +5084,10 @@ def test_build_graph_context_section_shares_callers_fairly_and_puts_tests_last(t
     def changed(name, file, start, end, caller_lines):
         return ChangedDefinition(
             definition=Definition(qualified_name=name, file=file, line_start=start, line_end=end),
-            callers=[CallSite(file="lib.py", line=n) for n in caller_lines],
+            callers=[
+                CallSite(source="ast", resolution="import", file="lib.py", line=n)
+                for n in caller_lines
+            ],
         )
 
     context = [
@@ -5368,14 +5375,18 @@ def _review_with_all_context(
         definition=Definition(
             qualified_name="shop.cart.total", file="shop/cart.py", line_start=1, line_end=10
         ),
-        callers=[CallSite(file="shop/checkout.py", line=3)],
+        callers=[CallSite(source="ast", resolution="import", file="shop/checkout.py", line=3)],
     )
     cents = Definition(
         qualified_name="shop.money.cents", file="shop/money.py", line_start=1, line_end=2
     )
     graph = SymbolGraph(
         definitions={cents.qualified_name: cents},
-        callers={cents.qualified_name: [CallSite(file="shop/cart.py", line=2)]},
+        callers={
+            cents.qualified_name: [
+                CallSite(source="ast", resolution="import", file="shop/cart.py", line=2)
+            ]
+        },
     )
     markers = [
         "Release notes for",
@@ -5612,8 +5623,8 @@ def test_context_used_deduplicates_across_split_levels(tmp_path, monkeypatch):
         definitions={helper.qualified_name: helper},
         callers={
             helper.qualified_name: [
-                CallSite(file="shop/a.py", line=2),
-                CallSite(file="shop/b.py", line=2),
+                CallSite(source="ast", resolution="import", file="shop/a.py", line=2),
+                CallSite(source="ast", resolution="import", file="shop/b.py", line=2),
             ]
         },
     )
@@ -5640,7 +5651,7 @@ def test_build_finding_prompt_honors_explicit_callers_none(tmp_path):
         definition=Definition(
             qualified_name="shop.cart.total", file="shop/cart.py", line_start=1, line_end=2
         ),
-        callers=[CallSite(file="shop/caller.py", line=1)],
+        callers=[CallSite(source="ast", resolution="import", file="shop/caller.py", line=1)],
     )
     files = [
         {
@@ -5660,7 +5671,7 @@ def test_context_used_deduplicates_shared_caller_site(tmp_path, monkeypatch):
     (tmp_path / "shop").mkdir()
     (tmp_path / "shop" / "use.py").write_text("a() + b()\n")
     files = [{"filename": "shop/a.py", "patch": "@@ -1 +1 @@\n-def a(): pass\n+def a(): return 1"}]
-    site = CallSite(file="shop/use.py", line=1)
+    site = CallSite(source="ast", resolution="import", file="shop/use.py", line=1)
     changed = [
         ChangedDefinition(
             definition=Definition(
