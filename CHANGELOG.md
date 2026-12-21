@@ -2,6 +2,84 @@
 
 <!-- towncrier release notes start -->
 
+## marginal v0.8.0, 2026-12-21
+
+### Breaking Changes
+
+### Security
+
+### New Features
+
+- A review whose prompts are over `review.max_prompt_tokens` now leaves out extra context one section at a time, least important first: dependency release notes, what people wrote about the change, callers, then the map of other levels' files. It stops as soon as the prompts fit and is reviewed, instead of being skipped. The diff, instructions, policies, accepted knowledge and maintainer replies are never left out, so a review still too big without the extra context is skipped as before. The log names each section that was left out.
+
+  ([ISSUE-381](https://github.com/exactml/marginal/issues/381))
+
+- The review summary now includes a `Context:` line listing what extra context the review used (callers, callees, enclosing functions, accepted rules) and any section dropped to stay within `review.max_prompt_tokens`. Reviews with no extra context leave the line out.
+
+  ([ISSUE-382](https://github.com/exactml/marginal/issues/382),
+  [PR-428](https://github.com/exactml/marginal/pull/428) by [@kantarcise](https://github.com/kantarcise))
+
+- The review prompt now shows the whole function or method around each change, read from the pull request's head, next to the diff. Before, the model saw only the changed lines and three lines around them, so it could miss a lock taken at the top of the function or an early return at the bottom. Lines the diff already shows aren't repeated, a function longer than 80 lines is cut to the part around the change, and the section holds at most 400 lines. It needs the code graph, so a change outside any function, or in a language without a graph, adds nothing. Over `review.max_prompt_tokens`, it is left out after the callers and before the map of other levels' files.
+
+  ([ISSUE-383](https://github.com/exactml/marginal/issues/383))
+
+- With the code graph on, the review now also shows the model the definitions a pull request's added lines call: each one's signature and the first lines of its body, up to 10. Before, the model saw who calls the changed code but not what the new code calls, so an added `amount = to_money(order.total())` could pass review even when `to_money` returns a `float` the PR just moved away from. A callee the PR itself changes isn't repeated, and a call the graph can't resolve is left out. Over `review.max_prompt_tokens`, these go before the callers.
+
+  ([ISSUE-384](https://github.com/exactml/marginal/issues/384))
+
+### Improvements
+
+- A SCIP index built before the project was installed no longer costs the review its callers. A Python file whose imports of the repo's own code the index couldn't resolve (a `src/` layout that wasn't installed first) now takes its callers from the built-in code graph, with one note in the job log
+
+  ([ISSUE-390](https://github.com/exactml/marginal/issues/390))
+
+- In the built-in code graph (no SCIP index, or a file changed since it was built), a Python call is now matched through the file's imports: `from a import f as g`, `import a.b as m`, `m.f(...)` and relative imports resolve, even when two files define a function with the same name. Before, those callers were missing from the review.
+
+  ([ISSUE-407](https://github.com/exactml/marginal/issues/407))
+
+- With a SCIP index, a git failure while listing the files changed since it was built no longer drops all caller context from the review. When the index's commit isn't in the clone and GitHub's compare API can't list the changes, every file the built-in code graph reads now comes from source, with a warning, instead of trusting the index as it is. A file whose index calls go through `const { calcTotal: ct } = require(...)` keeps its precise callers, and an indexed minified file with very long lines is checked in linear time instead of quadratic.
+
+  ([ISSUE-409](https://github.com/exactml/marginal/issues/409))
+
+- Added `timeout-minutes: 10` to the `review` and `propose` jobs in `.github/workflows/marginal.yml`, the `marginal init` workflow template, and the quickstart workflow example in `README.md` so stalled runs fail fast instead of waiting GitHub's 6-hour default
+
+  ([ISSUE-415](https://github.com/exactml/marginal/issues/415),
+  [PR-416](https://github.com/exactml/marginal/pull/416) by [@ShashankS1011](https://github.com/ShashankS1011))
+
+- The built-in code graph no longer shows calls on another object (`response.read()`, `JSON.parse()`, `seen.add()`) or calls to a name bound inside the calling function (a parameter, a nested `def`, a `const`) as callers of a top-level definition with the same name, in Python and TypeScript. On marginal's own code this removes 85 wrong Python callers and 9 wrong TypeScript ones, with no true caller lost. A lazy import inside a function now resolves like a module-level one.
+
+  ([ISSUE-442](https://github.com/exactml/marginal/issues/442))
+
+- Each caller in the code graph now records who found it (a SCIP index, Python's `ast`, or tree-sitter), how it was linked (by symbol, through an import, in the same file, or by name only), and whether it comes from an index built before its file changed. The review prompt adds a short note to the two kinds of callers the model should doubt: one matched by name only (`may be a different total`) and one whose line may have moved. When the caller budget is full, those come last. A file no source builder reads (Go, Java, or TypeScript without the `ts` extra) now counts as stale unless the index is proven current for it.
+
+  ([ISSUE-445](https://github.com/exactml/marginal/issues/445))
+
+### Fixes
+
+- A knowledge claim about a folder (`about: marginal/providers/`) is anchored to that folder when the PR changes a file in it, instead of to its evidence file.
+
+  ([ISSUE-376](https://github.com/exactml/marginal/issues/376),
+  [PR-446](https://github.com/exactml/marginal/pull/446) by [@kadnaoui](https://github.com/kadnaoui))
+
+- With `review.levels` set, each level's model now gets a map of the pull request's files the other levels review: their names, the signature of each definition they change, and the calls between them and its own files. Before, a level saw only its own files, so it could flag a module as missing when another level reviewed it. A level's findings inside another level's diff are left out: it saw those lines only through the map. On a split review, each finding's "Why marginal flagged this" block also says what its model saw: `Seen: 🔍 Standard · <model> · 3 of 6 files`.
+
+  ([ISSUE-397](https://github.com/exactml/marginal/issues/397))
+
+- A SCIP index no longer marks a file as changed since it was built because the file reads `self.__doc__` or `self.__module__`. `scip-python` records those as references to the class, so the file lost its index data and its callers came from the built-in code graph
+
+  ([ISSUE-426](https://github.com/exactml/marginal/issues/426))
+
+- A call into a decorated function or method (`@staticmethod`, `@property`, ...) is no longer dropped when the code graph takes the caller's file from source and the definition's from a SCIP index. The two placed the definition on different lines (the index at its decorator), so the call couldn't be linked
+
+  ([ISSUE-432](https://github.com/exactml/marginal/issues/432))
+
+- With a SCIP index, decorated classes (such as `@dataclass` classes) and class symbols the index gives no hover for now stay in the code graph, so the calls that construct them are shown as callers again, as without the index.
+
+  ([ISSUE-441](https://github.com/exactml/marginal/issues/441),
+  [PR-444](https://github.com/exactml/marginal/pull/444) by [@kadnaoui](https://github.com/kadnaoui))
+
+### Warnings
+
 ## marginal v0.7.2, 2026-12-14
 
 ### Breaking Changes
