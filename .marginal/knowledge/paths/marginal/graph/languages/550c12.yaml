@@ -1,0 +1,11 @@
+repo: marginal
+kind: decision
+statement: Object-call matches must be unique across all definitions before filtering
+  for methods.
+why: 'On marginal''s own code that added 51 wrong edges: `seen.add(x)` matched nothing
+  on `master` (a module-level `add` makes it ambiguous), but with the filter first
+  the repo''s only `add` method was guessed.'
+about: marginal/graph/languages/python.py
+source: marginal/graph/languages/python.py:422
+pr: 454
+author: exactml
