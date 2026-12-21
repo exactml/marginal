@@ -1,0 +1,14 @@
+repo: marginal
+kind: rule
+statement: The built-in code graph resolves calls without types or packaging config.
+  A rare scoping case that only leaves a real caller out (a comprehension variable, a
+  name declared in one block, a decorator or parameter default read in the function's
+  own scope) is an accepted limit. So is a repo folder named like a library
+  (`pkg/logging/`), which still lets that library's calls match by name, as before.
+  A new way to add a caller that doesn't call the definition is a bug.
+why: A caller left out costs the review some context; a wrong caller shows the model
+  code that doesn't call the change. Chasing every scoping corner without types doesn't
+  converge (#454 drew 16 findings over 5 reviews, most of them callers left out).
+about: marginal/graph/languages/
+pr: 454
+author: exactml
