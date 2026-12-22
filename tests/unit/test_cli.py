@@ -6530,3 +6530,25 @@ def test_changing_tone_rereviews_while_deleting_git_history_does_not(
     # Changing review.tone rotates the prompt hash -> triggers a fresh model call.
     _run_with(_BASE_CONFIG + "review:\n  tone: formal\n")
     assert provider.generate_structured.call_count == 2
+
+
+def test_each_cli_run_prints_the_git_history_note_once(
+    tmp_path, capsys, monkeypatch, mock_github_client, mock_provider
+):
+    monkeypatch.chdir(tmp_path)
+    base = {".marginal/config.yaml": _BASE_CONFIG + "context:\n  git_history: true\n"}
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = []
+    client.get_file.side_effect = _base_commit(base)
+    note = (
+        "marginal: note: context.git_history has no effect and will be removed; "
+        "delete it from .marginal/config.yaml"
+    )
+
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
+    assert capsys.readouterr().err.count(note) == 1
+
+    # A second CLI invocation in the same process warns once again.
+    assert main(["review", "--repo", "acme/widgets", "--pr", "42"]) == 0
+    assert capsys.readouterr().err.count(note) == 1

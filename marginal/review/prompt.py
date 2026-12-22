@@ -115,8 +115,8 @@ def tone_instructions(tone: ReviewTone | str = ReviewTone.CONCISE) -> str:
     key = ReviewTone(tone)
     return (
         f"{TONE_INSTRUCTIONS[key]} "
-        "This affects wording only -- never which findings you report, their severity, "
-        "their trigger, or their quoted evidence."
+        "Apply this to each finding's message only -- never its title, which findings you "
+        "report, their severity, their trigger, or their quoted evidence."
     )
 
 

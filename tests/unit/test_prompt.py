@@ -537,7 +537,7 @@ def test_build_finding_prompt_adds_the_tone_line_next_to_finding_instructions(to
     sections = built.split("\n\n")
     assert sections[0] == prompt.FINDING_PROMPT_INSTRUCTIONS
     assert expected in sections[1]
-    assert "affects wording only" in sections[1]
+    assert "message only -- never its title" in sections[1]
 
 
 def test_build_finding_prompt_defaults_to_concise_tone():
