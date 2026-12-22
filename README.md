@@ -328,6 +328,7 @@ review:
     - "__snapshots__/*"
     - "*/__snapshots__/*"
   later_push_min_severity: high  # after the first review, a new finding below this on code the push didn't change is posted but doesn't block; null: all block
+  tone: concise                  # concise (default), detailed, formal, or friendly: wording of findings only
   skip_rereview_paths:  # after the first review, a push changing only these gets no model call; [] turns it off
     - "*.md"
     - "*.rst"           # by type, not "docs/*": code under docs/ (conf.py, examples) still gets reviewed
@@ -361,7 +362,7 @@ anti_policies:   # deliberate tradeoffs marginal must never flag
   - .marginal/anti-policies/accepted-tradeoffs.md
 ```
 
-API keys are never stored in configuration — only in your CI secrets or environment. `marginal init` writes every option with its default, including a few reserved for upcoming features (`tone`, `git_history`, `cross_repository`, `ownership`) that have no effect yet.
+API keys are never stored in configuration — only in your CI secrets or environment. `marginal init` writes every option with its default, including a couple reserved for upcoming features (`cross_repository`, `ownership`) that have no effect yet. `review.tone` accepts `concise` (default), `detailed`, `formal`, or `friendly` (`strict` and `educational` are also accepted) and changes only how finding messages are worded, never what is flagged, its severity, or its evidence.
 
 ### Verdict
 

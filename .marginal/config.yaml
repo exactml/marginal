@@ -50,7 +50,6 @@ review:
         - paths: ["tests/*"]
           max_changed_lines: 50    # small test changes
 context:
-  git_history: true
   code_graph: true
   cross_repository: false
 ownership:

@@ -357,3 +357,15 @@ def test_doctor_says_when_an_ollama_server_answers_without_a_model_list(tmp_path
     out = capsys.readouterr().out
     assert "answers at http://localhost:11434/v1 but gives no model list" in out
     assert "ollama serve" not in out
+
+
+def test_doctor_reports_deprecated_git_history_as_a_note(repo, tmp_path, capsys):
+    _write_config(tmp_path, f"version: 1\n{REVIEWER}context:\n  git_history: true\n")
+
+    exit_code = main(["doctor"])
+
+    assert exit_code == 0
+    captured = capsys.readouterr()
+    assert "- context.git_history has no effect and will be removed\n" in captured.out
+    assert "→ delete context.git_history from .marginal/config.yaml\n" in captured.out
+    assert "git_history" not in captured.err

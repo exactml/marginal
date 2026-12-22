@@ -16,6 +16,7 @@ from marginal.cli.propose import run_propose
 from marginal.cli.review import OutputFormat, run_review
 from marginal.cli.stats import run_stats
 from marginal.cli.ui import DEFAULT_PORT, run_ui
+from marginal.config.loader import reset_deprecation_warnings
 
 
 def _positive_int(value: str) -> int:
@@ -26,6 +27,7 @@ def _positive_int(value: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    reset_deprecation_warnings()
     parser = argparse.ArgumentParser(prog="marginal")
     try:
         installed = version("marginal-review")
