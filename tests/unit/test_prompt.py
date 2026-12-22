@@ -510,3 +510,39 @@ def test_the_caller_budget_takes_exact_callers_then_guesses_then_stale_ones(tmp_
     _, shown = prompt.graph_context_section([changed], str(tmp_path))
 
     assert shown == {"use.py:4", "use.py:5", "use.py:2"}
+
+
+def test_every_review_tone_has_a_wording_line():
+    from marginal.config.schema import ReviewTone
+
+    assert set(prompt.TONE_INSTRUCTIONS) == set(ReviewTone)
+
+
+@pytest.mark.parametrize(
+    ("tone", "expected"),
+    [
+        ("concise", "Write each finding in one or two short sentences."),
+        ("detailed", "Explain why it goes wrong and how to fix it, in a short paragraph."),
+        ("formal", "Use neutral, formal wording."),
+        ("friendly", "Use a warm, collegial voice, without softening the problem."),
+        ("strict", "Be direct and blunt about the problem and its effect."),
+        ("educational", "Briefly explain why the problem happens so the reader learns from it."),
+    ],
+)
+def test_build_finding_prompt_adds_the_tone_line_next_to_finding_instructions(tone, expected):
+    files = [{"filename": "a.py", "patch": "@@ -1 +1 @@\n-x = 1\n+x = 2"}]
+
+    built = prompt.build_finding_prompt(files, [], [], ".", tone=tone)
+
+    sections = built.split("\n\n")
+    assert sections[0] == prompt.FINDING_PROMPT_INSTRUCTIONS
+    assert expected in sections[1]
+    assert "affects wording only" in sections[1]
+
+
+def test_build_finding_prompt_defaults_to_concise_tone():
+    files = [{"filename": "a.py", "patch": "@@ -1 +1 @@\n-x = 1\n+x = 2"}]
+
+    built = prompt.build_finding_prompt(files, [], [], ".")
+
+    assert "Write each finding in one or two short sentences." in built

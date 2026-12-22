@@ -25,6 +25,7 @@ from marginal.config.schema import (
     PermissionsConfig,
     ReviewConfig,
     ReviewLevels,
+    ReviewTone,
 )
 from marginal.context import (
     graph_and_context,
@@ -840,8 +841,9 @@ def _review_files(
                 dependencies=bumps,
                 last_prompt_hash=last_prompt_hash,
                 # The model and post-processing settings change the result too.
-                settings=config.model_dump_json(),
+                settings=config.model_dump_json(exclude={"context": {"git_history"}}),
                 graph=graph,
+                tone=config.review.tone,
             )
         )
     except PromptOverBudget as exc:
@@ -1400,6 +1402,7 @@ async def _generate_findings(
     settings: str = "",
     why: str | None = None,
     graph: SymbolGraph | None = None,
+    tone: ReviewTone | str = ReviewTone.CONCISE,
 ) -> tuple[list[Finding], list[Knowledge], str, ContextUsed]:
     """Generate unvalidated `Finding`s, and any business `Knowledge` the diff
     states, with one model call per level in `calls` (deepest first), each
@@ -1469,6 +1472,7 @@ async def _generate_findings(
             callees=callees_text,
             enclosing=enclosing_text,
             callers=callers_text,
+            tone=tone,
         )
         return prompt, callers_shown, callees_shown, enclosing_shown
 

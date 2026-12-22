@@ -25,3 +25,11 @@ def _github_com(monkeypatch):
     monkeypatch.delenv("GITHUB_API_URL", raising=False)
     monkeypatch.delenv("GITHUB_SERVER_URL", raising=False)
     monkeypatch.delenv("GITHUB_GRAPHQL_URL", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _reset_deprecation_warnings():
+    """Clear the per-run config deprecation guard before every test."""
+    from marginal.config.loader import reset_deprecation_warnings
+
+    reset_deprecation_warnings()

@@ -373,3 +373,28 @@ def test_an_invalid_level_is_rejected(tmp_path, level, error):
 
     with pytest.raises(ConfigValidationError, match=error):
         load_config(tmp_path)
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_git_history_is_accepted_and_prints_deprecation_note_once(tmp_path, capsys, value):
+    write_config(tmp_path, f"version: 1\ncontext:\n  git_history: {str(value).lower()}\n")
+
+    first = load_config(tmp_path)
+    second = load_config(tmp_path)
+
+    assert first.context.git_history is value
+    assert second.context.git_history is value
+    err = capsys.readouterr().err
+    note = (
+        "marginal: note: context.git_history has no effect and will be removed; "
+        "delete it from .marginal/config.yaml"
+    )
+    assert err.count(note) == 1
+
+
+def test_omitting_git_history_prints_no_deprecation_note(tmp_path, capsys):
+    write_config(tmp_path, "version: 1\ncontext:\n  code_graph: true\n")
+
+    load_config(tmp_path)
+
+    assert "git_history" not in capsys.readouterr().err

@@ -15,6 +15,7 @@ from importlib import resources
 from itertools import groupby
 from pathlib import Path, PurePosixPath
 
+from marginal.config.schema import ReviewTone
 from marginal.context.knowledge import AcceptedClaim
 from marginal.graph import CallSite, ChangedDefinition, Definition, SymbolGraph
 from marginal.graph.diff import _changed_ranges, _hunk_ranges
@@ -95,6 +96,30 @@ def load_prompt(name: str) -> str:
 
 FINDING_PROMPT_INSTRUCTIONS = load_prompt("finding").format(max_findings=MAX_FINDINGS_PER_REVIEW)
 
+# Wording-only guidance for each `review.tone` value, appended next to the
+# finding instructions. Never changes what is flagged, severity, or evidence.
+TONE_INSTRUCTIONS: dict[ReviewTone, str] = {
+    ReviewTone.CONCISE: "Write each finding in one or two short sentences.",
+    ReviewTone.DETAILED: "Explain why it goes wrong and how to fix it, in a short paragraph.",
+    ReviewTone.FORMAL: "Use neutral, formal wording.",
+    ReviewTone.FRIENDLY: "Use a warm, collegial voice, without softening the problem.",
+    ReviewTone.STRICT: "Be direct and blunt about the problem and its effect.",
+    ReviewTone.EDUCATIONAL: (
+        "Briefly explain why the problem happens so the reader learns from it."
+    ),
+}
+
+
+def tone_instructions(tone: ReviewTone | str = ReviewTone.CONCISE) -> str:
+    """One prompt line setting the wording of each finding's message."""
+    key = ReviewTone(tone)
+    return (
+        f"{TONE_INSTRUCTIONS[key]} "
+        "This affects wording only -- never which findings you report, their severity, "
+        "their trigger, or their quoted evidence."
+    )
+
+
 # Added only with `proposals.enabled`: asking for business knowledge costs output tokens.
 KNOWLEDGE_INSTRUCTIONS = load_prompt("knowledge").format(max_knowledge=MAX_KNOWLEDGE_PER_REVIEW)
 
@@ -148,6 +173,7 @@ def build_finding_prompt(
     callees: str | None = None,
     enclosing: str | None = None,
     callers: str | None | object = _UNSET,
+    tone: ReviewTone | str = ReviewTone.CONCISE,
 ) -> str:
     """The reviewer prompt. `files` must already be `redact_patches` output.
     With `knowledge`, it also asks for the business rules and decisions the
@@ -157,10 +183,11 @@ def build_finding_prompt(
     `pr_map` the other levels' files (`build_pr_map_section`), `callees`
     the definitions the diff's added lines call (`build_callees_section`),
     `enclosing` the definitions around the changes (`build_enclosing_section`),
-    and `callers` a pre-built caller section (`graph_context_section`); when
-    `callers` is omitted, it is built from `graph_context`."""
+    `callers` a pre-built caller section (`graph_context_section`); when
+    `callers` is omitted, it is built from `graph_context`, and `tone` sets
+    the wording of each finding's message."""
     diff = "\n\n".join(f"--- {file['filename']} ---\n{file['patch']}" for file in files)
-    sections = [FINDING_PROMPT_INSTRUCTIONS]
+    sections = [FINDING_PROMPT_INSTRUCTIONS, tone_instructions(tone)]
     if knowledge:
         sections.append(KNOWLEDGE_INSTRUCTIONS)
     if policies:

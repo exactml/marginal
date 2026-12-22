@@ -74,6 +74,7 @@ from marginal.review.prompt import (
     build_replies_section,
     estimate_tokens,
     is_test_path,
+    tone_instructions,
 )
 from marginal.review.redact import redact_patches, redacted_filenames
 from marginal.review.render import (
@@ -1736,12 +1737,14 @@ def test_review_without_anti_policies_sends_an_unchanged_prompt(
     )
 
     assert prompt == (
-        f"{FINDING_PROMPT_INSTRUCTIONS}\n\n--- marginal/dedup.py ---\n@@ -1,3 +1,4 @@\n+WINDOW = 1"
+        f"{FINDING_PROMPT_INSTRUCTIONS}\n\n{tone_instructions()}\n\n"
+        "--- marginal/dedup.py ---\n@@ -1,3 +1,4 @@\n+WINDOW = 1"
     )
 
 
 _UNCHANGED_PROMPT = (
-    f"{FINDING_PROMPT_INSTRUCTIONS}\n\n--- marginal/dedup.py ---\n@@ -1,3 +1,4 @@\n+WINDOW = 1"
+    f"{FINDING_PROMPT_INSTRUCTIONS}\n\n{tone_instructions()}\n\n"
+    "--- marginal/dedup.py ---\n@@ -1,3 +1,4 @@\n+WINDOW = 1"
 )
 
 
@@ -6459,3 +6462,71 @@ def test_the_review_limit_notice_is_not_a_review_summary():
     assert not is_review_summary(review_limit_notice(20))
     assert "This PR has had 20 reviews**" in review_limit_notice(20)
     assert "This PR has had 1 review**" in review_limit_notice(1)
+
+
+def test_init_does_not_write_deprecated_git_history(tmp_path, capsys):
+    assert main(["init", str(tmp_path)]) == 0
+
+    written = (tmp_path / ".marginal" / "config.yaml").read_text()
+    assert "git_history" not in written
+    capsys.readouterr()
+    load_config(tmp_path)
+    assert "git_history" not in capsys.readouterr().err
+
+
+def test_review_sends_configured_tone_in_prompt(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    monkeypatch.chdir(tmp_path)
+    files = [{"filename": "shop/cart.py", "patch": "@@ -1 +1 @@\n-x = 1\n+x = 2"}]
+    concise_prompt = _review_prompt(
+        mock_github_client,
+        mock_provider,
+        {".marginal/config.yaml": _BASE_CONFIG},
+        files,
+    )
+    detailed_prompt = _review_prompt(
+        mock_github_client,
+        mock_provider,
+        {".marginal/config.yaml": _BASE_CONFIG + "review:\n  tone: detailed\n"},
+        files,
+    )
+
+    assert "Write each finding in one or two short sentences." in concise_prompt
+    assert "Explain why it goes wrong and how to fix it, in a short paragraph." in detailed_prompt
+    assert concise_prompt != detailed_prompt
+
+
+def test_changing_tone_rereviews_while_deleting_git_history_does_not(
+    tmp_path, monkeypatch, mock_github_client, mock_provider
+):
+    monkeypatch.chdir(tmp_path)
+    files = [{"filename": "shop/cart.py", "patch": "@@ -1 +1 @@\n-x = 1\n+x = 2"}]
+    client = mock_github_client.return_value
+    client.get_pull_request.return_value = _pull_request()
+    client.get_pull_request_files.return_value = files
+    client.list_reviews.return_value = []
+    client.list_review_comments.return_value = []
+    provider = mock_provider.return_value
+    provider.generate_structured = AsyncMock(return_value=FindingsResponse(findings=[]))
+
+    def _run_with(cfg_yaml: str) -> str:
+        base = {".marginal/config.yaml": cfg_yaml}
+        client.get_file.side_effect = _base_commit(base)
+        client.list_files.side_effect = lambda path, ref: [f for f in base if f.startswith(path)]
+        client.get_files.side_effect = lambda paths, ref: {p: base[p] for p in paths if p in base}
+        client.create_review.reset_mock()
+        assert main(["review", "--repo", "acme/widgets", "--pr", "42", "--comment"]) == 0
+        return client.create_review.call_args.args[1] if client.create_review.called else ""
+
+    first_body = _run_with(_BASE_CONFIG + "context:\n  git_history: false\n")
+    assert provider.generate_structured.call_count == 1
+
+    # Deleting deprecated git_history keeps the same prompt hash -> no model call.
+    client.list_reviews.return_value = [{"body": first_body, "user": _WORKFLOW_BOT}]
+    _run_with(_BASE_CONFIG)
+    assert provider.generate_structured.call_count == 1
+
+    # Changing review.tone rotates the prompt hash -> triggers a fresh model call.
+    _run_with(_BASE_CONFIG + "review:\n  tone: formal\n")
+    assert provider.generate_structured.call_count == 2

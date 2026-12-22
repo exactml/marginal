@@ -111,7 +111,10 @@ def run_init(path: str | Path = ".", force: bool = False, factory: bool = False)
     """
     root = Path(path)
     config_yaml = _commented(
-        yaml.safe_dump(MarginalConfig().model_dump(mode="json"), sort_keys=False)
+        yaml.safe_dump(
+            MarginalConfig().model_dump(mode="json", exclude={"context": {"git_history"}}),
+            sort_keys=False,
+        )
     )
 
     _report(".marginal/config.yaml", _write_file(root / CONFIG_FILE, config_yaml, force))

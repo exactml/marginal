@@ -77,11 +77,17 @@ def _config_check(path: Path) -> Iterator[Check]:
         yield False, ".marginal/config.yaml not found", "run `marginal init` to scaffold it"
         return None
     try:
-        config = load_config(path)
+        config = load_config(path, warn=False)
     except ConfigError as exc:
         yield False, str(exc), "fix the fields above in .marginal/config.yaml"
         return None
     yield True, ".marginal/config.yaml is valid", None
+    if "git_history" in config.context.model_fields_set:
+        yield (
+            None,
+            "context.git_history has no effect and will be removed",
+            "delete context.git_history from .marginal/config.yaml",
+        )
     return config
 
 

@@ -152,9 +152,15 @@ class ReviewLevels(BaseModel):
     deep: Level | None = None
 
 
+GIT_HISTORY_DEPRECATION = (
+    "context.git_history has no effect and will be removed; delete it from .marginal/config.yaml"
+)
+
+
 class ContextConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    # Deprecated: accepted for compatibility, ignored, and slated for removal.
     git_history: bool = True
     code_graph: bool = True
     # A SCIP index your workflow builds, relative to the repo root; read
