@@ -353,19 +353,17 @@ def _is_callable(symbol: str, hover: str) -> bool:
 
 
 def _declared_line(hover: str) -> str:
-    """The first code line of a hover after its decorators.
+    """The `class`, `def` or `async def` line of a hover, after its decorators.
 
     scip-python puts a class's decorators first (`@dataclass(frozen=True)`,
-    then `class Change:`), and a decorator can span lines (`@d(\n  arg,\n)`).
+    then `class Change:`), and a decorator can span lines (`@d(\n  arg,\n)`)
+    or hold a bracket in a string (`@d(")")`), so the declaration is found by
+    how it starts, not by skipping the decorators.
     """
-    depth = 0
     for line in hover.splitlines():
         code = line.strip()
-        if not code or line.startswith("```"):
-            continue
-        if depth == 0 and not code.startswith("@"):
+        if code.startswith(("class ", "def ", "async def ")):
             return code
-        depth += sum(code.count(c) for c in "([{") - sum(code.count(c) for c in ")]}")
     return ""
 
 

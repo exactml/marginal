@@ -977,6 +977,8 @@ _CLASS = "scip-python python shop 0 `shop.change`/Change#"
         ("```python\n@dataclass(frozen=True)\nclass Change:\n```", True),
         ("```python\n@decorator(\n    arg,\n)\nclass Change:\n```", True),
         ("```python\n@dataclass\n@other\nclass Change(Base):\n```", True),
+        ('```python\n@d(")")\nclass Change:\n```', True),
+        ('```python\n@d(\n    "(",\n)\nclass Change:\n```', True),
         ("```python\n@property\ndef change(self) -> int\n```", False),
     ],
 )
